@@ -1,0 +1,569 @@
+"""Server Settings dialog — admin-only panel.
+
+Reachable only via the admin-only "Server Settings" button on the server
+page header. Sections (in order): User Accounts, Banned Users,
+Online Users, Server Properties, Save Configuration, Server Statistics.
+"""
+
+from PySide6.QtWidgets import (
+    QWidget, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
+    QStackedWidget, QListWidget, QListWidgetItem, QTableWidget,
+    QTableWidgetItem, QHeaderView, QAbstractItemView, QLineEdit,
+    QComboBox, QMessageBox, QFormLayout, QGroupBox, QInputDialog
+)
+from PySide6.QtCore import Qt, QTimer
+
+from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, TEXT, TEXT_DIM, BORDER, RED
+from .i18n import tr
+from .accessibility import announce
+
+import config
+from teamtalk_client import volume_debug_log
+
+
+def _dbg(msg):
+    volume_debug_log(f"[srv-dialog v{config.APP_VERSION}] {msg}")
+
+
+class ServerSettingsDialog(QDialog):
+    def __init__(self, server_page):
+        super().__init__(server_page)
+        _dbg("dialog opened")
+        self.server_page = server_page
+        s = self.server_page.main_window.settings_store
+        self.setWindowTitle(tr(s, "Server Settings"))
+        self.setAccessibleDescription(tr(s, "Server Settings Description"))
+        self.setMinimumSize(700, 500)
+        self.setModal(False)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        # Left nav
+        nav = QFrame()
+        nav.setFixedWidth(220)
+        nav.setStyleSheet(f"background: {BG_SECONDARY}; border-right: 1px solid {BORDER};")
+        nav_layout = QVBoxLayout(nav)
+        nav_layout.setContentsMargins(0, 0, 0, 0)
+
+        nav_header = QLabel(f"  {tr(s, 'Server Settings')}")
+        nav_header.setFixedHeight(48)
+        nav_header.setStyleSheet(f"font-weight: bold; font-size: 13px; border-bottom: 1px solid {BORDER}; color: {TEXT};")
+        nav_layout.addWidget(nav_header)
+
+        self.nav_list = QListWidget()
+        self.nav_list.setAccessibleName(tr(s, "Server Settings Navigation"))
+        self.nav_list.setAccessibleDescription(tr(s, "Navigate between server settings sections"))
+        self.nav_list.setStyleSheet(f"""
+            QListWidget {{
+                background: transparent; border: none; outline: none; padding: 8px;
+            }}
+            QListWidget::item {{
+                padding: 10px 12px; border-radius: 6px; margin: 2px 0; color: {TEXT_DIM};
+            }}
+            QListWidget::item:hover {{ background: {BG_TERTIARY}; color: {TEXT}; }}
+            QListWidget::item:selected {{ background: {BG_TERTIARY}; color: {ACCENT}; }}
+        """)
+        nav_layout.addWidget(self.nav_list, 1)
+
+        close_btn = QPushButton(tr(s, "Close"))
+        close_btn.setAccessibleName(tr(s, "Close Server Settings"))
+        close_btn.setAccessibleDescription(tr(s, "Close the server settings window"))
+        close_btn.setStyleSheet(f"color: {TEXT_DIM}; padding: 10px 12px; text-align: left; border: none;")
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.clicked.connect(self.close)
+        nav_layout.addWidget(close_btn)
+
+        layout.addWidget(nav)
+
+        # Content — one page per section, registered in display order
+        self.content = QStackedWidget()
+        self.content.setStyleSheet(f"background: {BG_SECONDARY};")
+
+        self.user_accounts_page = self._build_user_accounts()
+        self._add_page(tr(s, "User Accounts"), self.user_accounts_page)
+        self.banned_users_page = self._build_banned_users()
+        self._add_page(tr(s, "Banned Users"), self.banned_users_page)
+        self.online_users_page = self._build_online_users()
+        self._add_page(tr(s, "Online Users"), self.online_users_page)
+        self.server_props_page = self._build_server_properties()
+        self._add_page(tr(s, "Server Properties"), self.server_props_page)
+        self.save_config_page = self._build_save_config()
+        self._add_page(tr(s, "Save Configuration"), self.save_config_page)
+        self.server_stats_page = self._build_server_stats()
+        self._add_page(tr(s, "Server Statistics"), self.server_stats_page)
+
+        # Non-blocking completion polling: server listings arrive via
+        # events, so we never wait synchronously (that froze the UI).
+        self._pending_fill = None
+        self._poll_ticks = 0
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(120)
+        self._poll_timer.timeout.connect(self._poll_pending)
+
+        self.nav_list.currentRowChanged.connect(self._on_nav)
+        self.nav_list.blockSignals(True)
+        self.nav_list.setCurrentRow(0)
+        self.nav_list.blockSignals(False)
+
+        layout.addWidget(self.content, 1)
+
+    def _request_and_fill(self, begin_fn, fill_fn):
+        client = self.server_page.main_window.client
+        try:
+            result = begin_fn()
+            _dbg(f"request issued, cmd result={result}")
+            self._pending_fill = fill_fn
+            self._poll_ticks = 0
+            self._poll_timer.start()
+        except Exception as exc:
+            _dbg(f"request FAILED: {exc!r}")
+            self._poll_timer.stop()
+            self._pending_fill = None
+
+    def _poll_pending(self):
+        client = self.server_page.main_window.client
+        self._poll_ticks += 1
+        # Fill when the server finishes responding, or give up after ~6s
+        done = getattr(client, "_cmd_complete", True)
+        if not done and self._poll_ticks < 50:
+            return
+        fn, self._pending_fill = self._pending_fill, None
+        accounts = len(getattr(client, "_user_accounts", []))
+        bans = len(getattr(client, "_bans", []))
+        _dbg(f"poll finished ticks={self._poll_ticks} complete={done} "
+             f"accounts={accounts} bans={bans}")
+        self._poll_timer.stop()
+        if fn:
+            fn()
+
+    def _add_page(self, name, widget):
+        self.nav_list.addItem(QListWidgetItem(name))
+        self.content.addWidget(widget)
+
+    def _build_server_properties(self):
+        w = QWidget()
+        layout = QVBoxLayout(w)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(16)
+
+        title = QLabel(tr(self.server_page.main_window.settings_store, "Server Properties"))
+        title.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {ACCENT};")
+        layout.addWidget(title)
+
+        self.info_name = QLineEdit()
+        self.info_name.setAccessibleName(tr(self.server_page.main_window.settings_store, "Server Name"))
+        self.info_name.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "The display name of the server"))
+        self.info_motd = QLineEdit()
+        self.info_motd.setAccessibleName(tr(self.server_page.main_window.settings_store, "Message of the Day"))
+        self.info_motd.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "The message shown to users when they connect"))
+        self.info_max_users = QLineEdit()
+        self.info_max_users.setAccessibleName(tr(self.server_page.main_window.settings_store, "Maximum Users"))
+        self.info_max_users.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "The maximum number of users allowed on the server"))
+
+        for label_text, inp in [(tr(self.server_page.main_window.settings_store, "Server Name:"), self.info_name), (tr(self.server_page.main_window.settings_store, "MOTD:"), self.info_motd), (tr(self.server_page.main_window.settings_store, "Max Users:"), self.info_max_users)]:
+            row = QHBoxLayout()
+            lbl = QLabel(label_text)
+            lbl.setFixedWidth(100)
+            lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px;")
+            inp.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; border: 1px solid #333; border-radius: 6px; padding: 6px 10px;")
+            row.addWidget(lbl)
+            row.addWidget(inp, 1)
+            layout.addLayout(row)
+
+        save_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Save Changes"))
+        save_btn.setAccessibleName(tr(self.server_page.main_window.settings_store, "Save Server Properties"))
+        save_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Save the updated server name, MOTD, and max users"))
+        save_btn.setStyleSheet(f"background: {ACCENT}; color: #000; font-weight: bold; padding: 8px 16px; border-radius: 6px;")
+        save_btn.setFixedWidth(140)
+        save_btn.clicked.connect(self._save_server_info)
+        layout.addWidget(save_btn, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addStretch()
+        return w
+
+    def _build_online_users(self):
+        w = QWidget()
+        layout = QVBoxLayout(w)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(12)
+
+        title = QLabel(tr(self.server_page.main_window.settings_store, "Online Users"))
+        title.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {ACCENT};")
+        layout.addWidget(title)
+
+        self.online_table = QTableWidget()
+        self.online_table.setColumnCount(5)
+        self.online_table.setHorizontalHeaderLabels([
+            tr(self.server_page.main_window.settings_store, "Nickname"),
+            tr(self.server_page.main_window.settings_store, "Username"),
+            tr(self.server_page.main_window.settings_store, "Channel"),
+            tr(self.server_page.main_window.settings_store, "IP Address"),
+            tr(self.server_page.main_window.settings_store, "User Type"),
+        ])
+        self.online_table.setAccessibleName(tr(self.server_page.main_window.settings_store, "Online Users List"))
+        self.online_table.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "List of users currently connected to the server"))
+        self.online_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.online_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.online_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.online_table.setStyleSheet(f"""
+            QTableWidget {{ background: {BG_SECONDARY}; border: none; gridline-color: {BORDER}; color: {TEXT}; }}
+            QTableWidget::item:selected {{ background: {BG_TERTIARY}; color: {ACCENT}; }}
+        """)
+        layout.addWidget(self.online_table, 1)
+        return w
+
+    def _build_save_config(self):
+        w = QWidget()
+        layout = QVBoxLayout(w)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(16)
+
+        title = QLabel(tr(self.server_page.main_window.settings_store, "Save Configuration"))
+        title.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {ACCENT};")
+        layout.addWidget(title)
+
+        desc = QLabel(tr(self.server_page.main_window.settings_store,
+                         "Writes the server's current settings to its configuration file so they survive a server restart."))
+        desc.setWordWrap(True)
+        desc.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px;")
+        layout.addWidget(desc)
+
+        save_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Save Configuration Now"))
+        save_btn.setAccessibleName(tr(self.server_page.main_window.settings_store, "Save Configuration Now"))
+        save_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Write the server settings to its configuration file"))
+        save_btn.setStyleSheet(f"background: {ACCENT}; color: #000; font-weight: bold; padding: 8px 16px; border-radius: 6px;")
+        save_btn.setFixedWidth(220)
+        save_btn.clicked.connect(self._save_config)
+        layout.addWidget(save_btn, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        layout.addStretch()
+        return w
+
+    def _save_config(self):
+        s = self.server_page.main_window.settings_store
+        try:
+            self.server_page.main_window.client.doSaveConfig()
+            QMessageBox.information(self, tr(s, "Saved"), tr(s, "Server configuration saved."))
+        except Exception as e:
+            QMessageBox.warning(self, tr(s, "Error"), str(e))
+
+    def _build_user_accounts(self):
+        w = QWidget()
+        layout = QVBoxLayout(w)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(12)
+
+        title = QLabel(tr(self.server_page.main_window.settings_store, "User Accounts"))
+        title.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {ACCENT};")
+        layout.addWidget(title)
+
+        self.accounts_table = QTableWidget()
+        self.accounts_table.setColumnCount(4)
+        self.accounts_table.setHorizontalHeaderLabels([tr(self.server_page.main_window.settings_store, "Username"), tr(self.server_page.main_window.settings_store, "User Type"), tr(self.server_page.main_window.settings_store, "Rights"), tr(self.server_page.main_window.settings_store, "Note")])
+        self.accounts_table.setAccessibleName(tr(self.server_page.main_window.settings_store, "User Accounts List"))
+        self.accounts_table.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "List of user accounts on the server"))
+        self.accounts_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.accounts_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.accounts_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.accounts_table.setStyleSheet(f"""
+            QTableWidget {{ background: {BG_SECONDARY}; border: none; gridline-color: {BORDER}; color: {TEXT}; }}
+            QTableWidget::item:selected {{ background: {BG_TERTIARY}; color: {ACCENT}; }}
+        """)
+        layout.addWidget(self.accounts_table, 1)
+
+        btn_row = QHBoxLayout()
+        add_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Add Account"))
+        add_btn.setAccessibleName(tr(self.server_page.main_window.settings_store, "Add User Account"))
+        add_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Add a new user account to the server"))
+        add_btn.setStyleSheet(f"background: {ACCENT}; color: #000; font-weight: bold; padding: 6px 14px; border-radius: 6px;")
+        add_btn.clicked.connect(self._add_account)
+        btn_row.addWidget(add_btn)
+        delete_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Delete Account"))
+        delete_btn.setAccessibleName(tr(self.server_page.main_window.settings_store, "Delete User Account"))
+        delete_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Delete the selected user account"))
+        delete_btn.setStyleSheet(f"background: {RED}; color: white; padding: 6px 14px; border-radius: 6px;")
+        delete_btn.clicked.connect(self._delete_account)
+        btn_row.addWidget(delete_btn)
+        btn_row.addStretch()
+        layout.addLayout(btn_row)
+
+        return w
+
+    def _build_banned_users(self):
+        w = QWidget()
+        layout = QVBoxLayout(w)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(12)
+
+        title = QLabel(tr(self.server_page.main_window.settings_store, "Banned Users"))
+        title.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {ACCENT};")
+        layout.addWidget(title)
+
+        self.bans_table = QTableWidget()
+        self.bans_table.setColumnCount(4)
+        self.bans_table.setHorizontalHeaderLabels([tr(self.server_page.main_window.settings_store, "IP Address"), tr(self.server_page.main_window.settings_store, "Username"), tr(self.server_page.main_window.settings_store, "Change Nickname"), tr(self.server_page.main_window.settings_store, "Ban Time")])
+        self.bans_table.setAccessibleName(tr(self.server_page.main_window.settings_store, "Banned Users List"))
+        self.bans_table.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "List of banned users on the server"))
+        self.bans_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.bans_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.bans_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.bans_table.setStyleSheet(f"""
+            QTableWidget {{ background: {BG_SECONDARY}; border: none; gridline-color: {BORDER}; color: {TEXT}; }}
+            QTableWidget::item:selected {{ background: {BG_TERTIARY}; color: {ACCENT}; }}
+        """)
+        layout.addWidget(self.bans_table, 1)
+
+        unban_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Unban Selected"))
+        unban_btn.setAccessibleName(tr(self.server_page.main_window.settings_store, "Unban Selected User"))
+        unban_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Remove the selected user from the ban list"))
+        unban_btn.setStyleSheet(f"background: {RED}; color: white; padding: 6px 14px; border-radius: 6px;")
+        unban_btn.clicked.connect(self._unban_selected)
+        layout.addWidget(unban_btn, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        return w
+
+    def _build_server_stats(self):
+        w = QWidget()
+        layout = QVBoxLayout(w)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(16)
+
+        title = QLabel(tr(self.server_page.main_window.settings_store, "Server Statistics"))
+        title.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {ACCENT};")
+        layout.addWidget(title)
+
+        self.stats_labels = {}
+        stats = [
+            (tr(self.server_page.main_window.settings_store, "Total Bytes TX"), "bytes_tx"),
+            (tr(self.server_page.main_window.settings_store, "Total Bytes RX"), "bytes_rx"),
+            (tr(self.server_page.main_window.settings_store, "Voice Bytes TX"), "voice_bytes_tx"),
+            (tr(self.server_page.main_window.settings_store, "Voice Bytes RX"), "voice_bytes_rx"),
+            (tr(self.server_page.main_window.settings_store, "Users Served"), "users_served"),
+            (tr(self.server_page.main_window.settings_store, "Users Peak"), "users_peak"),
+        ]
+        for label_text, key in stats:
+            row = QHBoxLayout()
+            lbl = QLabel(label_text)
+            lbl.setFixedWidth(160)
+            lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px;")
+            val = QLabel("—")
+            val.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: bold;")
+            self.stats_labels[key] = val
+            row.addWidget(lbl)
+            row.addWidget(val)
+            layout.addLayout(row)
+
+        layout.addStretch()
+        return w
+
+    def _on_nav(self, idx):
+        self.content.setCurrentIndex(idx)
+        # Refresh the section being viewed so data is always current
+        if idx == 0:
+            self._refresh_accounts()
+        elif idx == 1:
+            self._refresh_bans()
+        elif idx == 2:
+            self._refresh_online_users()
+        elif idx == 5:
+            self._refresh_stats()
+
+    def refresh(self):
+        try:
+            props = self.server_page.main_window.client.get_server_properties()
+            if props:
+                self.info_name.setText(props.get("szServerName", ""))
+                self.info_motd.setText(props.get("szMOTD", ""))
+                self.info_max_users.setText(str(props.get("nMaxUsers", 0)))
+        except Exception:
+            pass
+        self._refresh_accounts()
+
+    def _refresh_accounts(self):
+        client = self.server_page.main_window.client
+        self._request_and_fill(client.begin_list_user_accounts,
+                               lambda: self._fill_accounts(list(getattr(client, "_user_accounts", []))))
+
+    def _fill_accounts(self, accounts):
+        s = self.server_page.main_window.settings_store
+        try:
+            self.accounts_table.setUpdatesEnabled(False)
+            self.accounts_table.blockSignals(True)
+            self.accounts_table.setRowCount(len(accounts))
+            type_names = {0: tr(s, "Disable"), 1: tr(s, "Default"),
+                          2: tr(s, "Admin")}
+            for i, acc in enumerate(accounts):
+                utype_str = type_names.get(acc.get("user_type", 1), tr(s, "Unknown"))
+                self.accounts_table.setItem(i, 0, QTableWidgetItem(acc.get("username", "")))
+                self.accounts_table.setItem(i, 1, QTableWidgetItem(utype_str))
+                self.accounts_table.setItem(i, 2, QTableWidgetItem(str(acc.get("user_rights", 0))))
+                self.accounts_table.setItem(i, 3, QTableWidgetItem(acc.get("note", "")))
+        except Exception:
+            pass
+        finally:
+            self.accounts_table.blockSignals(False)
+            self.accounts_table.setUpdatesEnabled(True)
+
+    def _refresh_bans(self):
+        client = self.server_page.main_window.client
+        self._request_and_fill(client.begin_list_bans,
+                               lambda: self._fill_bans(list(getattr(client, "_bans", []))))
+
+    def _fill_bans(self, bans):
+        try:
+            self.bans_table.setUpdatesEnabled(False)
+            self.bans_table.blockSignals(True)
+            self.bans_table.setRowCount(len(bans))
+            for i, ban in enumerate(bans):
+                self.bans_table.setItem(i, 0, QTableWidgetItem(ban.get("ip_address", "")))
+                self.bans_table.setItem(i, 1, QTableWidgetItem(ban.get("username", "")))
+                self.bans_table.setItem(i, 2, QTableWidgetItem(ban.get("nickname", "")))
+                self.bans_table.setItem(i, 3, QTableWidgetItem(ban.get("ban_time", "")))
+        except Exception:
+            pass
+        finally:
+            self.bans_table.blockSignals(False)
+            self.bans_table.setUpdatesEnabled(True)
+
+    def _refresh_online_users(self):
+        try:
+            users = self.server_page.main_window.client.server_users()
+        except Exception:
+            users = []
+        try:
+            channels = {c.get("channel_id"): c.get("name", "") for c in
+                        self.server_page.main_window.client.channels()}
+        except Exception:
+            channels = {}
+        type_names = {0: tr(self.server_page.main_window.settings_store, "Disable"),
+                      1: tr(self.server_page.main_window.settings_store, "Default"),
+                      2: tr(self.server_page.main_window.settings_store, "Admin")}
+        self.online_table.setRowCount(len(users))
+        for i, u in enumerate(users):
+            self.online_table.setItem(i, 0, QTableWidgetItem(u.get("nickname", "")))
+            self.online_table.setItem(i, 1, QTableWidgetItem(u.get("username", "")))
+            self.online_table.setItem(i, 2, QTableWidgetItem(channels.get(u.get("channel_id", 0), str(u.get("channel_id", "")))))
+            self.online_table.setItem(i, 3, QTableWidgetItem(u.get("ip_address", "")))
+            self.online_table.setItem(i, 4, QTableWidgetItem(type_names.get(u.get("user_type", 1), "")))
+
+    def _refresh_stats(self):
+        client = self.server_page.main_window.client
+        self._request_and_fill(client.begin_query_server_stats,
+                               lambda: self.update_stats(dict(getattr(client, "_server_stats", {}))))
+
+    def _add_account(self):
+        s = self.server_page.main_window.settings_store
+        dlg = QDialog(self)
+        dlg.setWindowTitle(tr(s, "Create Account"))
+        dlg.setMinimumWidth(380)
+        form = QFormLayout(dlg)
+        form.setContentsMargins(24, 24, 24, 24)
+        form.setSpacing(12)
+
+        username_edit = QLineEdit()
+        username_edit.setAccessibleName(tr(s, "Username"))
+        username_edit.setAccessibleDescription(tr(s, "The username for the new account"))
+        username_edit.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; border: 1px solid #333; border-radius: 6px; padding: 6px 10px;")
+        form.addRow(tr(s, "Username:"), username_edit)
+
+        password_edit = QLineEdit()
+        password_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        password_edit.setAccessibleName(tr(s, "Password"))
+        password_edit.setAccessibleDescription(tr(s, "The password for the new account"))
+        password_edit.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; border: 1px solid #333; border-radius: 6px; padding: 6px 10px;")
+        form.addRow(tr(s, "Password:"), password_edit)
+
+        type_combo = QComboBox()
+        type_combo.setAccessibleName(tr(s, "User Type"))
+        type_combo.setAccessibleDescription(tr(s, "The permission level for the new account"))
+        type_combo.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; border: 1px solid #333; border-radius: 6px; padding: 6px 10px;")
+        type_combo.addItems([tr(s, "Default"), tr(s, "Admin"), tr(s, "Disable")])
+        form.addRow(tr(s, "User Type:"), type_combo)
+
+        btn_row = QHBoxLayout()
+        cancel_btn = QPushButton(tr(s, "Cancel"))
+        cancel_btn.setAccessibleName(tr(s, "Cancel"))
+        cancel_btn.clicked.connect(dlg.reject)
+        btn_row.addWidget(cancel_btn)
+        create_btn = QPushButton(tr(s, "Create"))
+        create_btn.setAccessibleName(tr(s, "Create Account"))
+        create_btn.setStyleSheet(f"background: {ACCENT}; color: #000; font-weight: bold; padding: 8px 16px; border-radius: 6px;")
+        create_btn.clicked.connect(dlg.accept)
+        btn_row.addWidget(create_btn)
+        form.addRow(btn_row)
+
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        username = username_edit.text().strip()
+        password = password_edit.text()
+        type_idx = type_combo.currentIndex()
+        if not username:
+            QMessageBox.information(self, tr(s, "Create Account"), tr(s, "Username is required."))
+            return
+
+        user_type = [1, 2, 0][type_idx]  # Default=1, Admin=2, Disable=0
+        try:
+            self.server_page.main_window.client.create_user_account(
+                username.strip(), password, user_type)
+        except Exception as e:
+            QMessageBox.warning(self, tr(s, "Error"), str(e))
+            return
+        announce(tr(s, "Account added."))
+        self._refresh_accounts()
+
+    def _delete_account(self):
+        s = self.server_page.main_window.settings_store
+        row = self.accounts_table.currentRow()
+        item = self.accounts_table.item(row, 0) if row >= 0 else None
+        if item is None:
+            QMessageBox.information(self, tr(s, "Delete Account"), tr(s, "Select an account first."))
+            return
+        username = item.text()
+        reply = QMessageBox.question(
+            self, tr(s, "Delete Account"),
+            tr(s, "Delete account \"{name}\"?", name=username),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.server_page.main_window.client.delete_user_account(username)
+        except Exception as e:
+            QMessageBox.warning(self, tr(s, "Error"), str(e))
+            return
+        self._refresh_accounts()
+
+    def _unban_selected(self):
+        s = self.server_page.main_window.settings_store
+        row = self.bans_table.currentRow()
+        item = self.bans_table.item(row, 0) if row >= 0 else None
+        if item is None:
+            QMessageBox.information(self, tr(s, "Unban Selected"), tr(s, "Select a ban first."))
+            return
+        ip = item.text()
+        try:
+            self.server_page.main_window.client.doUnBanUser(ip, 0)
+        except Exception as e:
+            QMessageBox.warning(self, tr(s, "Error"), str(e))
+            return
+        self._refresh_bans()
+
+    def update_stats(self, stats):
+        for key, label in self.stats_labels.items():
+            value = stats.get(key)
+            label.setText("—" if value is None else str(value))
+
+    def _save_server_info(self):
+        client = self.server_page.main_window.client
+        props = {
+            "szServerName": self.info_name.text(),
+            "szMOTD": self.info_motd.text(),
+            "nMaxUsers": int(self.info_max_users.text() or "0"),
+        }
+        try:
+            client.update_server(props)
+            QMessageBox.information(self, tr(self.server_page.main_window.settings_store, "Saved"), tr(self.server_page.main_window.settings_store, "Server information updated."))
+        except Exception as e:
+            QMessageBox.warning(self, tr(self.server_page.main_window.settings_store, "Error"), str(e))

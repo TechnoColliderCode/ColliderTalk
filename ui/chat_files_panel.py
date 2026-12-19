@@ -1,0 +1,655 @@
+"""Right panel — tabbed: Chat | Logs | Desktops | Files."""
+
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
+    QTextEdit, QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView,
+    QAbstractItemView, QFileDialog, QMenu, QMessageBox
+)
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
+
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
+import sounds
+
+from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, ACCENT_DIM, TEXT, TEXT_DIM, BORDER, RED
+from .i18n import tr
+from .accessibility import AccessibleMenu
+
+
+_TAB_STYLE_ACTIVE = f"""
+    QPushButton {{
+        background: transparent; color: {ACCENT}; font-weight: bold;
+        font-size: 12px; border: none; border-bottom: 2px solid {ACCENT};
+        padding: 8px 12px; border-radius: 0;
+    }}
+"""
+_TAB_STYLE_INACTIVE = f"""
+    QPushButton {{
+        background: transparent; color: {TEXT_DIM}; font-weight: bold;
+        font-size: 12px; border: none; border-bottom: 2px solid transparent;
+        padding: 8px 12px; border-radius: 0;
+    }}
+"""
+
+
+class ChatFilesPanel(QWidget):
+    SERVER_HISTORY_KEY = -1
+
+    def __init__(self, server_page):
+        super().__init__()
+        self.server_page = server_page
+        self.setFixedWidth(320)
+        self._files = []
+        self._file_count = 0
+        self._unread_chat = 0
+        self._current_tab = "Chat"
+        self._stream_media = None
+        self._chat_history = {}
+        self._current_chat_channel_id = 0
+        self._pending_messages = {}
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        # Tab bar
+        tab_frame = QFrame()
+        tab_frame.setFixedHeight(40)
+        tab_frame.setStyleSheet(f"background: {BG_SECONDARY}; border-bottom: 1px solid {BORDER};")
+        tab_layout = QHBoxLayout(tab_frame)
+        tab_layout.setContentsMargins(4, 0, 4, 0)
+        tab_layout.setSpacing(0)
+
+        self.tab_buttons = {}
+        for label in ["Chat", "Logs", "Desktops", "Files"]:
+            btn = QPushButton(label)
+            btn.setStyleSheet(_TAB_STYLE_INACTIVE)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda checked, l=label: self._switch_tab(l))
+            tab_layout.addWidget(btn)
+            self.tab_buttons[label] = btn
+
+        tab_layout.addStretch()
+
+        close_btn = QPushButton("\u2715")
+        close_btn.setFixedSize(28, 28)
+        close_btn.setAccessibleName(tr(self.server_page.main_window.settings_store, "Close Chat Panel"))
+        close_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Hide the chat and files panel"))
+        close_btn.setStyleSheet(f"color: {TEXT_DIM}; font-size: 14px; border: none; border-radius: 4px;")
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.clicked.connect(self._close)
+        tab_layout.addWidget(close_btn)
+
+        layout.addWidget(tab_frame)
+
+        # --- Chat page ---
+        self.chat_page = QWidget()
+        chat_layout = QVBoxLayout(self.chat_page)
+        chat_layout.setContentsMargins(0, 0, 0, 0)
+        chat_layout.setSpacing(0)
+
+        self.chat_display = QTextEdit()
+        self.chat_display.setReadOnly(True)
+        self.chat_display.setStyleSheet(f"""
+            QTextEdit {{
+                background: {BG_SECONDARY}; color: {TEXT}; border: none;
+                padding: 12px; font-size: 13px;
+            }}
+        """)
+        chat_layout.addWidget(self.chat_display, 1)
+
+        chat_input_row = QHBoxLayout()
+        chat_input_row.setContentsMargins(12, 8, 12, 12)
+        chat_input_row.setSpacing(8)
+        self.chat_input = QLineEdit()
+        self.chat_input.setPlaceholderText(tr(self.server_page.main_window.settings_store, "Type a message..."))
+        self.chat_input.setStyleSheet(f"""
+            QLineEdit {{
+                background: {BG_TERTIARY}; color: {TEXT}; border: 1px solid #333;
+                border-radius: 8px; padding: 8px 12px; font-size: 13px;
+            }}
+            QLineEdit:focus {{ border-color: {ACCENT}; }}
+        """)
+        self.chat_input.returnPressed.connect(self._send_message)
+        chat_input_row.addWidget(self.chat_input, 1)
+
+        send_btn = QPushButton("\u27A4")
+        send_btn.setFixedSize(36, 36)
+        send_btn.setAccessibleName(tr(self.server_page.main_window.settings_store, "Send Channel Message"))
+        send_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Send the typed message to the current channel"))
+        send_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: {ACCENT}; color: #000; font-size: 16px; font-weight: bold;
+                border-radius: 18px;
+            }}
+            QPushButton:hover {{ background: {ACCENT_DIM}; }}
+        """)
+        send_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        send_btn.clicked.connect(self._send_message)
+        chat_input_row.addWidget(send_btn)
+        chat_layout.addLayout(chat_input_row)
+
+        # --- Logs page ---
+        self.logs_page = QWidget()
+        logs_layout = QVBoxLayout(self.logs_page)
+        logs_layout.setContentsMargins(0, 0, 0, 0)
+        logs_layout.setSpacing(0)
+
+        self.log_display = QTextEdit()
+        self.log_display.setReadOnly(True)
+        self.log_display.setStyleSheet(f"""
+            QTextEdit {{
+                background: {BG_SECONDARY}; color: {TEXT}; border: none;
+                padding: 12px; font-size: 12px; font-family: Consolas, "Courier New", monospace;
+            }}
+        """)
+        logs_layout.addWidget(self.log_display, 1)
+
+        log_controls = QHBoxLayout()
+        log_controls.setContentsMargins(12, 8, 12, 12)
+        log_controls.setSpacing(8)
+
+        self.log_clear_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Clear"))
+        self.log_clear_btn.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; font-size: 12px; padding: 6px 14px; border-radius: 6px;")
+        self.log_clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.log_clear_btn.clicked.connect(self.clear_log)
+        log_controls.addWidget(self.log_clear_btn)
+
+        self.log_save_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Save Log"))
+        self.log_save_btn.setStyleSheet(f"background: {ACCENT}; color: #000; font-weight: bold; font-size: 12px; padding: 6px 14px; border-radius: 6px;")
+        self.log_save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.log_save_btn.clicked.connect(self._save_log)
+        log_controls.addWidget(self.log_save_btn)
+
+        log_controls.addStretch()
+        logs_layout.addLayout(log_controls)
+
+        self._log_entries = []
+        self._log_max = 2000
+
+        # --- Desktops page ---
+        self.desktops_page = QWidget()
+        desktop_layout = QVBoxLayout(self.desktops_page)
+        desktop_layout.setContentsMargins(0, 0, 0, 0)
+        desktop_layout.setSpacing(0)
+
+        self.desktop_label = QLabel(tr(self.server_page.main_window.settings_store, "No desktop share active.\nJoin a channel to share or view desktops."))
+        self.desktop_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.desktop_label.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px; padding: 40px;")
+        desktop_layout.addWidget(self.desktop_label)
+
+        desktop_controls = QHBoxLayout()
+        desktop_controls.setContentsMargins(12, 8, 12, 12)
+        desktop_controls.setSpacing(8)
+
+        self.share_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Start Sharing"))
+        self.share_btn.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; font-size: 12px; padding: 6px 14px; border-radius: 6px;")
+        self.share_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        desktop_controls.addWidget(self.share_btn)
+
+        self.desktop_settings_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Settings"))
+        self.desktop_settings_btn.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; font-size: 12px; padding: 6px 14px; border-radius: 6px;")
+        self.desktop_settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        desktop_controls.addWidget(self.desktop_settings_btn)
+
+        desktop_controls.addStretch()
+        desktop_layout.addLayout(desktop_controls)
+
+        # --- Files page ---
+        self.files_page = QWidget()
+        files_layout = QVBoxLayout(self.files_page)
+        files_layout.setContentsMargins(0, 0, 0, 0)
+        files_layout.setSpacing(0)
+
+        self.files_label = QLabel(tr(self.server_page.main_window.settings_store, "Files in channel: /"))
+        self.files_label.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px; padding: 8px 12px; border-bottom: 1px solid {BORDER};")
+        files_layout.addWidget(self.files_label)
+
+        self.files_table = QTableWidget()
+        self.files_table.setColumnCount(3)
+        self.files_table.setHorizontalHeaderLabels([
+            tr(self.server_page.main_window.settings_store, "Name"),
+            tr(self.server_page.main_window.settings_store, "Size"),
+            tr(self.server_page.main_window.settings_store, "Owner"),
+        ])
+        self.files_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.files_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.files_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.files_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.files_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.files_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.files_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.files_table.customContextMenuRequested.connect(self._file_context_menu)
+        self.files_table.setStyleSheet(f"""
+            QTableWidget {{
+                background: {BG_SECONDARY}; border: none; gridline-color: {BORDER};
+                color: {TEXT};
+            }}
+            QTableWidget::item {{ padding: 6px 10px; }}
+            QTableWidget::item:selected {{ background: {BG_TERTIARY}; color: {ACCENT}; }}
+        """)
+        files_layout.addWidget(self.files_table, 1)
+
+        file_btn_row = QHBoxLayout()
+        file_btn_row.setContentsMargins(12, 8, 12, 12)
+        file_btn_row.setSpacing(8)
+
+        upload_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Upload"))
+        upload_btn.setStyleSheet(f"background: {ACCENT}; color: #000; font-weight: bold; font-size: 12px; padding: 6px 14px; border-radius: 6px;")
+        upload_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        upload_btn.clicked.connect(self._upload_file)
+        file_btn_row.addWidget(upload_btn)
+
+        download_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Download"))
+        download_btn.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; font-size: 12px; padding: 6px 14px; border-radius: 6px;")
+        download_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        download_btn.clicked.connect(self._download_file)
+        file_btn_row.addWidget(download_btn)
+
+        delete_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Delete"))
+        delete_btn.setStyleSheet(f"background: {RED}; color: white; font-size: 12px; padding: 6px 14px; border-radius: 6px;")
+        delete_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        delete_btn.clicked.connect(self._delete_file)
+        file_btn_row.addWidget(delete_btn)
+
+        files_layout.addLayout(file_btn_row)
+
+        stream_row = QHBoxLayout()
+        stream_row.setContentsMargins(12, 0, 12, 12)
+        stream_row.setSpacing(8)
+
+        self.stream_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Stream Media"))
+        self.stream_btn.setStyleSheet(f"background: {ACCENT}; color: #000; font-weight: bold; font-size: 12px; padding: 6px 14px; border-radius: 6px;")
+        self.stream_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.stream_btn.clicked.connect(self._start_media_stream)
+        stream_row.addWidget(self.stream_btn)
+
+        self.stop_stream_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Stop Stream"))
+        self.stop_stream_btn.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; font-size: 12px; padding: 6px 14px; border-radius: 6px;")
+        self.stop_stream_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.stop_stream_btn.clicked.connect(self._stop_media_stream)
+        stream_row.addWidget(self.stop_stream_btn)
+
+        files_layout.addLayout(stream_row)
+
+        self.stream_status = QLabel(tr(self.server_page.main_window.settings_store, "No media file is streaming."))
+        self.stream_status.setStyleSheet(f"color: {TEXT_DIM}; font-size: 11px; padding: 0 12px 12px 12px;")
+        self.stream_status.setWordWrap(True)
+        files_layout.addWidget(self.stream_status)
+
+        # Stacked pages
+        self.pages = {
+            "Chat": self.chat_page,
+            "Logs": self.logs_page,
+            "Desktops": self.desktops_page,
+            "Files": self.files_page,
+        }
+        self._stack_container = QFrame()
+        stack_layout = QVBoxLayout(self._stack_container)
+        stack_layout.setContentsMargins(0, 0, 0, 0)
+        stack_layout.setSpacing(0)
+        for page in self.pages.values():
+            stack_layout.addWidget(page)
+            page.hide()
+        self.chat_page.show()
+        self._current_tab = "Chat"
+
+        layout.addWidget(self._stack_container, 1)
+
+    # ---- Tab switching ----
+
+    def _switch_tab(self, tab):
+        self._current_tab = tab
+        if tab == "Chat":
+            self._unread_chat = 0
+        self._update_chat_badge()
+        for label, btn in self.tab_buttons.items():
+            btn.setStyleSheet(_TAB_STYLE_ACTIVE if label == tab else _TAB_STYLE_INACTIVE)
+        for name, page in self.pages.items():
+            page.setVisible(name == tab)
+        if tab == "Files":
+            self._load_files()
+
+    def _update_file_count(self, count):
+        self._file_count = count
+        self.tab_buttons["Files"].setText(f"Files ({count})" if count else "Files")
+
+    def _update_chat_badge(self):
+        if self._unread_chat > 0 and self._current_tab != "Chat":
+            self.tab_buttons["Chat"].setText(f"Chat ({self._unread_chat})")
+        else:
+            self.tab_buttons["Chat"].setText("Chat")
+
+    def _increment_unread(self):
+        if self._current_tab != "Chat":
+            self._unread_chat += 1
+            self._update_chat_badge()
+
+    # ---- Visibility (called by ServerPage header toggle) ----
+
+    def _close(self):
+        self.server_page._toggle_chat_panel()
+
+    def toggle_visible(self):
+        self.setVisible(not self.isVisible())
+
+    # ---- Chat ----
+
+    def on_system_message(self, text, bold=False):
+        from .accessibility import announce
+        self.append_log(text, "sys")
+        history_key = self._history_key()
+        entry = {
+            "kind": "system",
+            "text": text,
+            "bold": bool(bold),
+        }
+        self._chat_history.setdefault(history_key, []).append(entry)
+        self._append_entry_to_display(entry)
+        announce(text)
+
+    def on_message(self, msg):
+        from datetime import datetime
+        username = msg.get("from_username", "Unknown")
+        message = msg.get("message", "")
+        # Never render internal avatar-sync chunks as chat messages.
+        try:
+            pfp_prefix = getattr(self.server_page.main_window.client, "PFP_PREFIX", "CTPFP|")
+        except Exception:
+            pfp_prefix = "CTPFP|"
+        if str(message or "").lstrip().startswith(pfp_prefix):
+            return
+        channel_id = int(msg.get("channel_id", 0) or self._effective_chat_channel_id())
+        history_key = self._history_key()
+        from_user_id = msg.get("from_user_id", 0)
+        msg_type = msg.get("msg_type", 0)
+        more = bool(msg.get("more", False))
+        pending_key = (msg_type, from_user_id, history_key)
+        if more:
+            self._pending_messages[pending_key] = self._pending_messages.get(pending_key, "") + message
+            return
+        if pending_key in self._pending_messages:
+            message = self._pending_messages.pop(pending_key) + message
+        ts = msg.get("timestamp", 0)
+        time_str = ""
+        if ts:
+            try:
+                time_str = datetime.fromtimestamp(ts).strftime("%H:%M")
+            except Exception:
+                pass
+
+        is_me = from_user_id == self.server_page.my_user_id
+
+        display_name = username
+        try:
+            users = self.server_page.main_window.client.channel_users(
+                channel_id
+            )
+            for u in users:
+                if u.get("user_id") == from_user_id:
+                    display_name = u.get("nickname") or username
+                    break
+        except Exception:
+            pass
+
+        if is_me:
+            display_name = self.server_page.main_window.settings_store.get(
+                "display_name", display_name
+            )
+
+        if msg_type == 2:
+            self.append_log(
+                tr(self.server_page.main_window.settings_store, "Broadcast from {name}: {message}", name=display_name, message=message),
+                "msg",
+            )
+        elif msg_type == 1 and not is_me:
+            self.append_log(
+                tr(self.server_page.main_window.settings_store, "Private message from {name}: {message}", name=display_name, message=message),
+                "msg",
+            )
+        else:
+            self.append_log(f"{display_name}: {message}", "msg")
+
+        entry = {
+            "kind": "message",
+            "display_name": display_name,
+            "time_str": time_str,
+            "message": message,
+            "is_me": bool(is_me),
+            "channel_id": channel_id,
+        }
+        self._chat_history.setdefault(history_key, []).append(entry)
+        self._append_entry_to_display(entry)
+        from .accessibility import announce
+        announce(f"{display_name} says: {message}")
+        if not is_me:
+            self._increment_unread()
+
+    def _send_message(self):
+        text = self.chat_input.text().strip()
+        if not text:
+            return
+        ch_id = self.server_page.current_channel_id
+        self.server_page.main_window.client.send_channel_message(text, ch_id)
+        self.chat_input.clear()
+
+    # ---- Logs ----
+
+    _LOG_COLORS = {
+        "login": ACCENT,
+        "connect": ACCENT,
+        "user": TEXT_DIM,
+        "channel": TEXT_DIM,
+        "file": TEXT_DIM,
+        "msg": "#ccc",
+        "sys": ACCENT_DIM,
+        "error": RED,
+        "info": TEXT,
+    }
+
+    def append_log(self, text, kind="info"):
+        """Append one line to the session event log (Logs tab)."""
+        text = str(text or "")
+        if not text:
+            return
+        from datetime import datetime
+        time_str = datetime.now().strftime("%H:%M:%S")
+        self._log_entries.append(f"[{time_str}] {text}")
+        if len(self._log_entries) > self._log_max:
+            del self._log_entries[: len(self._log_entries) - self._log_max]
+        import html as _html
+        color = self._LOG_COLORS.get(kind, TEXT)
+        self.log_display.append(
+            f'<span style="color:#555;">[{time_str}]</span> '
+            f'<span style="color:{color};">{_html.escape(text)}</span>'
+        )
+        scrollbar = self.log_display.verticalScrollBar()
+        scrollbar.setValue(scrollbar.maximum())
+
+    def clear_log(self):
+        self._log_entries.clear()
+        self.log_display.clear()
+
+    def _save_log(self):
+        if not self._log_entries:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            tr(self.server_page.main_window.settings_store, "Save Log"),
+            "collidertalk_log.txt",
+            tr(self.server_page.main_window.settings_store, "Text Files (*.txt);;All Files (*.*)"),
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("\n".join(self._log_entries) + "\n")
+        except OSError:
+            QMessageBox.warning(
+                self,
+                tr(self.server_page.main_window.settings_store, "Save Log"),
+                tr(self.server_page.main_window.settings_store, "Could not save the log file."),
+            )
+
+    # ---- Files ----
+
+    def on_file_new(self, file_info):
+        self._files.append(file_info)
+        self._refresh_files()
+
+    def on_file_remove(self, file_info):
+        fid = file_info.get("file_id", 0)
+        self._files = [f for f in self._files if f.get("file_id") != fid]
+        self._refresh_files()
+
+    def _load_files(self):
+        ch_id = self.server_page.current_channel_id
+        if not ch_id:
+            return
+        try:
+            files = self.server_page.main_window.client.channel_files(ch_id)
+            self._files = files
+            self._refresh_files()
+        except Exception:
+            pass
+
+    def _refresh_files(self):
+        count = len(self._files)
+        self._update_file_count(count)
+        self.files_table.setRowCount(count)
+        for i, f in enumerate(self._files):
+            name_item = QTableWidgetItem(f.get("name", ""))
+            size = f.get("size", 0)
+            if size >= 1048576:
+                size_str = f"{size / 1048576:.1f} MB"
+            elif size >= 1024:
+                size_str = f"{size / 1024:.1f} kB"
+            else:
+                size_str = f"{size} B"
+            size_item = QTableWidgetItem(size_str)
+            owner_item = QTableWidgetItem(f.get("username", ""))
+            self.files_table.setItem(i, 0, name_item)
+            self.files_table.setItem(i, 1, size_item)
+            self.files_table.setItem(i, 2, owner_item)
+
+    def _upload_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, tr(self.server_page.main_window.settings_store, "Upload File"))
+        if path:
+            ch_id = self.server_page.current_channel_id
+            self.server_page.main_window.client.send_file(path, ch_id)
+
+    def _download_file(self):
+        row = self.files_table.currentRow()
+        if row < 0 or row >= len(self._files):
+            return
+        f = self._files[row]
+        dest, _ = QFileDialog.getSaveFileName(self, tr(self.server_page.main_window.settings_store, "Save File"), f.get("name", ""))
+        if dest:
+            ch_id = self.server_page.current_channel_id
+            self.server_page.main_window.client.recv_file(f["file_id"], dest, ch_id)
+
+    def _delete_file(self):
+        row = self.files_table.currentRow()
+        if row < 0 or row >= len(self._files):
+            return
+        f = self._files[row]
+        reply = QMessageBox.question(self, tr(self.server_page.main_window.settings_store, "Delete File"), tr(self.server_page.main_window.settings_store, "Delete '{name}'?", name=f.get('name', '')))
+        if reply == QMessageBox.StandardButton.Yes:
+            ch_id = self.server_page.current_channel_id
+            self.server_page.main_window.client.delete_file(f["file_id"], ch_id)
+
+    def _file_context_menu(self, pos):
+        row = self.files_table.rowAt(pos.y())
+        if row < 0 or row >= len(self._files):
+            return
+        menu = AccessibleMenu(self)
+        download_action = menu.addAction(tr(self.server_page.main_window.settings_store, "Download"))
+        download_action.triggered.connect(self._download_file)
+        delete_action = menu.addAction(tr(self.server_page.main_window.settings_store, "Delete"))
+        delete_action.triggered.connect(self._delete_file)
+        menu.exec(self.files_table.mapToGlobal(pos))
+
+    def reset_files(self):
+        self._files.clear()
+        self._refresh_files()
+
+    def set_current_channel(self, channel_id):
+        self._current_chat_channel_id = int(channel_id or 0)
+        if not self.chat_display.toPlainText().strip():
+            self._render_chat_history(self._history_key())
+
+    def _start_media_stream(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            tr(self.server_page.main_window.settings_store, "Stream Media File"),
+            "",
+            tr(self.server_page.main_window.settings_store, "Media Files (*.wav *.mp3 *.ogg *.flac *.wma *.mp4 *.mkv *.avi);;All Files (*.*)")
+        )
+        if not path:
+            return
+        ok = self.server_page.main_window.client.start_media_stream(path)
+        if ok:
+            self._stream_media = path
+            self.stream_status.setText(tr(self.server_page.main_window.settings_store, "Streaming: {path}", path=path))
+            self.on_system_message(tr(self.server_page.main_window.settings_store, "Started streaming media file: {path}", path=path))
+            if self.server_page.main_window.settings_store.sound_event("media_stream"):
+                sounds.play_event("stream_start")
+        else:
+            QMessageBox.warning(self, tr(self.server_page.main_window.settings_store, "Stream Media"), tr(self.server_page.main_window.settings_store, "Could not start streaming that media file."))
+
+    def _stop_media_stream(self):
+        ok = self.server_page.main_window.client.stop_media_stream()
+        if ok:
+            self._stream_media = None
+            self.stream_status.setText(tr(self.server_page.main_window.settings_store, "No media file is streaming."))
+            self.on_system_message(tr(self.server_page.main_window.settings_store, "Stopped streaming media file."))
+            if self.server_page.main_window.settings_store.sound_event("media_stream"):
+                sounds.play_event("stream_stop")
+        else:
+            QMessageBox.warning(self, tr(self.server_page.main_window.settings_store, "Stop Stream"), tr(self.server_page.main_window.settings_store, "Could not stop media streaming."))
+
+    def toggle_media_stream(self):
+        if self.server_page.main_window.client and self.server_page.main_window.client.current_media_stream():
+            self._stop_media_stream()
+        else:
+            self._start_media_stream()
+
+    def on_stream_media_file(self, media_info):
+        if not media_info:
+            return
+        file_name = media_info.get("file_name") or "(unknown media file)"
+        elapsed = media_info.get("elapsed_msec", 0) // 1000
+        duration = media_info.get("duration_msec", 0) // 1000
+        if duration > 0:
+            self.stream_status.setText(tr(self.server_page.main_window.settings_store, "Streaming: {file_name} ({elapsed}s / {duration}s)", file_name=file_name, elapsed=elapsed, duration=duration))
+        else:
+            self.stream_status.setText(tr(self.server_page.main_window.settings_store, "Streaming: {file_name}", file_name=file_name))
+
+    def _effective_chat_channel_id(self):
+        return int(self.server_page.current_channel_id or self._current_chat_channel_id or 0)
+
+    def _render_chat_history(self, channel_id):
+        self.chat_display.clear()
+        for entry in self._chat_history.get(int(channel_id or 0), []):
+            self._append_entry_to_display(entry)
+        cursor = self.chat_display.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        self.chat_display.setTextCursor(cursor)
+
+    def _history_key(self):
+        return self.SERVER_HISTORY_KEY
+
+    def _append_entry_to_display(self, entry):
+        if entry.get("kind") == "system":
+            weight = "bold" if entry.get("bold") else "normal"
+            html = f'<br><span style="color:{ACCENT};font-weight:{weight};font-size:12px;">{entry.get("text", "")}</span><br>'
+        else:
+            name_color = ACCENT if entry.get("is_me") else "#ffffff"
+            html = f'<span style="color:{name_color};font-weight:bold;">{entry.get("display_name", "Unknown")}</span>'
+            if entry.get("time_str"):
+                html += f' <span style="color:#555;font-size:11px;">{entry.get("time_str")}</span>'
+            html += f'<br><span style="color:#ccc;">{entry.get("message", "")}</span><br>'
+        self.chat_display.append(html)

@@ -1,0 +1,39 @@
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+
+# Logs and local databases
+*.log
+*.db
+*.sqlite
+
+# User data (stored in AppData, never in repo)
+*.pfp
+
+# Build output
+dist/
+build/
+*.spec
+*.exe
+installer/output/
+
+# Third-party binaries (TeamTalk SDK / FFmpeg DLLs)
+*.dll
+*.old
+
+# Local runtime files
+tt5srv.xml
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store

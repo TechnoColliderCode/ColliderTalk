@@ -1,0 +1,258 @@
+"""Desktop Audio Sharing dialog, matching TeamTalk X's dialog."""
+
+import os
+import sys
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
+    QPushButton, QRadioButton, QVBoxLayout, QWidget,
+)
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
+from desktop_audio import list_audio_apps
+
+from .style import ACCENT, BG_SECONDARY, BG_TERTIARY, BORDER, TEXT, TEXT_DIM
+from .i18n import tr
+
+
+class DesktopAudioShareDialog(QDialog):
+    """Choose what audio to share: Entire Desktop or Single Application."""
+
+    def __init__(self, settings_store=None, parent=None):
+        super().__init__(parent)
+        self.settings_store = settings_store
+        self._apps = []
+        self._valid_app_count = 0
+        self.setObjectName("DesktopAudioShareDlg")
+        self.setWindowTitle(tr(settings_store, "Desktop Audio Sharing"))
+        self.setModal(True)
+        self.setMinimumWidth(560)
+        self.setAccessibleName(tr(settings_store, "Desktop Audio Sharing"))
+        self.setAccessibleDescription(
+            tr(settings_store, "Select audio sharing mode and options."))
+        self.setStyleSheet(f"""
+            QDialog {{
+                background: {BG_SECONDARY};
+                color: {TEXT};
+            }}
+            QLabel {{
+                color: {TEXT};
+                font-size: 13px;
+            }}
+            QLabel:disabled {{
+                color: {TEXT_DIM};
+            }}
+            QRadioButton, QCheckBox {{
+                color: {TEXT};
+                font-size: 13px;
+                spacing: 8px;
+            }}
+            QRadioButton:disabled, QCheckBox:disabled {{
+                color: {TEXT_DIM};
+            }}
+            QComboBox {{
+                background: {BG_TERTIARY};
+                color: {TEXT};
+                border: 1px solid {BORDER};
+                border-radius: 4px;
+                padding: 5px 8px;
+                min-height: 22px;
+            }}
+            QComboBox:disabled {{
+                color: {TEXT_DIM};
+                background: {BG_SECONDARY};
+            }}
+            QComboBox QAbstractItemView {{
+                background: {BG_TERTIARY};
+                color: {TEXT};
+                selection-background-color: {ACCENT};
+                selection-color: #000000;
+            }}
+            QPushButton {{
+                background: {BG_TERTIARY};
+                color: {TEXT};
+                border: 1px solid {BORDER};
+                border-radius: 4px;
+                padding: 6px 18px;
+                min-width: 76px;
+            }}
+            QPushButton:hover {{
+                border-color: {ACCENT};
+            }}
+            QPushButton:default {{
+                border: 1px solid {ACCENT};
+            }}
+            QPushButton:disabled {{
+                color: {TEXT_DIM};
+            }}
+        """)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 12)
+        layout.setSpacing(10)
+
+        self.entire_radio = QRadioButton(tr(settings_store, "&Entire Desktop"))
+        self.entire_radio.setObjectName("entireDesktopRadio")
+        self.entire_radio.setChecked(True)
+        self.entire_radio.setAccessibleName(tr(settings_store, "Entire Desktop"))
+        self.entire_radio.setAccessibleDescription(
+            tr(settings_store, "Capture audio from all applications."))
+        self.entire_radio.toggled.connect(self._update_controls)
+        layout.addWidget(self.entire_radio)
+
+        self.exclude_cb = QCheckBox(tr(settings_store, "Exclude &screen reader"))
+        self.exclude_cb.setObjectName("excludeScreenReaderCheck")
+        self.exclude_cb.setChecked(True)
+        self.exclude_cb.setAccessibleName(tr(settings_store, "Exclude screen reader"))
+        self.exclude_cb.setAccessibleDescription(
+            tr(settings_store, "Excludes screen reader speech output from stream."))
+        self.exclude_cb.setToolTip(
+            tr(settings_store, "Excludes screen reader speech output."))
+        sr_row = QHBoxLayout()
+        sr_row.setContentsMargins(24, 0, 0, 0)
+        sr_row.addWidget(self.exclude_cb)
+        layout.addLayout(sr_row)
+
+        self.single_radio = QRadioButton(tr(settings_store, "Single &Application"))
+        self.single_radio.setObjectName("singleAppRadio")
+        self.single_radio.setAccessibleName(tr(settings_store, "Single Application"))
+        self.single_radio.setAccessibleDescription(
+            tr(settings_store, "Capture audio from a single application only."))
+        self.single_radio.toggled.connect(self._update_controls)
+        layout.addWidget(self.single_radio)
+
+        app_row = QHBoxLayout()
+        app_row.setContentsMargins(24, 0, 0, 0)
+        app_row.setSpacing(8)
+        self.app_label = QLabel(tr(settings_store, "&Application:"))
+        self.app_label.setObjectName("appLabel")
+        self.app_label.setAccessibleName(tr(settings_store, "Application"))
+        self.app_label.setMinimumWidth(78)
+        app_row.addWidget(self.app_label)
+        self.app_combo = QComboBox()
+        self.app_combo.setObjectName("appComboBox")
+        self.app_combo.setAccessibleName(tr(settings_store, "Application"))
+        self.app_combo.setAccessibleDescription(
+            tr(settings_store, "Select application to capture audio."))
+        self.app_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.app_combo.setMinimumContentsLength(24)
+        self.app_combo.currentIndexChanged.connect(self._update_controls)
+        app_row.addWidget(self.app_combo, 1)
+        layout.addLayout(app_row)
+
+        layout.addSpacing(24)
+
+        self.button_box = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.button_box.setObjectName("buttonBox")
+        self.ok_btn = self.button_box.button(QDialogButtonBox.StandardButton.Ok)
+        self.cancel_btn = self.button_box.button(QDialogButtonBox.StandardButton.Cancel)
+        self.ok_btn.setText(tr(settings_store, "OK"))
+        self.cancel_btn.setText(tr(settings_store, "Cancel"))
+        self.ok_btn.setDefault(True)
+        self.button_box.accepted.connect(self.accept)
+        self.button_box.rejected.connect(self.reject)
+        layout.addWidget(self.button_box)
+
+        self._refresh_apps()
+        self._update_controls()
+
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setInterval(1000)
+        self._refresh_timer.timeout.connect(self._refresh_apps)
+        self._refresh_timer.start()
+
+    def done(self, result):
+        try:
+            self._refresh_timer.stop()
+        except Exception:
+            pass
+        super().done(result)
+
+    def _selected_pid_value(self):
+        data = self.app_combo.currentData()
+        try:
+            return int(data) if data is not None else None
+        except Exception:
+            return None
+
+    def _refresh_apps(self):
+        try:
+            fresh = list_audio_apps()
+        except Exception:
+            fresh = []
+        selected_pid = self._selected_pid_value() if self._apps else None
+        old_by_pid = {int(a["pid"]): dict(a) for a in self._apps}
+        merged = []
+        seen = set()
+        for app in fresh or []:
+            try:
+                pid = int(app.get("pid") or 0)
+            except Exception:
+                continue
+            if not pid or pid in seen:
+                continue
+            seen.add(pid)
+            merged.append({
+                "pid": pid,
+                "label": str(app.get("title") or app.get("name") or f"PID {pid}"),
+            })
+        if selected_pid is not None and selected_pid not in seen:
+            old = old_by_pid.get(selected_pid)
+            if old is not None:
+                merged.insert(0, old)
+                seen.add(selected_pid)
+
+        if merged == self._apps and self.app_combo.count() > 0:
+            self._valid_app_count = len([a for a in merged if a.get("pid")])
+            self._update_controls()
+            return
+
+        self._apps = merged
+        self.app_combo.blockSignals(True)
+        self.app_combo.clear()
+        if merged:
+            for app in merged:
+                self.app_combo.addItem(app["label"], int(app["pid"]))
+            if selected_pid is not None:
+                idx = self.app_combo.findData(selected_pid)
+                if idx >= 0:
+                    self.app_combo.setCurrentIndex(idx)
+            elif self.app_combo.count() > 0:
+                self.app_combo.setCurrentIndex(0)
+            self._valid_app_count = len(merged)
+        else:
+            self.app_combo.addItem(
+                tr(self.settings_store, "No applications found"), None)
+            self._valid_app_count = 0
+        self.app_combo.blockSignals(False)
+        self._update_controls()
+
+    def _update_controls(self, *_args):
+        single = bool(self.single_radio.isChecked())
+        has_app = bool(self._valid_app_count > 0)
+        self.exclude_cb.setEnabled(not single)
+        self.app_label.setEnabled(single and has_app)
+        self.app_combo.setEnabled(single and has_app)
+        self.ok_btn.setEnabled((not single) or (has_app and self._selected_pid_value() is not None))
+
+    def selected_mode(self):
+        return "application" if self.single_radio.isChecked() else "desktop"
+
+    def selected_pid(self):
+        if not self.single_radio.isChecked():
+            return None
+        return self._selected_pid_value()
+
+    def exclude_screen_reader(self):
+        return bool(self.exclude_cb.isChecked())
+
+    def options(self):
+        mode = self.selected_mode()
+        return {
+            "mode": mode,
+            "target_pid": self.selected_pid() if mode == "application" else None,
+            "exclude_screen_reader": bool(self.exclude_cb.isChecked()) if mode == "desktop" else False,
+        }
