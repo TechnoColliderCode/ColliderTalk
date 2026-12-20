@@ -572,7 +572,8 @@ class MainWindow(QMainWindow):
             self._channel_presence_ready_at = 0.0
             mic_enabled = bool(self.settings_store.get("mic_enabled", True))
             deafen = bool(self.settings_store.get("deafen", False))
-            self.client.set_mic_enabled(mic_enabled)
+            # Deafen also mutes the microphone, like Discord.
+            self.client.set_mic_enabled(mic_enabled and not deafen)
             self.client.set_output_muted(deafen)
             self.client.set_voice_activation(
                 bool(self.settings_store.get("voice_activation", False)),
@@ -587,7 +588,7 @@ class MainWindow(QMainWindow):
                     float(self.settings_store.get("desktop_audio_volume", 100) or 100) / 100.0)
             except Exception:
                 pass
-            self.server_page.control_bar.set_mic_state(mic_enabled)
+            self.server_page.control_bar.set_mic_state(mic_enabled and not deafen)
             self.server_page.control_bar.set_deafen_state(deafen)
             entry = getattr(self.server_page, "current_server", None)
             if entry:

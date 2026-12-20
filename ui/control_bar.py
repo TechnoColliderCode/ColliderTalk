@@ -184,11 +184,11 @@ class ControlBar(QWidget):
         layout.addWidget(self.camera_btn)
 
         # Deafen (master mute local)
-        self.deafen_btn = self._make_button("headphones", tr(self.server_page.main_window.settings_store, "Deafen (local mute all)"))
+        self.deafen_btn = self._make_button("headphones", tr(self.server_page.main_window.settings_store, "Deafen (mute audio and microphone)"))
         self.deafen_btn.setCheckable(True)
         self.deafen_btn.setChecked(False)
         self.deafen_btn.setAccessibleName(tr(self.server_page.main_window.settings_store, "Deafen Toggle"))
-        self.deafen_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Mute all audio locally. Currently not deafened."))
+        self.deafen_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Mute all audio locally and mute your microphone. Currently not deafened."))
         self.deafen_btn.clicked.connect(self._toggle_deafen)
         layout.addWidget(self.deafen_btn)
 
@@ -255,6 +255,10 @@ class ControlBar(QWidget):
 
     def _toggle_mic(self):
         enabled = self.mic_btn.isChecked()
+        if enabled and self.deafen_btn.isChecked():
+            # Like Discord: using the microphone again also turns deafen off.
+            self.deafen_btn.setChecked(False)
+            self._apply_deafen(False)
         if self.server_page.main_window.client:
             self.server_page.main_window.client.set_mic_enabled(enabled)
         self.server_page.main_window.settings_store.set("mic_enabled", enabled)
@@ -365,13 +369,29 @@ class ControlBar(QWidget):
         self._style_camera()
 
     def _toggle_deafen(self):
-        enabled = self.deafen_btn.isChecked()
-        if self.server_page.main_window.client:
-            self.server_page.main_window.client.set_output_muted(enabled)
-        self.server_page.main_window.settings_store.set("deafen", enabled)
-        if self.server_page.main_window.settings_store.sound_event("mute_all"):
+        self._apply_deafen(self.deafen_btn.isChecked())
+
+    def _apply_deafen(self, enabled):
+        """Mute all audio and the microphone while deafened (like Discord)."""
+        mw = self.server_page.main_window
+        store = mw.settings_store
+        if mw.client:
+            mw.client.set_output_muted(enabled)
+        store.set("deafen", enabled)
+        # The microphone setting in the store stays as the user chose it.
+        # Deafen only silences the microphone for as long as it is on.
+        if enabled:
+            if mw.client:
+                mw.client.set_mic_enabled(False)
+            self.set_mic_state(False)
+        else:
+            mic_enabled = bool(store.get("mic_enabled", True))
+            if mw.client:
+                mw.client.set_mic_enabled(mic_enabled)
+            self.set_mic_state(mic_enabled)
+        if store.sound_event("mute_all"):
             sounds.play_event("mute_all" if enabled else "unmute_all")
-        self.deafen_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Mute all audio locally. Currently deafened." if enabled else "Mute all audio locally. Currently not deafened."))
+        self.deafen_btn.setAccessibleDescription(tr(store, "Mute all audio locally and mute your microphone. Currently deafened." if enabled else "Mute all audio locally and mute your microphone. Currently not deafened."))
         self._style_deafen()
 
     def _style_deafen(self):
@@ -485,7 +505,7 @@ class ControlBar(QWidget):
 
     def set_deafen_state(self, enabled):
         self.deafen_btn.setChecked(bool(enabled))
-        self.deafen_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Mute all audio locally. Currently deafened." if enabled else "Mute all audio locally. Currently not deafened."))
+        self.deafen_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Mute all audio locally and mute your microphone. Currently deafened." if enabled else "Mute all audio locally and mute your microphone. Currently not deafened."))
         self._style_deafen()
 
     def sync_from_settings(self):

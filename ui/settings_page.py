@@ -469,7 +469,7 @@ class SettingsPage(QWidget):
             "4. Use the control bar to mute/unmute, record, or share your screen<br><br>"
             "<b>Controls:</b><br>"
             "- <b>Mute (TX)</b>: Toggle microphone transmission<br>"
-            "- <b>Deafen</b>: Mute all audio locally<br>"
+            "- <b>Deafen</b>: Mute all audio locally and mute your microphone<br>"
             "- <b>Record</b>: Record channel audio to a WAV file<br>"
             "- <b>Share Screen</b>: Enable desktop sharing<br>"
             "- <b>Raise Hand</b>: Signal that you want to speak<br><br>"
@@ -501,55 +501,8 @@ class SettingsPage(QWidget):
         about_desc.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
         about_layout.addWidget(about_desc)
 
-        # BearWare SDK license (the 30-day trial expires and blocks login).
-        license_title = QLabel()
-        license_title.setStyleSheet(f"font-size: 15px; font-weight: bold; color: {ACCENT}; margin-top: 16px;")
-        about_layout.addWidget(license_title)
-        self.license_title = license_title
-
-        self.license_status = QLabel()
-        self.license_status.setWordWrap(True)
-        self.license_status.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
-        about_layout.addWidget(self.license_status)
-
-        self.license_hint = QLabel()
-        self.license_hint.setWordWrap(True)
-        self.license_hint.setStyleSheet(f"color: #555; font-size: 11px;")
-        about_layout.addWidget(self.license_hint)
-
-        license_form = QFormLayout()
-        license_form.setSpacing(10)
-        self.license_name_input = QLineEdit()
-        self.license_key_input = QLineEdit()
-        self.license_key_input.setEchoMode(QLineEdit.EchoMode.Password)
-        for w in (self.license_name_input, self.license_key_input):
-            w.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; border: 1px solid #333; border-radius: 6px; padding: 6px 10px;")
-        self.license_name_label = QLabel()
-        self.license_key_label = QLabel()
-        for lbl in (self.license_name_label, self.license_key_label):
-            lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px;")
-        license_form.addRow(self.license_name_label, self.license_name_input)
-        license_form.addRow(self.license_key_label, self.license_key_input)
-        about_layout.addLayout(license_form)
-
-        license_btn_row = QHBoxLayout()
-        license_btn_row.setSpacing(8)
-        self.license_save_btn = QPushButton()
-        self.license_save_btn.setStyleSheet(f"background: {ACCENT}; color: #000; font-weight: bold; padding: 8px 16px; border-radius: 6px;")
-        self.license_save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.license_save_btn.clicked.connect(self._save_sdk_license)
-        self.license_clear_btn = QPushButton()
-        self.license_clear_btn.setStyleSheet(f"background: {RED}; color: white; font-weight: bold; padding: 8px 16px; border-radius: 6px;")
-        self.license_clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.license_clear_btn.clicked.connect(self._clear_sdk_license)
-        license_btn_row.addWidget(self.license_save_btn)
-        license_btn_row.addWidget(self.license_clear_btn)
-        license_btn_row.addStretch()
-        about_layout.addLayout(license_btn_row)
-
         about_layout.addStretch()
         self._add_nav_item("About", about_widget)
-        self._refresh_license_status()
 
     def _build_sound_page(self):
         widget = QWidget()
@@ -939,75 +892,6 @@ class SettingsPage(QWidget):
         self.main_window._reload_shortcuts()
         QMessageBox.information(self, tr(self.main_window.settings_store, "Shortcuts"), tr(self.main_window.settings_store, "Shortcuts updated."))
 
-    # ------------------------------------------------------------------
-    # BearWare SDK license (Settings > About)
-    # ------------------------------------------------------------------
-    def _refresh_license_status(self):
-        s = self.main_window.settings_store
-        if config.TEAMTALK_REG_NAME and config.TEAMTALK_REG_KEY:
-            self.license_status.setText(tr(
-                s, "SDK license saved for: {name}",
-                name=config.TEAMTALK_REG_NAME))
-            self.license_status.setStyleSheet(f"color: {ACCENT}; font-size: 12px; font-weight: bold;")
-            if not self.license_name_input.text().strip():
-                self.license_name_input.setText(config.TEAMTALK_REG_NAME)
-        else:
-            self.license_status.setText(tr(
-                s, "No SDK license yet - the TeamTalk SDK is running in its 30-day trial mode, which expires and then blocks logging in."))
-            self.license_status.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
-        self.license_clear_btn.setEnabled(bool(config.TEAMTALK_REG_NAME and config.TEAMTALK_REG_KEY))
-
-    def _save_sdk_license(self):
-        s = self.main_window.settings_store
-        name = self.license_name_input.text().strip()
-        key = self.license_key_input.text().strip()
-        if not name or not key:
-            QMessageBox.warning(
-                self, tr(s, "SDK License"),
-                tr(s, "Enter both the license name and the license key from BearWare.dk."))
-            return
-        try:
-            config.save_license(name, key)
-        except OSError as exc:
-            QMessageBox.warning(
-                self, tr(s, "SDK License"),
-                tr(s, "Could not write the license file: {error}", error=str(exc)))
-            return
-        config.TEAMTALK_REG_NAME = name
-        config.TEAMTALK_REG_KEY = key
-        applied = False
-        try:
-            from TeamTalk5 import setLicense
-            applied = bool(setLicense(name, key))
-        except Exception:
-            applied = False
-        self.license_key_input.clear()
-        self._refresh_license_status()
-        if applied:
-            QMessageBox.information(
-                self, tr(s, "SDK License"),
-                tr(s, "License saved and applied. Restart ColliderTalk if you still see the trial message."))
-        else:
-            QMessageBox.information(
-                self, tr(s, "SDK License"),
-                tr(s, "License saved. Restart ColliderTalk to apply it."))
-
-    def _clear_sdk_license(self):
-        s = self.main_window.settings_store
-        answer = QMessageBox.question(
-            self, tr(s, "SDK License"),
-            tr(s, "Remove the saved SDK license from this computer?"),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No)
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-        config.clear_license()
-        config.TEAMTALK_REG_NAME = ""
-        config.TEAMTALK_REG_KEY = ""
-        self.license_name_input.clear()
-        self.license_key_input.clear()
-        self._refresh_license_status()
-
     def refresh_translations(self):
         s = self.main_window.settings_store
         self.setAccessibleName(tr(s, "Settings Page"))
@@ -1056,14 +940,3 @@ class SettingsPage(QWidget):
             self.shortcuts_apply_btn.setText(tr(s, "Apply Shortcuts"))
         if hasattr(self, "monitor_page"):
             self.monitor_page.refresh_texts()
-        if hasattr(self, "license_title"):
-            self.license_title.setText(tr(s, "TeamTalk SDK License"))
-            self.license_hint.setText(tr(
-                s, "Free for open-source projects: email contact@bearware.dk describing "
-                   "ColliderTalk and you will receive a license name and key. Paste them "
-                   "here - the key is stored only on this computer (bearware.key)."))
-            self.license_name_label.setText(tr(s, "License name:"))
-            self.license_key_label.setText(tr(s, "License key:"))
-            self.license_save_btn.setText(tr(s, "Save License"))
-            self.license_clear_btn.setText(tr(s, "Remove License"))
-            self._refresh_license_status()
