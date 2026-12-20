@@ -28,7 +28,19 @@ _BUNDLED_EVENT_FILES = {
     "leave_channel": "leave_channel.mp3",
     "private_message": "private_message.mp3",
     "channel_message": "channel_message.mp3",
+    "message_self": "message_self.mp3",
+    "connection_lost": "connection_lost.mp3",
     "file_tx_complete": "filetx_complete.mp3",
+    "file_update": "file_update.mp3",
+    "question_mode": "question_mode.mp3",
+    "mute_all": "mute_all.mp3",
+    "unmute_all": "unmute_all.mp3",
+    "voiceact_on": "voiceact_on.mp3",
+    "voiceact_off": "voiceact_off.mp3",
+    "mic_tx_on": "mic_tx_on.mp3",
+    "mic_tx_off": "mic_tx_off.mp3",
+    "stream_start": "stream_start.mp3",
+    "stream_stop": "stream_stop.mp3",
 }
 
 _SCHEME_EVENT_FILES = {
