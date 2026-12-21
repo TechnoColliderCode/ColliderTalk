@@ -115,7 +115,6 @@ class BotClient(TeamTalk):
         self._upload_lock = threading.Lock()
         self._upload_active = None
         self._pending_channel = None
-        self._desktop_frame_keep = None
 
     # ------------------------------------------------------------------ public
     def start(self):
@@ -290,61 +289,6 @@ class BotClient(TeamTalk):
             return self._send_chunks(text, TextMsgType.MSGTYPE_USER, to_user_id=int(to_user_id))
         except Exception as exc:
             self._log(f"Private message failed: {exc}")
-            return False
-
-    # ------------------------------------------------------------------ desktop sharing
-    def desktop_tx_active(self):
-        """True while TeamTalk is sending a desktop bitmap."""
-        try:
-            return bool(int(self.getFlags()) & 0x00000400)
-        except Exception:
-            return False
-
-    def send_desktop_frame(self, frame_bytes, width, height,
-                           source_format=3, transmit_format=2, timeout=3.0):
-        """Queue one bitmap for desktop sharing. Returns TT result or None.
-
-        source_format: DesktopWindow.bmpFormat (3 = BMP_RGB24).
-        transmit_format: nConvertBmpFormat (2 = BMP_RGB16_555).
-        """
-        try:
-            from TeamTalk5 import DesktopWindow, _SendDesktopWindow
-            data = bytes(frame_bytes)
-            if not data:
-                return None
-            buf = ctypes.create_string_buffer(data, len(data))
-            dw = DesktopWindow()
-            dw.nWidth = int(width)
-            dw.nHeight = int(height)
-            dw.bmpFormat = int(source_format)
-            dw.nBytesPerLine = int(width) * 3
-            dw.nSessionID = 0
-            dw.nProtocol = 1  # DESKTOPPROTOCOL_ZLIB_1
-            dw.frameBuffer = ctypes.cast(buf, ctypes.c_void_p)
-            dw.nFrameBufferSize = len(data)
-            # Keep the bitmap and struct alive until the next frame. TeamTalk
-            # can still read the buffer while the desktop transfer is active.
-            self._desktop_frame_keep = (buf, dw, data)
-
-            def _send():
-                return int(_SendDesktopWindow(
-                    self._tt, ctypes.byref(dw), int(transmit_format)))
-
-            return self.call_on_tt(_send, timeout=timeout)
-        except Exception as exc:
-            self._log(f"Desktop frame failed: {exc}")
-            return None
-
-    def close_desktop_window(self, timeout=2.0):
-        """Close the bot's shared desktop session."""
-        try:
-            from TeamTalk5 import _CloseDesktopWindow
-            res = self.call_on_tt(
-                lambda: bool(_CloseDesktopWindow(self._tt)), timeout=timeout)
-            self._desktop_frame_keep = None
-            return res
-        except Exception:
-            self._desktop_frame_keep = None
             return False
 
     def change_nickname(self, nickname):
@@ -573,11 +517,6 @@ class BotClient(TeamTalk):
         self.connected = False
         self.logged_in = False
         self.my_channel_id = 0
-        try:
-            from TeamTalk5 import _CloseDesktopWindow
-            _CloseDesktopWindow(self._tt)
-        except Exception:
-            pass
         if was:
             self._log("Connection lost.")
             self._emit("connection_lost", None)

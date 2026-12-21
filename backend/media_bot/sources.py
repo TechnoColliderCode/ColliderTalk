@@ -64,53 +64,6 @@ def _finalize(track):
     return track
 
 
-VIDEO_EXTS = (".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".wmv", ".flv")
-
-
-def is_video_source(track):
-    """True when the track can be shown as video in the shared screen."""
-    if not track:
-        return False
-    if track.get("source") == "yt":
-        return True
-    if track.get("source") == "local":
-        path = str(track.get("url") or "").lower()
-        return path.endswith(VIDEO_EXTS)
-    return False
-
-
-def resolve_video_stream(track):
-    """Return (url, headers) for the video stream of a track."""
-    if not track:
-        raise RuntimeError("No track.")
-    if track.get("source") == "local":
-        path = str(track.get("url") or "")
-        if not os.path.isfile(path):
-            raise RuntimeError("Video file not found.")
-        return path, {}
-    if track.get("source") == "yt":
-        target = track.get("webpage_url") or track.get("url")
-        if not target:
-            raise RuntimeError("No YouTube URL for video.")
-        opts = {
-            "format": ("bestvideo[height<=360][fps<=30][ext=mp4]/"
-                       "bestvideo[height<=360][ext=mp4]/"
-                       "bestvideo[height<=360][fps<=30]/"
-                       "bestvideo[height<=360]/bestvideo[ext=mp4]/bestvideo/best")
-        }
-        with _ydl(opts) as ydl:
-            info = ydl.extract_info(target, download=False)
-        if info and info.get("entries"):
-            entries = [e for e in info["entries"] if e]
-            if entries:
-                info = entries[0]
-        url = (info or {}).get("url")
-        if not url:
-            raise RuntimeError("No video stream found.")
-        return url, ((info or {}).get("http_headers") or {})
-    raise RuntimeError("This track has no video.")
-
-
 def cookies_file():
     """Path of the imported cookies.txt, or None when it is not there."""
     path = os.path.join(config.DATA_DIR, "cookies.txt")

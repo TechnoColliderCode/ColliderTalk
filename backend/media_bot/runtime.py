@@ -23,7 +23,6 @@ from media_bot.client import BotClient, CLIENT_NAME
 from media_bot.player import AudioPlayer
 from media_bot import sources, ai, lyrics, spotify, wattpad, timevoice, dj, eas
 from media_bot import radio as radiomod
-from media_bot import video_share
 from media_bot.helptext import HELP_TEXT
 from media_bot.bingo import BingoGame
 
@@ -116,7 +115,6 @@ class MediaBotRuntime:
         self._eas_status = ""
         self._eas_status_until = 0.0
         self._eas_status_gen = 0
-        self._video_share = None
         self.bingo = None
         self.dj_active = False
         self._time_voice_pack = 0
@@ -276,7 +274,6 @@ class MediaBotRuntime:
         self._log("Stopping media bot ...")
         self.dj_active = False
         self._stop_radio_watch()
-        self._stop_video_share()
         try:
             if self._time_stop is not None:
                 self._time_stop.set()
@@ -343,7 +340,6 @@ class MediaBotRuntime:
             self._log(self.last_error)
         elif name in ("connection_lost", "kicked", "logged_out", "left_channel"):
             self._stop_radio_watch()
-            self._stop_video_share()
             if self.player:
                 self.player.stop()
             self.current = None
@@ -374,7 +370,6 @@ class MediaBotRuntime:
                     sources.ensure_stream(track)
                     self.player.play(track)
                     self._push_status()
-                    self._start_video_share(track)
                     return
             except Exception as exc:
                 err = str(exc)
@@ -492,34 +487,6 @@ class MediaBotRuntime:
                 pass
         self._last_icy_title = None
 
-    def _stop_video_share(self):
-        share = self._video_share
-        self._video_share = None
-        if share is not None:
-            try:
-                share.stop()
-            except Exception:
-                pass
-
-    def _start_video_share(self, track, start_sec=0.0):
-        self._stop_video_share()
-        client = self.client
-        if not track or client is None:
-            return
-        if not getattr(client, "logged_in", False) or not getattr(client, "my_channel_id", 0):
-            self._log("Video share skipped: the bot is not in a channel.")
-            return
-        if not sources.is_video_source(track):
-            self._log(f"Video share skipped: no video source ({track.get('source')}).")
-            return
-        try:
-            share = video_share.VideoShare(
-                client, track, log=self._log, start_sec=start_sec)
-            share.start()
-            self._video_share = share
-        except Exception as exc:
-            self._log(f"Video share failed: {exc}")
-
     def _apply_radio_meta(self, track, meta):
         if self.current is not track:
             return
@@ -577,7 +544,6 @@ class MediaBotRuntime:
         self._push_status()
         self._log(f"Playing: {track.get('name')}")
         self._start_radio_watch(track)
-        self._start_video_share(track)
         return f"▶ Now Playing: {track.get('name')}"
 
     def _advance(self, skip_repeat=False):
@@ -590,7 +556,6 @@ class MediaBotRuntime:
                 self.paused = False
                 self.player.play(track)
                 self._push_status()
-                self._start_video_share(track)
                 return f"▶ Now Playing: {track.get('name')}"
             except Exception as exc:
                 self._log(f"Repeat failed: {exc}")
@@ -635,12 +600,10 @@ class MediaBotRuntime:
             self._push_status()
             self._log(f"Playing: {nxt.get('name')}")
             self._start_radio_watch(nxt)
-            self._start_video_share(nxt)
             return f"▶ Now Playing: {nxt.get('name')}"
         self.current = None
         self.paused = False
         self._stop_radio_watch()
-        self._stop_video_share()
         self.player.stop()
         self._push_status()
         self._log("Playback stopped.")
@@ -648,7 +611,6 @@ class MediaBotRuntime:
 
     def _stop_playback(self, clear_queue=True):
         self._stop_radio_watch()
-        self._stop_video_share()
         if self.player:
             self.player.stop()
         self.current = None
@@ -1036,12 +998,10 @@ class MediaBotRuntime:
                 if self.player.resume():
                     self.paused = False
                     self._push_status()
-                    self._start_video_share(self.current, self.player.position())
                     return "▶ Resumed."
                 return "Error: could not resume."
             if self.player.pause():
                 self.paused = True
-                self._stop_video_share()
                 self._push_status()
                 return "⏸ Paused."
             return "Nothing is playing."
@@ -1066,7 +1026,6 @@ class MediaBotRuntime:
                 return f"Error: {exc}"
             self._push_status()
             self._start_radio_watch(track)
-            self._start_video_share(track)
             return f"▶ Now Playing: {track.get('name')}"
         if cmd == "v":
             if not arg:
@@ -1106,8 +1065,6 @@ class MediaBotRuntime:
             self.speed = rate
             if self.player:
                 self.player.set_speed(rate)
-                if self.current is not None and not self.paused:
-                    self._start_video_share(self.current, self.player.position())
             return f"Speed set to {rate}x"
         if cmd == "j":
             if self.current is None:
@@ -1121,8 +1078,6 @@ class MediaBotRuntime:
             if pos < 0:
                 pos = 0
             self.player.seek(pos)
-            if self.current is not None and not self.paused:
-                self._start_video_share(self.current, self.player.position())
             return f"⏩ Jumped to {sources.format_duration(pos)}"
         if cmd == "ff":
             if self.current is None:
@@ -1134,8 +1089,6 @@ class MediaBotRuntime:
                 except Exception:
                     return "Usage: ff [seconds]"
             self.player.seek_relative(step)
-            if self.current is not None and not self.paused:
-                self._start_video_share(self.current, self.player.position())
             return f"⏩ +{int(step)}s"
         if cmd == "rw":
             if self.current is None:
@@ -1147,8 +1100,6 @@ class MediaBotRuntime:
                 except Exception:
                     return "Usage: rw [seconds]"
             self.player.seek_relative(-step)
-            if self.current is not None and not self.paused:
-                self._start_video_share(self.current, self.player.position())
             return f"⏪ -{int(step)}s"
         if cmd == "t":
             if self.current is None:

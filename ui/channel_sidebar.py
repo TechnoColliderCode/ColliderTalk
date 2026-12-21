@@ -541,18 +541,7 @@ class ChannelSidebar(QWidget):
         ch_id = item.data(0, Qt.ItemDataRole.UserRole)
         if not ch_id:
             return
-        has_password = item.data(0, _PASSWORD_ROLE)
-        if has_password:
-            password, ok = QInputDialog.getText(
-                self, tr(self.server_page.main_window.settings_store, "Channel Password"),
-                tr(self.server_page.main_window.settings_store, "Enter password for this channel:"),
-                QLineEdit.Password
-            )
-            if not ok:
-                return
-            self.server_page.main_window.client.join_channel(ch_id, password)
-        else:
-            self.server_page.main_window.client.join_channel(ch_id)
+        self._join(ch_id, item.data(0, _PASSWORD_ROLE))
 
     def _on_context_menu(self, pos):
         item = self.tree.itemAt(pos)
@@ -688,16 +677,24 @@ class ChannelSidebar(QWidget):
         self.refresh()
 
     def _join(self, ch_id, has_password=False):
+        client = self.server_page.main_window.client
         password = ""
         if has_password:
-            password, ok = QInputDialog.getText(
-                self, tr(self.server_page.main_window.settings_store, "Channel Password"),
-                tr(self.server_page.main_window.settings_store, "Enter password for this channel:"),
-                QLineEdit.Password
-            )
-            if not ok:
-                return
-        self.server_page.main_window.client.join_channel(ch_id, password)
+            # Admins receive private channel passwords from the server, so
+            # join directly without asking for the password again.
+            try:
+                password = client.admin_channel_password(ch_id) or ""
+            except Exception:
+                password = ""
+            if not password:
+                password, ok = QInputDialog.getText(
+                    self, tr(self.server_page.main_window.settings_store, "Channel Password"),
+                    tr(self.server_page.main_window.settings_store, "Enter password for this channel:"),
+                    QLineEdit.Password
+                )
+                if not ok:
+                    return
+        client.join_channel(ch_id, password)
 
     def _move_selected_here(self, ch_id):
         s = self.server_page.main_window.settings_store

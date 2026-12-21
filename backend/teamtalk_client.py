@@ -370,6 +370,9 @@ class Client(TeamTalk):
         # In-memory only: raw account passwords from admin listings, used to
         # preserve the existing password when an account is edited.
         self._account_passwords = {}
+        # In-memory only: channel passwords known to an admin, used to join
+        # private channels without asking for the password again.
+        self._channel_passwords = {}
         self._bans = []
         self._server_stats = {}
         self._cmd_complete = True  # no server command in flight initially
@@ -513,6 +516,7 @@ class Client(TeamTalk):
     def start_connect(self, host, tcp_port, udp_port, encrypted=False):
         self.connected = False
         self._channels = {}
+        self._channel_passwords.clear()
         return self.connect(host, int(tcp_port), int(udp_port), 0, 0, bool(encrypted))
 
     def do_login(self, nickname, username, password, clientname='ColliderTalk'):
@@ -526,7 +530,15 @@ class Client(TeamTalk):
         return self.doLogout()
 
     def join_channel(self, channel_id, password=''):
-        cmd_id = self.doJoinChannelByID(_num(channel_id), password or '')
+        password = str(password or '')
+        if not password:
+            # Admins receive the channel password from the server, so fill
+            # it in automatically for private channels.
+            try:
+                password = self.admin_channel_password(channel_id)
+            except Exception:
+                password = ''
+        cmd_id = self.doJoinChannelByID(_num(channel_id), password)
         self._pending_join_cmd_id = _num(cmd_id)
         self._pending_join_channel_id = _num(channel_id)
         return cmd_id
@@ -1901,6 +1913,40 @@ class Client(TeamTalk):
             "user_rights": int(acc.uUserRights),
         }
 
+    def is_admin_account(self):
+        """True when the logged-in user has the TeamTalk admin user type."""
+        try:
+            acc = self.getMyUserAccount()
+            if acc and (int(acc.uUserType) & 2):
+                return True
+        except Exception:
+            pass
+        try:
+            info = self.my_account_info()
+            if info and (int(info.get("user_type", 0) or 0) & 2):
+                return True
+        except Exception:
+            pass
+        return False
+
+    def admin_channel_password(self, channel_id):
+        """Return a channel password for admins only, or an empty string."""
+        if not self.is_admin_account():
+            return ""
+        cid = int(channel_id or 0)
+        if not cid:
+            return ""
+        try:
+            c = self.getChannel(cid)
+            if c and bool(c.bPassword):
+                pw = _clean(c.szPassword)
+                if pw:
+                    self._channel_passwords[cid] = pw
+                    return pw
+        except Exception:
+            pass
+        return self._channel_passwords.get(cid, "")
+
     def is_channel_operator(self, channel_id, user_id=0):
         try:
             uid = int(user_id or 0) or int(self.my_user_id or 0) or _num(self.getMyUserID())
@@ -1959,6 +2005,11 @@ class Client(TeamTalk):
             pw = str(fields["password"] or "")
             c.szPassword = pw
             c.bPassword = bool(pw)
+            cid = int(channel_id)
+            if pw:
+                self._channel_passwords[cid] = pw
+            else:
+                self._channel_passwords.pop(cid, None)
         if "permanent" in fields:
             bit = int(ChannelType.CHANNEL_PERMANENT)
             flags = int(c.uChannelType)
@@ -2235,6 +2286,7 @@ class Client(TeamTalk):
         try:
             d = channel_to_dict(channel)
             self._channels[d["channel_id"]] = d
+            self._remember_channel_password(d["channel_id"], channel)
             self._emit("channel_new", channel=d)
         except Exception as e:
             print(f"[onCmdChannelNew] error: {e}", flush=True)
@@ -2243,6 +2295,7 @@ class Client(TeamTalk):
         try:
             d = channel_to_dict(channel)
             self._channels[d["channel_id"]] = d
+            self._remember_channel_password(d["channel_id"], channel)
             self._emit("channel_update", channel=d)
         except Exception as e:
             print(f"[onCmdChannelUpdate] error: {e}")
@@ -2251,9 +2304,23 @@ class Client(TeamTalk):
         try:
             d = channel_to_dict(channel)
             self._channels.pop(d["channel_id"], None)
+            self._channel_passwords.pop(d["channel_id"], None)
             self._emit("channel_remove", channel=d)
         except Exception as e:
             print(f"[onCmdChannelRemove] error: {e}")
+
+    def _remember_channel_password(self, channel_id, channel):
+        try:
+            cid = int(channel_id or 0)
+            if not cid:
+                return
+            pw = _clean(channel.szPassword) if bool(channel.bPassword) else ""
+            if pw:
+                self._channel_passwords[cid] = pw
+            else:
+                self._channel_passwords.pop(cid, None)
+        except Exception:
+            pass
 
     def onCmdServerUpdate(self, serverproperties):
         self._emit("server_update")
