@@ -1,5 +1,6 @@
 """Server page: 3-panel layout — Sidebar (channels) | Voice Grid | Chat/Files."""
 
+import threading
 import time
 
 from PySide6.QtWidgets import (
@@ -154,6 +155,12 @@ class ServerPage(QWidget):
         self._desktop_wait_key = None
         self._desktop_wait_until = 0.0
         self._desktop_no_session_since = 0.0
+        self._own_preview_lock = threading.Lock()
+        self._own_preview_pending = None
+        self._own_preview_shown_seq = 0
+        self._own_preview_seq = 0
+        self._own_preview_stop = None
+        self._own_preview_thread = None
 
         middle_layout.addWidget(self.middle_splitter, 1)
 
@@ -308,24 +315,131 @@ class ServerPage(QWidget):
     def on_own_share_changed(self, started):
         self._own_sharing = bool(started)
         if not started:
+            self._stop_own_preview()
             if self._selected_sharer == -1:
                 self._selected_sharer = None
             self.desktop_viewer.canvas.set_placeholder(
                 tr(self.main_window.settings_store, "Waiting For The Screen To Share..."))
         self._poll_desktop_sessions()
 
-    def _grab_own_preview(self):
-        from PySide6.QtWidgets import QApplication
-        screen = QApplication.primaryScreen()
-        if not screen:
-            return None
-        try:
-            pixmap = screen.grabWindow(0)
-            if pixmap and not pixmap.isNull():
-                return pixmap.toImage()
-        except Exception:
-            pass
-        return None
+    def _start_own_preview(self):
+        if (self._own_preview_thread is not None
+                and self._own_preview_thread.is_alive()):
+            return
+        stop = threading.Event()
+        self._own_preview_stop = stop
+
+        def _loop():
+            import ctypes
+            import ctypes.wintypes as wt
+            from PySide6.QtGui import QImage
+            try:
+                class _BMIH(ctypes.Structure):
+                    _fields_ = [
+                        ("biSize", wt.DWORD), ("biWidth", wt.LONG),
+                        ("biHeight", wt.LONG), ("biPlanes", wt.WORD),
+                        ("biBitCount", wt.WORD), ("biCompression", wt.DWORD),
+                        ("biSizeImage", wt.DWORD), ("biXPelsPerMeter", wt.LONG),
+                        ("biYPelsPerMeter", wt.LONG), ("biClrUsed", wt.DWORD),
+                        ("biClrImportant", wt.DWORD),
+                    ]
+
+                user32 = ctypes.WinDLL("user32", use_last_error=True)
+                gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+                user32.GetDC.restype = ctypes.c_void_p
+                user32.GetDC.argtypes = [ctypes.c_void_p]
+                user32.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+                gdi32.CreateCompatibleDC.restype = ctypes.c_void_p
+                gdi32.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+                gdi32.CreateCompatibleBitmap.restype = ctypes.c_void_p
+                gdi32.CreateCompatibleBitmap.argtypes = [ctypes.c_void_p,
+                                                        ctypes.c_int, ctypes.c_int]
+                gdi32.SelectObject.restype = ctypes.c_void_p
+                gdi32.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+                gdi32.BitBlt.argtypes = [ctypes.c_void_p, ctypes.c_int,
+                                         ctypes.c_int, ctypes.c_int,
+                                         ctypes.c_int, ctypes.c_void_p,
+                                         ctypes.c_int, ctypes.c_int, wt.DWORD]
+                gdi32.GetDIBits.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                            wt.UINT, wt.UINT, ctypes.c_void_p,
+                                            ctypes.c_void_p, wt.UINT]
+                gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
+                gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
+                width = int(user32.GetSystemMetrics(0))
+                height = int(user32.GetSystemMetrics(1))
+                if width <= 0 or height <= 0:
+                    return
+                hdc = user32.GetDC(None)
+                memdc = gdi32.CreateCompatibleDC(hdc)
+                bmp = gdi32.CreateCompatibleBitmap(hdc, width, height)
+                old = gdi32.SelectObject(memdc, bmp)
+                bih = _BMIH()
+                bih.biSize = ctypes.sizeof(_BMIH)
+                bih.biWidth = width
+                bih.biHeight = -height
+                bih.biPlanes = 1
+                bih.biBitCount = 32
+                bih.biCompression = 0
+                raw = bytearray(width * height * 4)
+                ptr = (ctypes.c_char * len(raw)).from_buffer(raw)
+                target_w = min(width, 800)
+                target_h = max(1, int(round(height * target_w / max(1, width))))
+                period = 0.06  # start the next frame as soon as possible
+                try:
+                    while not stop.is_set():
+                        started = time.perf_counter()
+                        ok = gdi32.BitBlt(memdc, 0, 0, width, height, hdc,
+                                          0, 0, 0x00CC0020)
+                        rows = gdi32.GetDIBits(memdc, bmp, 0, height, ptr,
+                                               ctypes.byref(bih), 0) if ok else 0
+                        if ok and int(rows) >= height:
+                            image = QImage(memoryview(raw), width, height,
+                                           width * 4,
+                                           QImage.Format.Format_RGB32)
+                            if not image.isNull():
+                                scaled = image.scaled(
+                                    target_w, target_h,
+                                    Qt.AspectRatioMode.KeepAspectRatio,
+                                    Qt.TransformationMode.SmoothTransformation)
+                                if not scaled.isNull():
+                                    with self._own_preview_lock:
+                                        self._own_preview_seq += 1
+                                        self._own_preview_pending = (
+                                            self._own_preview_seq, scaled)
+                        wait = period - (time.perf_counter() - started)
+                        if wait > 0:
+                            stop.wait(wait)
+                finally:
+                    gdi32.SelectObject(memdc, old)
+                    gdi32.DeleteObject(bmp)
+                    gdi32.DeleteDC(memdc)
+                    user32.ReleaseDC(None, hdc)
+            except Exception:
+                return
+
+        thread = threading.Thread(target=_loop, daemon=True,
+                                  name="OwnScreenPreview")
+        self._own_preview_thread = thread
+        thread.start()
+
+    def _stop_own_preview(self):
+        stop = self._own_preview_stop
+        self._own_preview_stop = None
+        self._own_preview_thread = None
+        if stop is not None:
+            stop.set()
+        with self._own_preview_lock:
+            self._own_preview_pending = None
+
+    def _take_own_preview_image(self):
+        with self._own_preview_lock:
+            pending = self._own_preview_pending
+            if pending is None or pending[0] == self._own_preview_shown_seq:
+                return None
+            self._own_preview_pending = None
+        seq, image = pending
+        self._own_preview_shown_seq = seq
+        return image
 
     def _poll_desktop_sessions(self):
         client = self.main_window.client
@@ -405,13 +519,24 @@ class ServerPage(QWidget):
 
         if has_sessions and self._selected_sharer is not None:
             if self._selected_sharer == -1:
-                self._desktop_wait_key = None
                 self._desktop_wait_until = 0.0
                 self._desktop_no_session_since = 0.0
-                image = self._grab_own_preview()
+                # The screenshot runs in a worker thread, and only a few
+                # frames per second are drawn.  The old main-thread grab
+                # every 100 ms starved the desktop audio capture thread and
+                # made the shared sound cut out.
+                self._start_own_preview()
+                image = self._take_own_preview_image()
                 if image is not None:
+                    self._desktop_wait_key = -1
                     self.desktop_viewer.canvas.set_image(image)
+                elif self._desktop_wait_key != -1:
+                    self._desktop_wait_key = -1
+                    self.desktop_viewer.canvas.set_placeholder(
+                        tr(self.main_window.settings_store,
+                           "You are sharing your screen"))
             else:
+                self._stop_own_preview()
                 # One waiting screen per share, even if the desktop session
                 # number changes while the same user keeps sharing.
                 wait_key = self._selected_sharer
@@ -439,6 +564,7 @@ class ServerPage(QWidget):
             except Exception:
                 pass
         self._own_sharing = False
+        self._stop_own_preview()
         self._selected_sharer = None
         self._sharer_names = {}
         self._desktop_wait_key = None

@@ -14,13 +14,51 @@ import ctypes
 import ctypes.wintypes as wt
 import http.server
 import os
-import socketserver
+import socket
 import struct
 import sys
 import threading
 import time
 
 import numpy as np
+
+
+# ----------------------------------------------------------------------
+# Diagnostics log (helps find audio dropouts in real use)
+# ----------------------------------------------------------------------
+_LOG_PATH = None
+
+
+def _log_path():
+    global _LOG_PATH
+    if _LOG_PATH is None:
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        _LOG_PATH = os.path.join(base, "ColliderTalk", "desktop_audio.log")
+    return _LOG_PATH
+
+
+def debug_log(message):
+    try:
+        path = _log_path()
+        folder = os.path.dirname(path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(time.strftime("[%H:%M:%S] ") + str(message) + "\n")
+    except Exception:
+        pass
+
+
+def reset_debug_log():
+    try:
+        path = _log_path()
+        folder = os.path.dirname(path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(time.strftime("[%H:%M:%S] desktop audio log start\n"))
+    except Exception:
+        pass
 
 
 # ----------------------------------------------------------------------
@@ -489,12 +527,15 @@ class DesktopAudioCapture:
         self.sample_rate = 0
         self.channels = 0
         self.error = None
+        self.packets = 0
+        self.max_gap = 0.0
+        self.last_gap = 0.0
 
     def is_running(self):
         return bool(self._thread and self._thread.is_alive())
 
     def start(self, on_pcm, volume=1.0):
-        """on_pcm(pcm_int16_bytes, sample_rate, channels) from capture thread."""
+        """on_pcm(pcm_int16_bytes, sample_rate, channels, ts_sec) from capture thread."""
         if self.is_running():
             return True
         if sys.platform != "win32":
@@ -503,6 +544,10 @@ class DesktopAudioCapture:
         self._stop.clear()
         self.ready.clear()
         self.error = None
+        self.packets = 0
+        self.max_gap = 0.0
+        self.last_gap = 0.0
+        debug_log(f"capture start mode={self.mode} pid={self.target_pid} exclude_sr={self.exclude_screen_reader}")
         self._thread = threading.Thread(
             target=self._run, args=(on_pcm, float(volume)),
             daemon=True, name="DesktopAudioCapture")
@@ -515,6 +560,7 @@ class DesktopAudioCapture:
         if t and t.is_alive() and t is not threading.current_thread():
             t.join(timeout=1.5)
         self._thread = None
+        debug_log(f"capture stop packets={self.packets} max_gap_ms={self.max_gap * 1000.0:.0f}")
 
     def set_volume(self, volume):
         self._volume = max(0.0, min(2.0, float(volume)))
@@ -554,6 +600,7 @@ class DesktopAudioCapture:
             self._capture_default_loopback(on_pcm)
         except Exception as exc:
             self.error = str(exc)
+            debug_log(f"capture error: {exc}")
             self.ready.set()
             print(f"[DesktopAudio] {exc}", flush=True)
         finally:
@@ -569,6 +616,15 @@ class DesktopAudioCapture:
         dev_pos = ctypes.c_ulonglong()
         qpc = ctypes.c_ulonglong()
         kernel32 = ctypes.WinDLL("kernel32")
+        qpc_freq = 10_000_000.0
+        try:
+            freq = ctypes.c_longlong()
+            kernel32.QueryPerformanceFrequency(ctypes.byref(freq))
+            if freq.value:
+                qpc_freq = float(freq.value)
+        except Exception:
+            pass
+        last_rx = None
         while not self._stop.is_set():
             if wait_event:
                 kernel32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
@@ -596,14 +652,26 @@ class DesktopAudioCapture:
                     break
                 nbytes = int(num_frames.value) * block_align
                 if nbytes > 0:
+                    now = time.perf_counter()
+                    if last_rx is not None:
+                        gap = now - last_rx
+                        self.last_gap = gap
+                        if gap > self.max_gap:
+                            self.max_gap = gap
+                        if gap > 0.15:
+                            debug_log(f"capture gap {gap * 1000.0:.0f} ms")
+                    last_rx = now
+                    self.packets += 1
                     if (flags.value & AUDCLNT_BUFFERFLAGS_SILENT) or not data_ptr.value:
                         raw = b"\x00" * nbytes
                     else:
                         raw = ctypes.string_at(data_ptr.value, nbytes)
                     pcm = self._to_pcm16(raw, fmt_code, bits, ch, sr)
                     if pcm:
+                        ts_sec = (qpc.value / qpc_freq
+                                  if qpc.value else time.perf_counter())
                         try:
-                            on_pcm(pcm, sr, ch)
+                            on_pcm(pcm, sr, ch, ts_sec)
                         except Exception:
                             pass
                 # IAudioCaptureClient::ReleaseBuffer (vtable 4)
@@ -683,6 +751,7 @@ class DesktopAudioCapture:
             started = True
             self.sample_rate = sr
             self.channels = ch
+            debug_log(f"default loopback capture ready {sr}/{ch} fmt=0x{fmt_code:x} bits={bits}")
             self.ready.set()
             self._pump_packets(capture, block_align, fmt_code, bits, ch, sr, on_pcm)
         finally:
@@ -804,7 +873,7 @@ class DesktopAudioCapture:
                      AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY)
             hr = _method(audio_client, 3, ctypes.c_int, wt.DWORD, ctypes.c_longlong,
                          ctypes.c_longlong, ctypes.c_void_p, ctypes.c_void_p)(
-                audio_client, AUDCLNT_SHAREMODE_SHARED, flags, 200000, 0,
+                audio_client, AUDCLNT_SHAREMODE_SHARED, flags, 10000000, 0,
                 ctypes.byref(wfx), None)
             _check(hr, "IAudioClient::Initialize(process loopback)")
 
@@ -825,6 +894,7 @@ class DesktopAudioCapture:
             started = True
             self.sample_rate = 48000
             self.channels = 2
+            debug_log("process loopback capture ready 48000/2")
             self.ready.set()
             self._pump_packets(capture, 4, WAVE_FORMAT_PCM, 16, 2, 48000,
                                on_pcm, wait_event=event)
@@ -887,33 +957,139 @@ class DesktopAudioCapture:
 
 
 
-class LivePcmStream:
-    """Writes captured PCM to a growing temp WAV file for media streaming.
+class _LiveWavHandler(http.server.BaseHTTPRequestHandler):
+    """Serves one connection of the live media stream."""
 
-    TeamTalk's media streamer reads the file as it grows and plays it in
-    real time.  A pacer thread appends 10 ms of captured audio (or silence
-    when no audio is available) at real time so the file never stops
-    growing and the stream stays alive.
+    protocol_version = "HTTP/1.0"
+
+    def log_message(self, format, *args):
+        pass
+
+    def do_GET(self):
+        stream = getattr(self.server, "pcm_stream", None)
+        if stream is None:
+            self.send_error(404)
+            return
+        try:
+            stream._serve_client(self.connection)
+        except Exception:
+            pass
+        self.close_connection = True
+
+
+class LivePcmStream:
+    """Serves captured PCM as a live HTTP Matroska stream.
+
+    TeamTalk's FFmpeg reader reads a normal file to the end and then stops.
+    It reads an HTTP stream only as fast as the server sends bytes, so a
+    local HTTP server keeps the media stream open.  Every captured frame
+    carries its capture-clock timestamp as the Matroska block time.  TeamTalk
+    paces playback from those timestamps, so a busy computer cannot make the
+    stream fall behind: a short pause becomes a timestamp jump, and playback
+    starts again with a full prefill buffer.  Each connection gets the header
+    and the newest buffered audio, then follows the live data.
     """
 
-    _PREFILL_SECONDS = 0.6
+    _PREFILL_SECONDS = 0.5
+    _HISTORY_SECONDS = 3.0
+    _SILENCE_CHUNK_MS = 20
+    # TeamTalk X sends desktop audio as a continuous stream of small
+    # frames.  WASAPI loopback gives no packets while the desktop is
+    # silent, and the capture thread can be delayed when the computer is
+    # busy.  So the stream runs its own clock: every 10 ms slot is sent,
+    # with real audio where it exists and silence elsewhere.  A small
+    # delay holds real packets and absorbs short capture delays.
+    _SLOT_MS = 10.0
+    _FILL_DELAY_MS = 250.0
 
     def __init__(self, max_buffer_seconds=1.0):
-        self._lock = threading.Lock()
-        self._cond = threading.Condition(self._lock)
+        self._cond = threading.Condition(threading.Lock())
+        self._conn_lock = threading.Lock()
+        self._conns = set()
         self._stopped = False
         self._started = False
-        self._pending = bytearray()
-        self._pending_format = None  # (sample_rate, channels)
         self._format = None  # (sample_rate, channels)
         self._sample_rate = 48000
         self._channels = 2
         self._frame_bytes = 4
-        self._max_buffer_seconds = max(0.2, float(max_buffer_seconds or 1.0))
-        self._file_obj = None
-        self._path = None
-        self._thread = None
+        self._byte_rate = 192000
+        self._frames = []  # (seq, timestamp_ms, pcm_bytes)
+        self._next_seq = 0
+        self._last_ts_ms = None
+        self._origin_ts = None  # capture clock seconds for timeline zero
+        self._pending = []  # (capture_ts_ms, seq, pcm) waiting for its slot
+        self._pending_seq = 0
+        self._emit_next_ms = 0.0
+        self._rem = bytearray()
+        self._httpd = None
+        self._server_thread = None
+        self._emit_thread = None
         self.url = None
+    
+    def _append_frame_locked(self, ts_ms, pcm):
+        if self._last_ts_ms is not None and ts_ms <= self._last_ts_ms:
+            ts_ms = self._last_ts_ms + 1
+        self._last_ts_ms = ts_ms
+        self._frames.append((self._next_seq, ts_ms, pcm))
+        self._next_seq += 1
+        cutoff = ts_ms - int(self._HISTORY_SECONDS * 1000)
+        idx = 0
+        count = len(self._frames)
+        while idx < count and self._frames[idx][1] < cutoff:
+            idx += 1
+        if idx:
+            del self._frames[:idx]
+
+    def _append_silence_locked(self, start_ms, end_ms):
+        """Append silence frames from start_ms up to end_ms. Returns end."""
+        cur = float(start_ms)
+        frame = self._frame_bytes
+        while cur < end_ms - 0.5:
+            dur = min(self._SLOT_MS, end_ms - cur)
+            nbytes = int(round(dur * self._byte_rate / 1000.0))
+            nbytes -= nbytes % frame
+            if nbytes <= 0:
+                cur = end_ms
+                break
+            self._append_frame_locked(int(round(cur)), b"\x00" * nbytes)
+            cur += dur
+        return max(cur, float(end_ms))
+    
+    def _emit_loop(self):
+        """Emit one continuous 10 ms frame clock into the media stream."""
+        while True:
+            with self._cond:
+                if self._stopped:
+                    return
+                if (not self._started or self._format is None
+                        or self._origin_ts is None):
+                    self._cond.wait(0.05)
+                    continue
+                target = ((time.perf_counter() - self._origin_ts) * 1000.0
+                          - self._FILL_DELAY_MS)
+                emitted = False
+                while True:
+                    if self._pending and self._pending[0][0] <= target:
+                        pts, _pseq, pcm = self._pending.pop(0)
+                        if pts > self._emit_next_ms + 0.5:
+                            self._emit_next_ms = self._append_silence_locked(
+                                self._emit_next_ms, float(pts))
+                        self._append_frame_locked(
+                            int(round(self._emit_next_ms)), pcm)
+                        dur_ms = len(pcm) / max(1.0, self._byte_rate) * 1000.0
+                        self._emit_next_ms += max(1.0, dur_ms)
+                        emitted = True
+                    elif self._emit_next_ms < target:
+                        self._emit_next_ms = self._append_silence_locked(
+                            self._emit_next_ms, target)
+                        emitted = True
+                        break
+                    else:
+                        break
+                if emitted:
+                    self._cond.notify_all()
+                    continue
+                self._cond.wait(0.01)
 
     def _set_format_locked(self, sample_rate, channels):
         sr = max(8000, int(sample_rate or 48000))
@@ -921,176 +1097,287 @@ class LivePcmStream:
         self._sample_rate = sr
         self._channels = ch
         self._frame_bytes = 2 * ch
+        self._byte_rate = sr * self._frame_bytes
         self._format = (sr, ch)
+
+    @staticmethod
+    def _ebml(eid, payload):
+        idb = eid.to_bytes((eid.bit_length() + 7) // 8, "big")
+        return idb + b"\x01" + len(payload).to_bytes(7, "big") + payload
+
+    @staticmethod
+    def _ebml_uint(eid, value):
+        raw = value.to_bytes((value.bit_length() + 7) // 8 or 1, "big")
+        return LivePcmStream._ebml(eid, raw)
+
+    def _stream_header(self):
+        # Live Matroska stream. Unlike WAV, Matroska carries packet
+        # timestamps, so FFmpeg starts playing at once and reads the stream
+        # at the rate it arrives.
+        sr, ch = self._format
+        ebml = self._ebml(
+            0x1A45DFA3,
+            self._ebml_uint(0x4286, 1) +
+            self._ebml_uint(0x42F7, 1) +
+            self._ebml_uint(0x42F2, 4) +
+            self._ebml_uint(0x42F3, 8) +
+            self._ebml(0x4282, b"matroska") +
+            self._ebml_uint(0x4287, 4) +
+            self._ebml_uint(0x4285, 2))
+        # Segment with unknown size (live stream).
+        segment = b"\x18\x53\x80\x67\x01\xff\xff\xff\xff\xff\xff\xff"
+        info = self._ebml(
+            0x1549A966,
+            self._ebml_uint(0x2AD7B1, 1000000) +
+            self._ebml(0x4D80, b"ColliderTalk") +
+            self._ebml(0x5741, b"ColliderTalk"))
+        audio = self._ebml(
+            0xE1,
+            self._ebml(0xB5, struct.pack(">f", float(sr))) +
+            self._ebml_uint(0x9F, ch) +
+            self._ebml_uint(0x6264, 16))
+        track = self._ebml(
+            0xAE,
+            self._ebml_uint(0xD7, 1) +
+            self._ebml_uint(0x73C5, 1) +
+            self._ebml_uint(0x83, 2) +
+            self._ebml(0x86, b"A_PCM/INT/LIT") +
+            audio)
+        tracks = self._ebml(0x1654AE6B, track)
+        return (
+            b"HTTP/1.0 200 OK\r\n"
+            b"Content-Type: audio/x-matroska\r\n"
+            b"Cache-Control: no-cache\r\n"
+            b"Connection: close\r\n"
+            b"\r\n" + ebml + segment + info + tracks)
+
+    def _cluster(self, timecode_ms, pcm):
+        block = (b"\x81" + struct.pack(">h", 0) + b"\x80" + pcm)
+        return self._ebml(
+            0x1F43B675,
+            self._ebml_uint(0xE7, max(0, int(timecode_ms))) +
+            self._ebml(0xA3, block))
 
     def start(self, sample_rate=None, channels=None):
         with self._cond:
             if self._started and self.url:
                 return self.url
             self._stopped = False
-            if self._pending_format is not None:
-                fmt = self._pending_format
-            elif sample_rate and channels:
-                fmt = (sample_rate, channels)
-            elif self._format is not None:
-                fmt = self._format
-            else:
-                fmt = (48000, 2)
-            self._set_format_locked(fmt[0], fmt[1])
+            if self._format is None:
+                self._set_format_locked(sample_rate or 48000, channels or 2)
+            if self._origin_ts is None:
+                self._origin_ts = time.perf_counter() - self._PREFILL_SECONDS
             sr, ch = self._sample_rate, self._channels
-            frame = self._frame_bytes
-            byte_rate = sr * frame
-            import tempfile
-            fd, path = tempfile.mkstemp(prefix="collidertalk_desktop_",
-                                         suffix=".wav")
-            os.close(fd)
-            self._file_obj = open(path, "wb")
-            self._path = path
-            self.url = path
-            header = (
-                b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVE"
-                + b"fmt " + struct.pack("<IHHIIHH", 16, WAVE_FORMAT_PCM, ch, sr,
-                                        byte_rate, frame, 16)
-                + b"data" + struct.pack("<I", 0xFFFFFFFF)
-            )
-            self._file_obj.write(header)
-            prefill_bytes = int(self._PREFILL_SECONDS * byte_rate)
-            prefill_bytes -= prefill_bytes % frame
-            data = bytearray()
-            if self._pending:
-                take = min(len(self._pending), prefill_bytes)
-                take -= take % frame
-                if take > 0:
-                    data += self._pending[:take]
-                    del self._pending[:take]
-            if len(data) < prefill_bytes:
-                data += b"\x00" * (prefill_bytes - len(data))
-            self._file_obj.write(bytes(data))
-            self._file_obj.flush()
+            try:
+                httpd = http.server.ThreadingHTTPServer(
+                    ("127.0.0.1", 0), _LiveWavHandler)
+            except Exception:
+                self._stopped = True
+                return ""
+            httpd.daemon_threads = True
+            httpd.pcm_stream = self
+            port = httpd.server_address[1]
+            self._httpd = httpd
+            self.url = f"http://127.0.0.1:{port}/desktop_audio.wav"
             self._started = True
-            self._thread = threading.Thread(target=self._pacer_loop,
-                                            daemon=True,
-                                            name="DesktopAudioFilePacer")
-            self._thread.start()
-            return path
+            self._emit_next_ms = 0.0
+            self._server_thread = threading.Thread(
+                target=httpd.serve_forever, kwargs={"poll_interval": 0.1},
+                daemon=True, name="DesktopAudioHttp")
+            self._server_thread.start()
+            self._emit_thread = threading.Thread(
+                target=self._emit_loop, daemon=True,
+                name="DesktopAudioClock")
+            self._emit_thread.start()
+            debug_log(f"stream start url={self.url} fmt={sr}/{ch} "
+                      f"prefill={self._PREFILL_SECONDS}s frames={len(self._frames)}")
+            return self.url
 
-    def _pacer_loop(self):
-        sr = self._sample_rate
-        ch = self._channels
-        frame = self._frame_bytes
-        byte_rate = sr * frame
-        chunk_frames = max(1, sr // 100)  # 10 ms
-        chunk_bytes = chunk_frames * frame
-        sent_seconds = self._PREFILL_SECONDS
-        start_time = time.perf_counter()
-        while True:
-            with self._cond:
-                if self._stopped or self._file_obj is None:
-                    return
-            now = time.perf_counter()
-            target = start_time + (sent_seconds - self._PREFILL_SECONDS)
-            if now < target:
-                time.sleep(min(0.004, target - now))
-                continue
-            if now - target > 1.0:
-                # System was suspended or stalled: skip ahead to real time.
-                start_time = now
-                sent_seconds = self._PREFILL_SECONDS
-            with self._cond:
-                if self._stopped or self._file_obj is None:
-                    return
-                pending_len = len(self._pending)
-                take = min(pending_len, chunk_bytes)
-                take -= take % frame
-                if take >= frame:
-                    data = bytes(self._pending[:take])
-                    del self._pending[:take]
-                    if len(data) < chunk_bytes:
-                        data += b"\x00" * (chunk_bytes - len(data))
-                else:
-                    data = b"\x00" * chunk_bytes
-                try:
-                    self._file_obj.write(data)
-                    self._file_obj.flush()
-                except Exception:
-                    return
-            sent_seconds += chunk_bytes / byte_rate
+    def _serve_client(self, sock):
+        with self._cond:
+            if self._stopped or self._format is None:
+                return
+            header = self._stream_header()
+            frame = self._frame_bytes
+            byte_rate = self._byte_rate
+            if self._frames:
+                latest_ts = self._frames[-1][1]
+            else:
+                latest_ts = int(round(
+                    (time.perf_counter() - self._origin_ts) * 1000.0))
+            start_ts = max(0, latest_ts - int(self._PREFILL_SECONDS * 1000))
+            prefill_frames = []
+            for i, (_seq, ts, _pcm) in enumerate(self._frames):
+                if ts >= start_ts:
+                    prefill_frames = list(self._frames[i:])
+                    break
+            cursor_seq = self._next_seq
+        conn_started = time.perf_counter()
+        debug_log(f"http client connected prefill_frames={len(prefill_frames)} "
+                  f"prefill_ms={latest_ts - start_ts}")
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:
+            pass
+        with self._conn_lock:
+            self._conns.add(sock)
+        sent = 0
+        try:
+            sock.sendall(header)
+            out = bytearray()
+            first_ts = prefill_frames[0][1] if prefill_frames else latest_ts
+            cur = start_ts
+            while cur < first_ts:
+                dur = min(self._SILENCE_CHUNK_MS, first_ts - cur)
+                nbytes = int(round(dur * byte_rate / 1000.0))
+                nbytes -= nbytes % frame
+                if nbytes <= 0:
+                    break
+                out += self._cluster(cur, b"\x00" * nbytes)
+                cur += dur
+            for _seq, ts, pcm in prefill_frames:
+                out += self._cluster(ts, pcm)
+                sent += 1
+            if out:
+                sock.sendall(bytes(out))
+            while True:
+                with self._cond:
+                    while not self._stopped and self._next_seq <= cursor_seq:
+                        self._cond.wait(0.5)
+                    if self._stopped:
+                        return
+                    new_frames = [fr for fr in self._frames
+                                  if fr[0] >= cursor_seq]
+                if not new_frames:
+                    continue
+                if new_frames[0][0] > cursor_seq:
+                    debug_log(f"http client skipped {new_frames[0][0] - cursor_seq} "
+                              f"frames (buffer overrun)")
+                out = bytearray()
+                for _seq, ts, pcm in new_frames:
+                    out += self._cluster(ts, pcm)
+                    sent += 1
+                cursor_seq = new_frames[-1][0] + 1
+                sock.sendall(bytes(out))
+        except Exception as exc:
+            debug_log(f"http client error: {exc!r}")
+            return
+        finally:
+            with self._conn_lock:
+                self._conns.discard(sock)
+            debug_log(f"http client closed frames={sent} "
+                      f"sec={time.perf_counter() - conn_started:.1f}")
 
-    def push(self, pcm_bytes, sample_rate, channels):
+    def push(self, pcm_bytes, sample_rate, channels, ts_sec=None):
         if not pcm_bytes:
             return
+        if ts_sec is None:
+            ts_sec = time.perf_counter()
+        try:
+            ts_sec = float(ts_sec)
+        except Exception:
+            ts_sec = time.perf_counter()
         with self._cond:
             if self._stopped:
                 return
-            ch = max(1, min(2, int(channels or 2)))
             sr = max(8000, int(sample_rate or 48000))
-            frame = 2 * ch
-            if self._pending_format is None:
-                self._pending_format = (sr, ch)
-            elif self._pending_format != (sr, ch):
-                if self._pending:
-                    self._pending.clear()
-                self._pending_format = (sr, ch)
-            if self._started and self._format != (sr, ch):
-                ch = self._channels
-                frame = self._frame_bytes
-            usable = len(pcm_bytes) - (len(pcm_bytes) % frame)
+            ch = max(1, min(2, int(channels or 2)))
+            if self._format is None:
+                self._set_format_locked(sr, ch)
+            elif (sr, ch) != self._format:
+                if self._started:
+                    return
+                self._frames = []
+                self._rem.clear()
+                self._origin_ts = None
+                self._last_ts_ms = None
+                self._set_format_locked(sr, ch)
+            frame = self._frame_bytes
+            data = (bytes(self._rem) if self._rem else b"") + bytes(pcm_bytes)
+            usable = len(data) - (len(data) % frame)
             if usable <= 0:
+                self._rem = bytearray(data)
                 return
-            self._pending += pcm_bytes[:usable]
-            limit = max(self._frame_bytes * self._sample_rate,
-                        int(self._frame_bytes * self._sample_rate * self._max_buffer_seconds))
-            if len(self._pending) > limit:
-                drop = len(self._pending) - limit
-                drop -= drop % self._frame_bytes
-                del self._pending[:drop]
+            pcm = data[:usable]
+            self._rem = bytearray(data[usable:])
+            if self._origin_ts is None:
+                self._origin_ts = ts_sec - self._PREFILL_SECONDS
+            ts_ms = int(round((ts_sec - self._origin_ts) * 1000.0))
+            self._pending.append((ts_ms, self._pending_seq, pcm))
+            self._pending_seq += 1
+            if (len(self._pending) > 1
+                    and self._pending[-2][0] > self._pending[-1][0]):
+                self._pending.sort(key=lambda item: item[0])
+            if len(self._pending) > 1000:
+                del self._pending[:len(self._pending) - 1000]
             self._cond.notify_all()
 
     def set_format(self, sample_rate, channels):
         with self._cond:
-            if self._started:
-                return
-            if self._pending_format is not None:
+            if self._started or self._format is not None:
                 return
             self._set_format_locked(sample_rate, channels)
 
     def format(self):
-        with self._lock:
+        with self._cond:
             return self._format
 
     def stopped(self):
-        with self._lock:
+        with self._cond:
             return self._stopped
 
     def stop(self):
         with self._cond:
-            if self._stopped and self._file_obj is None:
+            if self._stopped and not self._started:
                 return
             self._stopped = True
             self._started = False
             self._cond.notify_all()
-        thread = self._thread
-        if thread is not None and thread.is_alive():
+        with self._conn_lock:
+            conns = list(self._conns)
+            self._conns.clear()
+        for sock in conns:
             try:
-                thread.join(timeout=1.5)
+                sock.shutdown(socket.SHUT_RDWR)
+            except Exception:
+                pass
+            try:
+                sock.close()
+            except Exception:
+                pass
+        httpd = self._httpd
+        self._httpd = None
+        if httpd is not None:
+            try:
+                httpd.shutdown()
+            except Exception:
+                pass
+            try:
+                httpd.server_close()
+            except Exception:
+                pass
+        server_thread = self._server_thread
+        self._server_thread = None
+        if (server_thread is not None and server_thread.is_alive()
+                and server_thread is not threading.current_thread()):
+            try:
+                server_thread.join(timeout=1.0)
+            except Exception:
+                pass
+        emit_thread = self._emit_thread
+        self._emit_thread = None
+        if (emit_thread is not None and emit_thread.is_alive()
+                and emit_thread is not threading.current_thread()):
+            try:
+                emit_thread.join(timeout=1.0)
             except Exception:
                 pass
         with self._cond:
-            self._thread = None
-            file_obj = self._file_obj
-            self._file_obj = None
-            path = self._path
-            self._path = None
             self.url = None
-            if file_obj is not None:
-                try:
-                    file_obj.close()
-                except Exception:
-                    pass
-            if path:
-                try:
-                    os.remove(path)
-                except Exception:
-                    pass
-            self._pending.clear()
-            self._pending_format = None
+            self._frames = []
+            self._pending = []
+            self._next_seq = 0
+            self._last_ts_ms = None
+            self._origin_ts = None
+            self._emit_next_ms = 0.0
+            self._rem.clear()

@@ -72,7 +72,7 @@ from TeamTalk5 import (
 )
 
 from voice_changer import VoiceChanger, normalize_effect
-from desktop_audio import DesktopAudioCapture, LivePcmStream
+from desktop_audio import DesktopAudioCapture, LivePcmStream, debug_log, reset_debug_log
 
 # WebRTC/VP8 video codec constants (not exposed by the official bindings)
 WEBM_VP8_CODEC = 128
@@ -1251,14 +1251,16 @@ class Client(TeamTalk):
         capture = None
         url = ""
         ok = False
+        reset_debug_log()
+        debug_log(f"desktop audio share requested gen={gen} mode={mode} pid={target_pid} exclude_sr={exclude_screen_reader}")
         try:
             stream = LivePcmStream()
             capture = DesktopAudioCapture(
                 mode=mode, target_pid=target_pid,
                 exclude_screen_reader=exclude_screen_reader)
 
-            def _on_pcm(pcm, sr, ch):
-                stream.push(pcm, sr, ch)
+            def _on_pcm(pcm, sr, ch, ts_sec=None):
+                stream.push(pcm, sr, ch, ts_sec)
 
             if not capture.start(_on_pcm, self._desktop_audio_volume):
                 raise RuntimeError("desktop capture failed to start")
@@ -1270,9 +1272,11 @@ class Client(TeamTalk):
             playback.bPaused = False
             ok = bool(_StartStreamingMediaFileToChannelEx(
                 self._tt, url, ctypes.byref(playback), None))
+            debug_log(f"StartStreamingMediaFileToChannelEx -> {ok}")
             if not ok:
                 raise RuntimeError("streaming media file start failed")
         except Exception as exc:
+            debug_log(f"desktop audio start failed: {exc}")
             self._log_voice(f"[DesktopAudio] {exc}")
             ok = False
         with self._voice_lock:
@@ -1337,6 +1341,7 @@ class Client(TeamTalk):
             except Exception:
                 pass
         if capture is not None or stream is not None:
+            debug_log("desktop audio share stopping")
             try:
                 self.stopStreamingMediaFileToChannel()
             except Exception:
