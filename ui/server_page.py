@@ -729,6 +729,10 @@ class ServerPage(QWidget):
         if self.is_admin:
             self.admin_badge.setText(tr(self.main_window.settings_store, "Admin"))
         self.manage_btn.setVisible(self.is_admin)
+        try:
+            self.chat_panel.set_global_send_enabled(self.is_admin)
+        except Exception:
+            pass
 
     def _leave(self):
         self.selected_for_move = []

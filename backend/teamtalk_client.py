@@ -294,6 +294,40 @@ class TTLink:
             self.host, self.tcp_port, self.channel)
 
 
+def strip_wav_wrapper(path):
+    """If path is a RIFF/WAVE file holding MP3 frames, rewrite it as raw MP3.
+
+    Returns True when the file was converted, False when it was not a
+    WAV container (for example already a plain MP3).
+    """
+    with open(path, "rb") as f:
+        head = f.read(12)
+        if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+            return False
+        while True:
+            chunk = f.read(8)
+            if len(chunk) < 8:
+                return False
+            cid = chunk[:4]
+            size = int.from_bytes(chunk[4:8], "little")
+            if cid == b"data":
+                remaining = os.path.getsize(path) - f.tell()
+                if size == 0 or size > remaining:
+                    size = remaining
+                data = f.read(size)
+                break
+            if size & 1:
+                size += 1
+            f.seek(size, 1)
+    if not data:
+        return False
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as out:
+        out.write(data)
+    os.replace(tmp, path)
+    return True
+
+
 def status_label(mode):
     if mode == STATUSMODE_AVAILABLE:
         return "Available"
@@ -340,6 +374,8 @@ class Client(TeamTalk):
         self._server_stats = {}
         self._cmd_complete = True  # no server command in flight initially
         self._streaming_media_file = None
+        self._recording_channel_id = 0
+        self._recording_path = None
         self._pending_join_cmd_id = 0
         self._pending_join_channel_id = 0
         self._desktop_sharing = False
@@ -1411,19 +1447,41 @@ class Client(TeamTalk):
     # ------------------------------------------------------------------
     # Recording
     # ------------------------------------------------------------------
-    def start_recording(self, path):
+    def start_recording(self, path, channel_id=None):
+        # SDK signature: (instance, nChannelID, filename, AudioFileFormat)
+        if channel_id is None:
+            channel_id = self.my_channel()
         try:
-            return bool(_StartRecordingMuxedAudioFileEx(
-                self._tt, AudioFileFormat.AFF_WAVE_FORMAT, str(path),
-                MUXED_STREAM_TYPES))
+            ok = bool(_StartRecordingMuxedAudioFileEx(
+                self._tt, int(channel_id or 0), str(path),
+                AudioFileFormat.AFF_MP3_64KBIT_FORMAT))
+            if ok:
+                self._recording_channel_id = int(channel_id or 0)
+                self._recording_path = str(path)
+            return ok
         except Exception:
             return False
 
-    def stop_recording(self):
+    def stop_recording(self, channel_id=None):
+        # Stop needs the same channel ID that start_recording used.
+        if channel_id is None:
+            channel_id = getattr(self, "_recording_channel_id", 0) or self.my_channel()
+        path = getattr(self, "_recording_path", None)
+        self._recording_path = None
         try:
-            return bool(_StopRecordingMuxedAudioFileEx(self._tt, 0))
+            ok = bool(_StopRecordingMuxedAudioFileEx(self._tt, int(channel_id or 0)))
         except Exception:
-            return False
+            ok = False
+        finally:
+            self._recording_channel_id = 0
+        # The SDK writes MP3 audio inside a WAV (RIFF) wrapper. Strip the
+        # wrapper so the file is a real MP3 that players and Explorer see.
+        if path:
+            try:
+                strip_wav_wrapper(path)
+            except Exception:
+                pass
+        return ok
 
     # ------------------------------------------------------------------
     # Media file streaming

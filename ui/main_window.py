@@ -25,8 +25,6 @@ from config import APP_NAME, APP_VERSION
 import sounds
 
 from .home_page import HomePage
-from .server_page import ServerPage
-from .settings_page import SettingsPage
 from .accessibility import announce
 from .notifications import InAppNotification, ReconnectDialog
 from teamtalk_client import STATUSMODE_QUESTION
@@ -99,13 +97,13 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
 
+        # Start with the Home page only. The heavier Server and Settings
+        # pages are created the first time the user opens them.
+        self._server_page = None
+        self._settings_page = None
         self.home_page = HomePage(self)
-        self.server_page = ServerPage(self)
-        self.settings_page = SettingsPage(self)
 
         self.stack.addWidget(self.home_page)
-        self.stack.addWidget(self.server_page)
-        self.stack.addWidget(self.settings_page)
 
         self.stack.setCurrentWidget(self.home_page)
 
@@ -135,6 +133,24 @@ class MainWindow(QMainWindow):
         # Offer to transfer saved servers from another installed TeamTalk app.
         QTimer.singleShot(900, self._check_teamtalk_transfer)
 
+    @property
+    def server_page(self):
+        if self._server_page is None:
+            from .server_page import ServerPage
+            page = ServerPage(self)
+            self._server_page = page
+            self.stack.addWidget(page)
+        return self._server_page
+
+    @property
+    def settings_page(self):
+        if self._settings_page is None:
+            from .settings_page import SettingsPage
+            page = SettingsPage(self)
+            self._settings_page = page
+            self.stack.addWidget(page)
+        return self._settings_page
+
     def _refresh_after_teamtalk_transfer(self):
         try:
             self.monitor_service.sync()
@@ -148,7 +164,8 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
         try:
-            self.settings_page.monitor_page.refresh()
+            if self._settings_page is not None:
+                self._settings_page.monitor_page.refresh()
         except Exception:
             pass
 
@@ -251,17 +268,23 @@ class MainWindow(QMainWindow):
     def navigate_home(self):
         self._stop_reconnect_state()
         self._pending_login = None
-        try:
-            self.server_page.control_bar.stop_camera()
-        except Exception:
-            pass
+        if self._server_page is not None:
+            try:
+                self._server_page.control_bar.force_stop_recording()
+            except Exception:
+                pass
+            try:
+                self._server_page.control_bar.stop_camera()
+            except Exception:
+                pass
         self.stop_backend()
         self.client = None
         try:
             self.monitor_service.resume_all_paused()
         except Exception:
             pass
-        self.server_page.reset_desktop_view()
+        if self._server_page is not None:
+            self._server_page.reset_desktop_view()
         self.stack.setCurrentWidget(self.home_page)
         self.home_page.refresh_servers()
         self._announce(tr(self.settings_store, "Returned to home screen"))
@@ -274,7 +297,7 @@ class MainWindow(QMainWindow):
         self._reconnecting = True
         self._reconnect_entry = entry
         self._reconnect_channel_path = ""
-        cid = int(getattr(self.server_page, "current_channel_id", 0) or 0)
+        cid = int(getattr(self._server_page, "current_channel_id", 0) or 0)
         if cid and self.client:
             try:
                 self._reconnect_channel_path = str(self.client.getChannelPath(cid) or "")
@@ -286,10 +309,15 @@ class MainWindow(QMainWindow):
         if self.settings_store.sound_event("connection_lost"):
             sounds.play_event("connection_lost")
         self._announce(tr(self.settings_store, "Connection lost. Trying to reconnect."))
-        try:
-            self.server_page.control_bar.stop_camera()
-        except Exception:
-            pass
+        if self._server_page is not None:
+            try:
+                self._server_page.control_bar.force_stop_recording()
+            except Exception:
+                pass
+            try:
+                self._server_page.control_bar.stop_camera()
+            except Exception:
+                pass
         try:
             self.stop_backend()
         except Exception:
@@ -462,11 +490,11 @@ class MainWindow(QMainWindow):
             return False
 
     def _on_escape(self):
-        if self.stack.currentWidget() == self.settings_page:
-            self.settings_page._go_back()
-        elif self.stack.currentWidget() == self.server_page and hasattr(self.server_page, 'chat_panel'):
-            if self.server_page.chat_panel.isVisible():
-                self.server_page._toggle_chat_panel()
+        if self._settings_page is not None and self.stack.currentWidget() == self._settings_page:
+            self._settings_page._go_back()
+        elif self._server_page is not None and self.stack.currentWidget() == self._server_page and hasattr(self._server_page, 'chat_panel'):
+            if self._server_page.chat_panel.isVisible():
+                self._server_page._toggle_chat_panel()
 
     def start_backend(self):
         if self._backend_running:
@@ -572,7 +600,6 @@ class MainWindow(QMainWindow):
             self._channel_presence_ready_at = 0.0
             mic_enabled = bool(self.settings_store.get("mic_enabled", True))
             deafen = bool(self.settings_store.get("deafen", False))
-            # Deafen also mutes the microphone, like Discord.
             self.client.set_mic_enabled(mic_enabled and not deafen)
             self.client.set_output_muted(deafen)
             self.client.set_voice_activation(
@@ -934,8 +961,8 @@ class MainWindow(QMainWindow):
                                    application_wide=(action == "focus_channels"))
 
     def _toggle_streaming_shortcut(self):
-        if self.stack.currentWidget() == self.server_page and self.server_page.chat_panel.isVisible():
-            self.server_page.chat_panel.toggle_media_stream()
+        if self._server_page is not None and self.stack.currentWidget() == self._server_page and self._server_page.chat_panel.isVisible():
+            self._server_page.chat_panel.toggle_media_stream()
 
     def _maybe_send_avatar(self, force=False):
         # Avatar sync is opt-in: never transmit anything unless the user
@@ -955,8 +982,8 @@ class MainWindow(QMainWindow):
         if sounds.has_event_sound("voiceact_on" if enabled else "voiceact_off"):
             sounds.play_event("voiceact_on" if enabled else "voiceact_off")
         self._announce(tr(self.settings_store, "Voice activation on" if enabled else "Voice activation off"))
-        if hasattr(self.settings_page, "voice_activation_enabled_cb"):
-            self.settings_page.voice_activation_enabled_cb.setChecked(enabled)
+        if self._settings_page is not None and hasattr(self._settings_page, "voice_activation_enabled_cb"):
+            self._settings_page.voice_activation_enabled_cb.setChecked(enabled)
 
     def _toggle_mic_shortcut(self):
         self.server_page.control_bar.mic_btn.click()
@@ -967,8 +994,8 @@ class MainWindow(QMainWindow):
         self._announce(tr(self.settings_store, "Deafen toggled"))
 
     def _open_selected_dm_shortcut(self):
-        if self.stack.currentWidget() == self.server_page:
-            self.server_page.voice_grid._open_selected_dm()
+        if self._server_page is not None and self.stack.currentWidget() == self._server_page:
+            self._server_page.voice_grid._open_selected_dm()
 
     def _focus_channel_list_shortcut(self):
         if self.stack.currentWidget() != self.server_page:
@@ -1028,8 +1055,10 @@ class MainWindow(QMainWindow):
 
     def refresh_translations(self):
         self.setAccessibleDescription(tr(self.settings_store, "ColliderTalk main application window"))
-        self.server_page.refresh_translations()
-        self.settings_page.refresh_translations()
+        if self._server_page is not None:
+            self._server_page.refresh_translations()
+        if self._settings_page is not None:
+            self._settings_page.refresh_translations()
 
     def _presence_sound_suppressed(self):
         return time.time() < float(self._suppress_presence_sounds_until or 0.0)

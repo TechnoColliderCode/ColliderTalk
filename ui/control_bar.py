@@ -4,16 +4,21 @@ from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QPushButton, QLabel, QFrame, QFileDialog,
     QMessageBox, QDialog
 )
-from PySide6.QtCore import Qt, QSize, QPointF, QRectF
+from PySide6.QtCore import Qt, QSize, QPointF, QRectF, QTimer, QStandardPaths
 from PySide6.QtGui import (
     QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 )
 
 import os
 import sys
+import time
+import shutil
+import tempfile
+from datetime import datetime
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
 import sounds
+import screen_recorder
 
 from .style import (
     BG_SECONDARY, BG_TERTIARY, ACCENT, RED, YELLOW, TEXT, TEXT_DIM, BORDER,
@@ -184,11 +189,11 @@ class ControlBar(QWidget):
         layout.addWidget(self.camera_btn)
 
         # Deafen (master mute local)
-        self.deafen_btn = self._make_button("headphones", tr(self.server_page.main_window.settings_store, "Deafen (mute audio and microphone)"))
+        self.deafen_btn = self._make_button("headphones", tr(self.server_page.main_window.settings_store, "Deafen (local mute all)"))
         self.deafen_btn.setCheckable(True)
         self.deafen_btn.setChecked(False)
         self.deafen_btn.setAccessibleName(tr(self.server_page.main_window.settings_store, "Deafen Toggle"))
-        self.deafen_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Mute all audio locally and mute your microphone. Currently not deafened."))
+        self.deafen_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Mute all audio and your microphone. Currently not deafened."))
         self.deafen_btn.clicked.connect(self._toggle_deafen)
         layout.addWidget(self.deafen_btn)
 
@@ -203,7 +208,7 @@ class ControlBar(QWidget):
         self.record_btn.setCheckable(True)
         self.record_btn.setChecked(False)
         self.record_btn.setAccessibleName(tr(self.server_page.main_window.settings_store, "Record Toggle"))
-        self.record_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Record channel audio to a WAV file. Currently not recording."))
+        self.record_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Record a video of this window with channel audio. Currently not recording."))
         self.record_btn.clicked.connect(self._toggle_record)
         layout.addWidget(self.record_btn)
 
@@ -224,6 +229,37 @@ class ControlBar(QWidget):
         self.hand_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Signal that you want to speak. Currently hand is lowered."))
         self.hand_btn.clicked.connect(self._toggle_hand)
         layout.addWidget(self.hand_btn)
+
+        # Recording status: red record icon, "Recording" text and elapsed time.
+        self.rec_indicator = QWidget()
+        self.rec_indicator.setStyleSheet("background: transparent;")
+        rec_layout = QHBoxLayout(self.rec_indicator)
+        rec_layout.setContentsMargins(8, 0, 8, 0)
+        rec_layout.setSpacing(6)
+        self.rec_icon = QLabel()
+        self.rec_icon.setPixmap(_icon_pixmap("record", "#ff4d4f", 16))
+        self.rec_icon.setFixedSize(16, 16)
+        self.rec_icon.setStyleSheet("background: transparent;")
+        rec_layout.addWidget(self.rec_icon)
+        self.rec_text = QLabel(tr(self.server_page.main_window.settings_store, "Recording"))
+        self.rec_text.setStyleSheet(f"color: {RED}; font-weight: bold; font-size: 12px; background: transparent;")
+        rec_layout.addWidget(self.rec_text)
+        self.rec_time = QLabel("0:00")
+        self.rec_time.setStyleSheet(f"color: {TEXT}; font-weight: bold; font-size: 12px; background: transparent;")
+        rec_layout.addWidget(self.rec_time)
+        self.rec_indicator.setAccessibleName(tr(self.server_page.main_window.settings_store, "Recording status"))
+        self.rec_indicator.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Recording. Elapsed time 0 minutes 0 seconds."))
+        self.rec_indicator.setVisible(False)
+        layout.addWidget(self.rec_indicator)
+        self._record_start = None
+        self._current_recording_path = None
+        self._screen_recorder = None
+        self._record_audio_path = None
+        self._record_video_path = None
+        self._record_temp_dir = None
+        self._record_timer = QTimer(self)
+        self._record_timer.setInterval(1000)
+        self._record_timer.timeout.connect(self._update_recording_time)
 
         self.sync_from_settings()
 
@@ -255,10 +291,6 @@ class ControlBar(QWidget):
 
     def _toggle_mic(self):
         enabled = self.mic_btn.isChecked()
-        if enabled and self.deafen_btn.isChecked():
-            # Like Discord: using the microphone again also turns deafen off.
-            self.deafen_btn.setChecked(False)
-            self._apply_deafen(False)
         if self.server_page.main_window.client:
             self.server_page.main_window.client.set_mic_enabled(enabled)
         self.server_page.main_window.settings_store.set("mic_enabled", enabled)
@@ -369,29 +401,29 @@ class ControlBar(QWidget):
         self._style_camera()
 
     def _toggle_deafen(self):
-        self._apply_deafen(self.deafen_btn.isChecked())
-
-    def _apply_deafen(self, enabled):
-        """Mute all audio and the microphone while deafened (like Discord)."""
+        enabled = self.deafen_btn.isChecked()
         mw = self.server_page.main_window
         store = mw.settings_store
-        if mw.client:
-            mw.client.set_output_muted(enabled)
-        store.set("deafen", enabled)
-        # The microphone setting in the store stays as the user chose it.
-        # Deafen only silences the microphone for as long as it is on.
+        client = mw.client
+        if client:
+            client.set_output_muted(enabled)
+        # Deafen also mutes the microphone. Undeafen restores the user's
+        # saved microphone choice ("mic_enabled").
         if enabled:
-            if mw.client:
-                mw.client.set_mic_enabled(False)
-            self.set_mic_state(False)
+            if client:
+                client.set_mic_enabled(False)
+            self.mic_btn.setChecked(False)
         else:
-            mic_enabled = bool(store.get("mic_enabled", True))
-            if mw.client:
-                mw.client.set_mic_enabled(mic_enabled)
-            self.set_mic_state(mic_enabled)
+            mic_pref = bool(store.get("mic_enabled", True))
+            if client:
+                client.set_mic_enabled(mic_pref)
+            self.mic_btn.setChecked(mic_pref)
+        self.mic_btn.setAccessibleDescription(tr(store, "Toggle microphone transmission on or off. Currently on." if self.mic_btn.isChecked() else "Toggle microphone transmission on or off. Currently off."))
+        self._style_mic()
+        store.set("deafen", enabled)
         if store.sound_event("mute_all"):
             sounds.play_event("mute_all" if enabled else "unmute_all")
-        self.deafen_btn.setAccessibleDescription(tr(store, "Mute all audio locally and mute your microphone. Currently deafened." if enabled else "Mute all audio locally and mute your microphone. Currently not deafened."))
+        self.deafen_btn.setAccessibleDescription(tr(store, "Mute all audio and your microphone. Currently deafened." if enabled else "Mute all audio and your microphone. Currently not deafened."))
         self._style_deafen()
 
     def _style_deafen(self):
@@ -408,20 +440,237 @@ class ControlBar(QWidget):
 
     def _toggle_record(self):
         recording = self.record_btn.isChecked()
+        mw = self.server_page.main_window
+        store = mw.settings_store
+        client = mw.client
         if recording:
-            path, _ = QFileDialog.getSaveFileName(
-                self, tr(self.server_page.main_window.settings_store, "Save Recording"), "", tr(self.server_page.main_window.settings_store, "WAV Files (*.wav)"))
-            if path:
-                self.server_page.main_window.client.start_recording(path)
-                self.record_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Record channel audio to a WAV file. Currently recording."))
-                self._style_record()
-            else:
-                self.record_btn.setChecked(False)
-                self._style_record()
-        else:
-            self.server_page.main_window.client.stop_recording()
-            self.record_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Record channel audio to a WAV file. Currently not recording."))
+            joined = False
+            try:
+                joined = bool(client and client.my_channel())
+            except Exception:
+                joined = False
+            if not joined:
+                self._reset_recording_ui()
+                QMessageBox.warning(
+                    self,
+                    tr(store, "Record"),
+                    tr(store, "Connect to a server and join a channel before recording."),
+                )
+                return
+            temp_dir = tempfile.mkdtemp(prefix="ctrec_")
+            audio_path = os.path.join(temp_dir, "audio.mp3")
+            video_path = os.path.join(temp_dir, "screen.mp4")
+            ok = False
+            try:
+                ok = bool(client.start_recording(audio_path))
+            except Exception:
+                ok = False
+            if not ok:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                self._reset_recording_ui()
+                QMessageBox.warning(
+                    self,
+                    tr(store, "Record"),
+                    tr(store, "Could not start recording. Make sure you are in a channel."),
+                )
+                return
+            region = None
+            try:
+                region = screen_recorder.window_capture_region(int(mw.winId()))
+            except Exception:
+                region = None
+            if not region:
+                try:
+                    geo = mw.frameGeometry()
+                    dpr = float(mw.devicePixelRatioF())
+                    region = (
+                        int(round(geo.x() * dpr)),
+                        int(round(geo.y() * dpr)),
+                        int(round(geo.width() * dpr)),
+                        int(round(geo.height() * dpr)),
+                    )
+                except Exception:
+                    region = None
+            recorder = screen_recorder.ScreenRecorder(video_path, region=region)
+            try:
+                recorder.start()
+            except Exception:
+                try:
+                    client.stop_recording()
+                except Exception:
+                    pass
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                self._reset_recording_ui()
+                QMessageBox.warning(
+                    self,
+                    tr(store, "Record"),
+                    tr(store, "Could not start screen recording."),
+                )
+                return
+            self._record_temp_dir = temp_dir
+            self._record_audio_path = audio_path
+            self._record_video_path = video_path
+            self._screen_recorder = recorder
+            self._current_recording_path = None
             self._style_record()
+            self.record_btn.setAccessibleDescription(tr(store, "Record a video of this window with channel audio. Currently recording."))
+            self._start_recording_indicator()
+            try:
+                mw._announce(tr(store, "Recording started."))
+            except Exception:
+                pass
+        else:
+            try:
+                client.stop_recording()
+            except Exception:
+                pass
+            recorder = self._screen_recorder
+            self._screen_recorder = None
+            if recorder:
+                try:
+                    recorder.stop()
+                except Exception:
+                    pass
+            self._stop_recording_indicator()
+            self._style_record()
+            self.record_btn.setAccessibleDescription(tr(store, "Record a video of this window with channel audio. Currently not recording."))
+            try:
+                mw._announce(tr(store, "Recording stopped."))
+            except Exception:
+                pass
+            video_path = self._record_video_path
+            audio_path = self._record_audio_path
+            temp_dir = self._record_temp_dir
+            self._record_video_path = None
+            self._record_audio_path = None
+            self._record_temp_dir = None
+            src = None
+            if video_path and audio_path:
+                dest = self._new_recording_path()
+                if screen_recorder.mux_video_audio(video_path, audio_path, dest):
+                    src = dest
+            if temp_dir:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            if not src:
+                QMessageBox.warning(
+                    self,
+                    tr(store, "Record"),
+                    tr(store, "Could not save the video recording."),
+                )
+                return
+            self._prompt_save_recording(src)
+        return
+
+    def _prompt_save_recording(self, src):
+        """Ask where to save the finished video and move it there."""
+        if not src or not os.path.exists(src):
+            return
+        store = self.server_page.main_window.settings_store
+        mw = self.server_page.main_window
+        dest, _ = QFileDialog.getSaveFileName(
+            self, tr(store, "Save Recording"), src, tr(store, "MP4 Videos (*.mp4)"))
+        if not dest:
+            return
+        if not dest.lower().endswith(".mp4"):
+            dest += ".mp4"
+        dest = os.path.abspath(dest)
+        try:
+            if os.path.normcase(dest) == os.path.normcase(os.path.abspath(src)):
+                return
+            if os.path.exists(dest):
+                os.remove(dest)
+            shutil.move(src, dest)
+        except Exception:
+            QMessageBox.warning(
+                self,
+                tr(store, "Save Recording"),
+                tr(store, "Could not save the recording to that location."),
+            )
+            return
+        try:
+            mw._announce(tr(store, "Recording saved to {path}.", path=dest))
+        except Exception:
+            pass
+
+    def _new_recording_path(self):
+        # Keep recordings in a separate folder inside Videos, not in the
+        # app folder and not inside Music or Documents.
+        base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.MoviesLocation)
+        if not base:
+            base = os.path.join(os.path.expanduser("~"), "Videos")
+        folder = os.path.join(base, "ColliderTalk Recordings")
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except Exception:
+            folder = base
+        name = "recording_" + datetime.now().strftime("%Y-%m-%d_%H-%M-%S") + ".mp4"
+        return os.path.abspath(os.path.join(folder, name))
+
+    def force_stop_recording(self):
+        """Stop an active recording when the user leaves or the link drops."""
+        client = self.server_page.main_window.client
+        recorder = self._screen_recorder
+        active = (self.record_btn.isChecked() or self._record_start is not None
+                  or recorder is not None)
+        if not active and not client:
+            return
+        if client:
+            try:
+                client.stop_recording()
+            except Exception:
+                pass
+        self._screen_recorder = None
+        if recorder:
+            try:
+                recorder.stop()
+            except Exception:
+                pass
+        self._reset_recording_ui()
+        video_path = self._record_video_path
+        audio_path = self._record_audio_path
+        temp_dir = self._record_temp_dir
+        self._record_video_path = None
+        self._record_audio_path = None
+        self._record_temp_dir = None
+        if video_path and audio_path:
+            try:
+                dest = self._new_recording_path()
+                screen_recorder.mux_video_audio(video_path, audio_path, dest)
+            except Exception:
+                pass
+        if temp_dir:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
+    def _reset_recording_ui(self):
+        self._stop_recording_indicator()
+        self.record_btn.setChecked(False)
+        self._style_record()
+        self.record_btn.setAccessibleDescription(tr(
+            self.server_page.main_window.settings_store,
+            "Record a video of this window with channel audio. Currently not recording."))
+
+    def _start_recording_indicator(self):
+        self._record_start = time.monotonic()
+        self.rec_time.setText("0:00")
+        self.rec_indicator.setVisible(True)
+        self._update_recording_time()
+        self._record_timer.start()
+
+    def _update_recording_time(self):
+        if self._record_start is None:
+            return
+        elapsed = max(0, int(time.monotonic() - self._record_start))
+        minutes, seconds = divmod(elapsed, 60)
+        self.rec_time.setText(f"{minutes}:{seconds:02d}")
+        self.rec_indicator.setAccessibleDescription(tr(
+            self.server_page.main_window.settings_store,
+            "Recording. Elapsed time {m} minutes {s} seconds.",
+            m=minutes, s=seconds))
+
+    def _stop_recording_indicator(self):
+        self._record_timer.stop()
+        self._record_start = None
+        self.rec_indicator.setVisible(False)
 
     def _toggle_share(self):
         sharing = self.share_btn.isChecked()
@@ -505,12 +754,13 @@ class ControlBar(QWidget):
 
     def set_deafen_state(self, enabled):
         self.deafen_btn.setChecked(bool(enabled))
-        self.deafen_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Mute all audio locally and mute your microphone. Currently deafened." if enabled else "Mute all audio locally and mute your microphone. Currently not deafened."))
+        self.deafen_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Mute all audio and your microphone. Currently deafened." if enabled else "Mute all audio and your microphone. Currently not deafened."))
         self._style_deafen()
 
     def sync_from_settings(self):
         settings = self.server_page.main_window.settings_store
-        self.set_mic_state(bool(settings.get("mic_enabled", True)))
-        self.set_deafen_state(bool(settings.get("deafen", False)))
+        deafen = bool(settings.get("deafen", False))
+        self.set_mic_state(bool(settings.get("mic_enabled", True)) and not deafen)
+        self.set_deafen_state(deafen)
         self.camera_btn.setChecked(False)
         self._style_camera()

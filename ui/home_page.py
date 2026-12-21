@@ -4,9 +4,9 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QListWidget, QListWidgetItem, QFrame, QInputDialog, QLineEdit,
     QDialog, QFormLayout, QTabWidget, QMessageBox, QScrollArea,
-    QStackedWidget, QSizePolicy
+    QStackedWidget, QSizePolicy, QFileDialog
 )
-from PySide6.QtCore import Qt, QSize, QTimer
+from PySide6.QtCore import Qt, QSize, QTimer, Signal
 from PySide6.QtGui import QFont, QColor, QIcon, QPixmap, QPainter, QPainterPath, QPen
 from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, ACCENT_DIM, TEXT, TEXT_DIM, BORDER, RED
 from teamtalk_client import TTLink, TTLinkError
@@ -146,6 +146,83 @@ class AddServerDialog(QDialog):
                 "channel": self.chan_input.text().strip(),
                 "encrypted": False,
             }
+        self.accept()
+
+
+class TTDropButton(QPushButton):
+    """Button that accepts a clicked file choice or a dragged .tt file."""
+    fileDropped = Signal(str)
+
+    def __init__(self, text, parent=None):
+        super().__init__(text, parent)
+        self.setAcceptDrops(True)
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dropEvent(self, event):
+        for url in event.mimeData().urls():
+            path = url.toLocalFile()
+            if path:
+                event.acceptProposedAction()
+                self.fileDropped.emit(path)
+                return
+        super().dropEvent(event)
+
+
+class ImportTTDialog(QDialog):
+    """Dialog to select a TeamTalk .tt file, by clicking or dragging it here."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._settings_store = getattr(getattr(parent, "main_window", None), "settings_store", None)
+        self.setWindowTitle(tr(self._settings_store, "Import TT File"))
+        self.setAccessibleDescription(tr(self._settings_store, "Select a TeamTalk .tt file to import a server"))
+        self.setMinimumWidth(420)
+        self.setModal(True)
+        self.selected_path = ""
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(12)
+
+        prompt = tr(self._settings_store, "Click Here to Select a tt file or drag your tt file here.")
+        self.drop_btn = TTDropButton(prompt)
+        self.drop_btn.setMinimumHeight(120)
+        self.drop_btn.setAccessibleName(prompt)
+        self.drop_btn.setAccessibleDescription(prompt)
+        self.drop_btn.setStyleSheet(
+            f"QPushButton {{ background: {BG_TERTIARY}; color: {TEXT}; border: 2px dashed {BORDER}; "
+            "border-radius: 8px; padding: 16px; font-size: 13px; }"
+            f"QPushButton:hover {{ border-color: {ACCENT}; color: {ACCENT}; }}")
+        self.drop_btn.clicked.connect(self._pick_file)
+        self.drop_btn.fileDropped.connect(self._accept_path)
+        layout.addWidget(self.drop_btn)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        cancel_btn = QPushButton(tr(self._settings_store, "Cancel"))
+        cancel_btn.setAccessibleName(tr(self._settings_store, "Cancel"))
+        cancel_btn.setAccessibleDescription(tr(self._settings_store, "Close without importing a .tt file"))
+        cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(cancel_btn)
+        layout.addLayout(btn_row)
+
+    def _pick_file(self):
+        path, _filter = QFileDialog.getOpenFileName(
+            self, tr(self._settings_store, "Select .tt file (TeamTalk connection/bookmark file)"),
+            "", "TeamTalk files (*.tt);;All files (*.*)")
+        if path:
+            self._accept_path(path)
+
+    def _accept_path(self, path):
+        path = str(path or "").strip()
+        if not path:
+            return
+        self.selected_path = path
         self.accept()
 
 
@@ -409,6 +486,8 @@ class HomePage(QWidget):
         subtitle.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px; margin-bottom: 8px;")
         content_layout.addWidget(subtitle)
 
+        server_btn_row = QHBoxLayout()
+        server_btn_row.setSpacing(8)
         add_server_btn = QPushButton(tr(self.main_window.settings_store, "+ Add Server"))
         add_server_btn.setAccessibleName(tr(self.main_window.settings_store, "Add Server"))
         add_server_btn.setAccessibleDescription(tr(self.main_window.settings_store, "Dialog to add a new TeamTalk5 server"))
@@ -422,7 +501,24 @@ class HomePage(QWidget):
         """)
         add_server_btn.setFixedWidth(120)
         add_server_btn.clicked.connect(self._show_add_server)
-        content_layout.addWidget(add_server_btn)
+        server_btn_row.addWidget(add_server_btn)
+
+        import_tt_btn = QPushButton(tr(self.main_window.settings_store, "Import TT File"))
+        import_tt_btn.setAccessibleName(tr(self.main_window.settings_store, "Import TT File"))
+        import_tt_btn.setAccessibleDescription(tr(self.main_window.settings_store, "Import a server from a TeamTalk .tt file"))
+        import_tt_btn.installEventFilter(self)
+        import_tt_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: {BG_TERTIARY}; color: {TEXT}; font-weight: bold; font-size: 13px;
+                padding: 8px 16px; border-radius: 6px; border: 1px solid {BORDER};
+            }}
+            QPushButton:hover {{ border-color: {ACCENT}; color: {ACCENT}; }}
+        """)
+        import_tt_btn.setFixedWidth(130)
+        import_tt_btn.clicked.connect(self._show_import_tt)
+        server_btn_row.addWidget(import_tt_btn)
+        server_btn_row.addStretch(1)
+        content_layout.addLayout(server_btn_row)
 
         self.server_card_list = QVBoxLayout()
         self.server_card_list.setSpacing(8)
@@ -940,6 +1036,30 @@ class HomePage(QWidget):
             except Exception:
                 pass
             self.refresh_servers()
+
+    def _show_import_tt(self):
+        dlg = ImportTTDialog(self)
+        if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.selected_path:
+            return
+        before = {s.id for s in self.main_window.server_store.servers}
+        added, notes = self.main_window.server_store.import_tt_file(dlg.selected_path)
+        if added:
+            for entry in self.main_window.server_store.servers:
+                if entry.id in before:
+                    continue
+                try:
+                    ensure_monitor_for_server(
+                        getattr(self.main_window, "monitor_store", None), entry)
+                except Exception:
+                    pass
+            self.refresh_servers()
+            msg = f"{added} server(s) imported from the .tt file."
+            if notes:
+                msg += "\n\n" + "\n".join(notes)
+            QMessageBox.information(self, tr(self.main_window.settings_store, "Import Successful"), msg)
+        else:
+            msg = "\n".join(notes) if notes else "Nothing was imported."
+            QMessageBox.warning(self, tr(self.main_window.settings_store, "Nothing Imported"), msg)
 
     def _connect_selected(self, item):
         idx = self.server_list.row(item)

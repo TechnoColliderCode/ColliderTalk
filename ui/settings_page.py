@@ -18,6 +18,7 @@ from voice_changer import VOICE_EFFECTS, normalize_effect
 from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, ACCENT_DIM, TEXT, TEXT_DIM, BORDER, RED
 from .i18n import tr
 from .monitor_page import MonitorPage
+from .media_bot_page import MediaBotPage
 
 
 class SettingsPage(QWidget):
@@ -404,6 +405,10 @@ class SettingsPage(QWidget):
         self.monitor_page = MonitorPage(self.main_window)
         self._add_nav_item("Monitor", self.monitor_page)
 
+        # 4c. Media Bot (built-in music bot)
+        self.media_bot_page = MediaBotPage(self.main_window)
+        self._add_nav_item("Media Bot", self.media_bot_page)
+
         shortcuts_widget = QWidget()
         shortcuts_layout = QVBoxLayout(shortcuts_widget)
         shortcuts_layout.setContentsMargins(32, 24, 32, 24)
@@ -473,8 +478,8 @@ class SettingsPage(QWidget):
             "- <b>Record</b>: Record channel audio to a WAV file<br>"
             "- <b>Share Screen</b>: Enable desktop sharing<br>"
             "- <b>Raise Hand</b>: Signal that you want to speak<br><br>"
-            "<b>Chat, Logs & Files:</b><br>"
-            "The right panel has Chat, Logs, Desktops, and Files tabs for messaging, session logs, screen sharing, and file transfer."
+            "<b>Chat, Logs, Global Messages & Files:</b><br>"
+            "The right panel has Chat, Logs, Global Messages, and Files tabs for messaging, session logs, broadcast messages, and file transfer."
         )
         help_text.setWordWrap(True)
         help_text.setStyleSheet(f"color: {TEXT}; font-size: 13px; line-height: 1.6;")
@@ -905,6 +910,7 @@ class SettingsPage(QWidget):
             "Change Status",
             "Notifications",
             "Monitor",
+            "Media Bot",
             "Shortcuts",
             "Help",
             "About",

@@ -1,6 +1,7 @@
 import json
 import os
 import uuid
+import xml.etree.ElementTree as ET
 
 import config
 
@@ -138,6 +139,77 @@ class ServerStore:
         if count:
             self._save()
         return count
+
+    @staticmethod
+    def _parse_tt_host(el):
+        def gettext(*paths):
+            for p in paths:
+                node = el.find(p)
+                if node is not None and node.text is not None:
+                    return node.text.strip()
+            return ""
+
+        host = gettext("address", "hostaddr", "host")
+        if not host:
+            return None
+        tcpport = gettext("tcpport", "port") or 10333
+        udpport = gettext("udpport") or tcpport
+        try:
+            tcp = int(tcpport)
+        except Exception:
+            tcp = 10333
+        try:
+            udp = int(udpport)
+        except Exception:
+            udp = tcp
+        encrypted_txt = gettext("encrypted").lower()
+        encrypted = encrypted_txt in ("true", "1", "yes")
+        name = gettext("name", "servername", "server-name") or host
+        return ServerEntry(
+            name=name,
+            host=host,
+            tcp_port=tcp,
+            udp_port=udp,
+            username=gettext("auth/username", "username"),
+            password=gettext("auth/password", "password"),
+            channel=gettext("join/channel", "channel"),
+            encrypted=encrypted,
+        )
+
+    def import_tt_file(self, path):
+        """Import servers from a TeamTalk .tt file. Returns (added, notes)."""
+        added = 0
+        notes = []
+        try:
+            root = ET.parse(path).getroot()
+        except Exception as exc:
+            return 0, [f"Can't parse the file as XML: {exc}"]
+        host_elements = root.findall(".//host")
+        if not host_elements:
+            host_elements = [el for el in root if str(el.tag).lower() == "host"]
+        if not host_elements:
+            return 0, ["No <host> entry found in the file - it may not be a valid .tt file."]
+        existing = {
+            (str(s.host or "").strip().lower(), str(s.tcp_port or "").strip(),
+             str(s.username or "").strip().lower())
+            for s in self._servers
+        }
+        for i, el in enumerate(host_elements, start=1):
+            entry = self._parse_tt_host(el)
+            if entry is None:
+                notes.append(f"Host entry #{i}: no address/host, skipped.")
+                continue
+            key = (entry.host.strip().lower(), str(entry.tcp_port).strip(),
+                   str(entry.username or "").strip().lower())
+            if key in existing:
+                notes.append(f"'{entry.name}' ({entry.host}) - already exists, skipped (duplicate).")
+                continue
+            existing.add(key)
+            self._servers.append(entry)
+            added += 1
+        if added:
+            self._save()
+        return added, notes
 
     @property
     def servers(self):

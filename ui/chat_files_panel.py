@@ -1,13 +1,17 @@
-"""Right panel — tabbed: Chat | Logs | Desktops | Files."""
+"""Right panel — tabbed: Chat | Logs | Global Messages | Files."""
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QTextEdit, QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView,
     QAbstractItemView, QFileDialog, QMenu, QMessageBox
 )
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import (
+    QColor, QImage, QPainter, QPainterPath, QFont, QTextDocument
+)
 
+import hashlib
+import html as _html
 import os
 import sys
 
@@ -64,7 +68,7 @@ class ChatFilesPanel(QWidget):
         tab_layout.setSpacing(0)
 
         self.tab_buttons = {}
-        for label in ["Chat", "Logs", "Desktops", "Files"]:
+        for label in ["Chat", "Logs", "Global Messages", "Files"]:
             btn = QPushButton(label)
             btn.setStyleSheet(_TAB_STYLE_INACTIVE)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -170,33 +174,66 @@ class ChatFilesPanel(QWidget):
         self._log_entries = []
         self._log_max = 2000
 
-        # --- Desktops page ---
-        self.desktops_page = QWidget()
-        desktop_layout = QVBoxLayout(self.desktops_page)
-        desktop_layout.setContentsMargins(0, 0, 0, 0)
-        desktop_layout.setSpacing(0)
+        # --- Global Messages page (TeamTalk broadcast messages) ---
+        self.global_page = QWidget()
+        global_layout = QVBoxLayout(self.global_page)
+        global_layout.setContentsMargins(0, 0, 0, 0)
+        global_layout.setSpacing(0)
 
-        self.desktop_label = QLabel(tr(self.server_page.main_window.settings_store, "No desktop share active.\nJoin a channel to share or view desktops."))
-        self.desktop_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.desktop_label.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px; padding: 40px;")
-        desktop_layout.addWidget(self.desktop_label)
+        self.global_display = QTextEdit()
+        self.global_display.setReadOnly(True)
+        self.global_display.setAccessibleName(tr(self.server_page.main_window.settings_store, "Global Messages"))
+        self.global_display.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Broadcast messages sent to everyone on the server"))
+        self.global_display.setPlaceholderText(tr(self.server_page.main_window.settings_store, "No global messages yet."))
+        self.global_display.setStyleSheet(f"""
+            QTextEdit {{
+                background: {BG_SECONDARY}; color: {TEXT}; border: none;
+                padding: 12px; font-size: 13px;
+            }}
+        """)
+        global_layout.addWidget(self.global_display, 1)
+        self._global_entries = []
 
-        desktop_controls = QHBoxLayout()
-        desktop_controls.setContentsMargins(12, 8, 12, 12)
-        desktop_controls.setSpacing(8)
+        self.global_notice = QLabel()
+        self.global_notice.setWordWrap(True)
+        self.global_notice.setStyleSheet(f"color: {TEXT_DIM}; font-size: 11px; padding: 6px 12px 0 12px;")
+        global_layout.addWidget(self.global_notice)
 
-        self.share_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Start Sharing"))
-        self.share_btn.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; font-size: 12px; padding: 6px 14px; border-radius: 6px;")
-        self.share_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        desktop_controls.addWidget(self.share_btn)
+        global_input_row = QHBoxLayout()
+        global_input_row.setContentsMargins(12, 8, 12, 12)
+        global_input_row.setSpacing(8)
+        self.global_input = QLineEdit()
+        self.global_input.setPlaceholderText(tr(self.server_page.main_window.settings_store, "Type a global message..."))
+        self.global_input.setAccessibleName(tr(self.server_page.main_window.settings_store, "Global Message Input"))
+        self.global_input.setStyleSheet(f"""
+            QLineEdit {{
+                background: {BG_TERTIARY}; color: {TEXT}; border: 1px solid #333;
+                border-radius: 8px; padding: 8px 12px; font-size: 13px;
+            }}
+            QLineEdit:focus {{ border-color: {ACCENT}; }}
+            QLineEdit:disabled {{ color: {TEXT_DIM}; }}
+        """)
+        self.global_input.returnPressed.connect(self._send_global_message)
+        global_input_row.addWidget(self.global_input, 1)
 
-        self.desktop_settings_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Settings"))
-        self.desktop_settings_btn.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; font-size: 12px; padding: 6px 14px; border-radius: 6px;")
-        self.desktop_settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        desktop_controls.addWidget(self.desktop_settings_btn)
-
-        desktop_controls.addStretch()
-        desktop_layout.addLayout(desktop_controls)
+        self.global_send_btn = QPushButton("\u27A4")
+        self.global_send_btn.setFixedSize(36, 36)
+        self.global_send_btn.setAccessibleName(tr(self.server_page.main_window.settings_store, "Send Global Message"))
+        self.global_send_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Send a broadcast message to everyone on the server"))
+        self.global_send_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: {ACCENT}; color: #000; font-size: 16px; font-weight: bold;
+                border-radius: 18px;
+            }}
+            QPushButton:hover {{ background: {ACCENT_DIM}; }}
+            QPushButton:disabled {{ background: {BG_TERTIARY}; color: {TEXT_DIM}; }}
+        """)
+        self.global_send_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.global_send_btn.clicked.connect(self._send_global_message)
+        global_input_row.addWidget(self.global_send_btn)
+        global_layout.addLayout(global_input_row)
+        self._global_send_enabled = False
+        self.set_global_send_enabled(False)
 
         # --- Files page ---
         self.files_page = QWidget()
@@ -284,7 +321,7 @@ class ChatFilesPanel(QWidget):
         self.pages = {
             "Chat": self.chat_page,
             "Logs": self.logs_page,
-            "Desktops": self.desktops_page,
+            "Global Messages": self.global_page,
             "Files": self.files_page,
         }
         self._stack_container = QFrame()
@@ -348,7 +385,7 @@ class ChatFilesPanel(QWidget):
             "bold": bool(bold),
         }
         self._chat_history.setdefault(history_key, []).append(entry)
-        self._append_entry_to_display(entry)
+        self._append_entry_to_display(self.chat_display, entry)
         announce(text)
 
     def on_message(self, msg):
@@ -400,12 +437,31 @@ class ChatFilesPanel(QWidget):
                 "display_name", display_name
             )
 
-        if msg_type == 2:
-            self.append_log(
-                tr(self.server_page.main_window.settings_store, "Broadcast from {name}: {message}", name=display_name, message=message),
-                "msg",
+        # TeamTalk message types: 1 = user (DM), 2 = channel, 3 = broadcast.
+        if msg_type == 3:
+            # Broadcast message: show it in the Global Messages tab only.
+            global_text = tr(
+                self.server_page.main_window.settings_store,
+                "Global message from {name}: {message}",
+                name=display_name, message=message,
             )
-        elif msg_type == 1 and not is_me:
+            self.append_log(global_text, "msg")
+            entry = {
+                "kind": "message",
+                "display_name": display_name,
+                "username": username,
+                "time_str": time_str,
+                "message": message,
+                "is_me": bool(is_me),
+                "channel_id": channel_id,
+            }
+            self._global_entries.append(entry)
+            self._append_entry_to_display(self.global_display, entry)
+            from .accessibility import announce
+            announce(global_text)
+            return
+
+        if msg_type == 1 and not is_me:
             self.append_log(
                 tr(self.server_page.main_window.settings_store, "Private message from {name}: {message}", name=display_name, message=message),
                 "msg",
@@ -416,13 +472,14 @@ class ChatFilesPanel(QWidget):
         entry = {
             "kind": "message",
             "display_name": display_name,
+            "username": username,
             "time_str": time_str,
             "message": message,
             "is_me": bool(is_me),
             "channel_id": channel_id,
         }
         self._chat_history.setdefault(history_key, []).append(entry)
-        self._append_entry_to_display(entry)
+        self._append_entry_to_display(self.chat_display, entry)
         from .accessibility import announce
         announce(f"{display_name} says: {message}")
         if not is_me:
@@ -435,6 +492,27 @@ class ChatFilesPanel(QWidget):
         ch_id = self.server_page.current_channel_id
         self.server_page.main_window.client.send_channel_message(text, ch_id)
         self.chat_input.clear()
+
+    # ---- Global Messages (TeamTalk broadcast messages) ----
+
+    def set_global_send_enabled(self, enabled):
+        self._global_send_enabled = bool(enabled)
+        s = self.server_page.main_window.settings_store
+        self.global_input.setEnabled(self._global_send_enabled)
+        self.global_send_btn.setEnabled(self._global_send_enabled)
+        if self._global_send_enabled:
+            self.global_notice.setText(tr(s, "You are a server admin. Your global message goes to everyone on the server."))
+        else:
+            self.global_notice.setText(tr(s, "Only server admins can send global messages. You can still read them here."))
+
+    def _send_global_message(self):
+        if not self._global_send_enabled:
+            return
+        text = self.global_input.text().strip()
+        if not text:
+            return
+        self.server_page.main_window.client.send_broadcast_message(text)
+        self.global_input.clear()
 
     # ---- Logs ----
 
@@ -634,7 +712,7 @@ class ChatFilesPanel(QWidget):
     def _render_chat_history(self, channel_id):
         self.chat_display.clear()
         for entry in self._chat_history.get(int(channel_id or 0), []):
-            self._append_entry_to_display(entry)
+            self._append_entry_to_display(self.chat_display, entry)
         cursor = self.chat_display.textCursor()
         cursor.movePosition(cursor.MoveOperation.End)
         self.chat_display.setTextCursor(cursor)
@@ -642,14 +720,107 @@ class ChatFilesPanel(QWidget):
     def _history_key(self):
         return self.SERVER_HISTORY_KEY
 
-    def _append_entry_to_display(self, entry):
+    _AVATAR_COLORS = [
+        "#00b8d4", "#7c4dff", "#ff7043", "#66bb6a",
+        "#ec407a", "#ffca28", "#42a5f5", "#ab47bc",
+    ]
+    _AVATAR_SIZE = 22
+
+    def _avatar_image(self, username, display_name, is_me):
+        """Return a small circular avatar image (QImage) for a chat entry."""
+        path = None
+        try:
+            import profile as profile_mod
+            if is_me:
+                path = profile_mod.get_profile_path()
+            if not path and username:
+                path = profile_mod.avatar_path(username)
+        except Exception:
+            path = None
+        size = self._AVATAR_SIZE
+        cache = getattr(self, "_avatar_cache", None)
+        if cache is None:
+            cache = self._avatar_cache = {}
+        try:
+            mtime = os.path.getmtime(path) if path else 0
+        except OSError:
+            mtime = 0
+        cache_key = (username, is_me, path, mtime)
+        if cache_key in cache:
+            return cache[cache_key]
+
+        img = None
+        if path:
+            try:
+                src = QImage(path)
+                if not src.isNull():
+                    src = src.scaled(
+                        size, size,
+                        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                    img = QImage(size, size, QImage.Format.Format_ARGB32)
+                    img.fill(Qt.GlobalColor.transparent)
+                    painter = QPainter(img)
+                    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                    clip = QPainterPath()
+                    clip.addEllipse(0, 0, size, size)
+                    painter.setClipPath(clip)
+                    painter.drawImage(0, 0, src)
+                    painter.end()
+            except Exception:
+                img = None
+        if img is None:
+            # Fallback: colored circle with the first letter of the name.
+            label = str(display_name or username or "?").strip()[:1].upper() or "?"
+            color = self._AVATAR_COLORS[
+                sum(ord(c) for c in str(username or display_name or "?")) % len(self._AVATAR_COLORS)
+            ]
+            img = QImage(size, size, QImage.Format.Format_ARGB32)
+            img.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(img)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(color))
+            painter.drawEllipse(0, 0, size - 1, size - 1)
+            font = QFont()
+            font.setPixelSize(max(10, size - 9))
+            font.setBold(True)
+            painter.setFont(font)
+            painter.setPen(QColor("#000000"))
+            painter.drawText(img.rect(), Qt.AlignmentFlag.AlignCenter, label)
+            painter.end()
+        cache[cache_key] = img
+        return img
+
+    def _avatar_html(self, display, entry):
+        img = self._avatar_image(
+            entry.get("username", ""),
+            entry.get("display_name", ""),
+            bool(entry.get("is_me")),
+        )
+        if img is None:
+            return ""
+        key = hashlib.md5(
+            repr((entry.get("username"), entry.get("display_name"), entry.get("is_me"))).encode("utf-8")
+        ).hexdigest()[:12]
+        res_name = f"ctavatar://{key}"
+        display.document().addResource(QTextDocument.ImageResource, QUrl(res_name), img)
+        size = self._AVATAR_SIZE
+        return f'<img src="{res_name}" width="{size}" height="{size}" style="vertical-align:middle;">&nbsp;'
+
+    def _append_entry_to_display(self, display, entry):
         if entry.get("kind") == "system":
             weight = "bold" if entry.get("bold") else "normal"
-            html = f'<br><span style="color:{ACCENT};font-weight:{weight};font-size:12px;">{entry.get("text", "")}</span><br>'
+            text = _html.escape(str(entry.get("text", ""))).replace("\n", "<br>")
+            html = f'<br><span style="color:{ACCENT};font-weight:{weight};font-size:12px;">{text}</span><br>'
         else:
             name_color = ACCENT if entry.get("is_me") else "#ffffff"
-            html = f'<span style="color:{name_color};font-weight:bold;">{entry.get("display_name", "Unknown")}</span>'
+            name = _html.escape(str(entry.get("display_name", "Unknown")))
+            message = _html.escape(str(entry.get("message", ""))).replace("\n", "<br>")
+            html = self._avatar_html(display, entry)
+            html += f'<span style="color:{name_color};font-weight:bold;">{name}</span>'
             if entry.get("time_str"):
                 html += f' <span style="color:#555;font-size:11px;">{entry.get("time_str")}</span>'
-            html += f'<br><span style="color:#ccc;">{entry.get("message", "")}</span><br>'
-        self.chat_display.append(html)
+            html += f'<br><span style="color:#ccc;">{message}</span><br>'
+        display.append(html)
