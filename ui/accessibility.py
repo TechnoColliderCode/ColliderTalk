@@ -8,7 +8,7 @@ from .i18n import tr
 from .style import BG_TERTIARY, BORDER, FOCUS_BLUE, TEXT, TEXT_DIM
 
 
-_announcer = None
+_settings_store = None
 
 
 _MENU_STYLE = f"""
@@ -38,18 +38,6 @@ QMenu::separator {{
     margin: 4px 8px;
 }}
 """
-
-
-class _LiveRegion(QLabel):
-    """Invisible QLabel used as a live region. Screen readers detect text changes on it."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.hide()
-        self.setAccessibleName("Live Region")
-        self.resize(1, 1)
-        # Move off-screen so it's never visible
-        self.move(-10000, -10000)
 
 
 class AccessibleMenu(QMenu):
@@ -106,7 +94,11 @@ class AccessibleMenu(QMenu):
         if target.menu() is None:
             self.setActiveAction(target)
         self.update()
-        announce(self._describe(target, idx, len(acts)))
+        # Ordinary rows get focus natively and the screen reader reads them.
+        # Submenu and disabled rows can't be highlighted by Qt, so they
+        # would be silent: speak those ourselves.
+        if target.menu() is not None or not target.isEnabled():
+            announce(self._describe(target, idx, len(acts)), delay_ms=0)
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -204,21 +196,89 @@ class AccessibleMenu(QMenu):
         super().keyPressEvent(event)
 
 
-def announce(text):
-    """Announce text to screen readers. Safe to call from anywhere."""
-    global _announcer
-    if _announcer is None:
-        try:
-            app = QApplication.instance()
-            parent = app.activeWindow() if app else None
-            _announcer = _LiveRegion(parent)
-        except Exception:
-            return
-    _announcer.setText(text)
-    _announcer.setAccessibleDescription(text)
-    # Notify accessibility system of the change
+def set_settings_store(store):
+    """Give the helpers access to settings (for the text-to-speech switch)."""
+    global _settings_store
+    _settings_store = store
+
+
+def tts_events_enabled():
     try:
-        from PySide6.QtGui import QAccessible
-        QAccessible.queryAccessibleInterface(_announcer)
+        return bool(_settings_store is not None and _settings_store.get("tts", False))
     except Exception:
-        pass
+        return False
+
+
+def announce(text, interrupt=False, delay_ms=150):
+    """Speak feedback for something the user just did (always on).
+
+    A short delay lets the screen reader finish reading any focus change
+    first, so this is not cut off by it.
+    """
+    from . import speech
+    text = str(text or "").strip()
+    if not text:
+        return
+    if delay_ms and QCoreApplication.instance() is not None:
+        QTimer.singleShot(int(delay_ms), lambda: speech.speak(text, interrupt))
+    else:
+        speech.speak(text, interrupt)
+
+
+def speak_event(text):
+    """Speak an incoming event (message, join, leave...) when the user has
+    turned on Settings > Enable Text-To-Speech Events. Works in the
+    background with NVDA, like TeamTalk."""
+    if tts_events_enabled():
+        announce(text, delay_ms=0)
+
+
+def make_text_view_navigable(view, name=None, description=None):
+    """Let screen reader users read a read-only QTextEdit with the keyboard.
+
+    A read-only QTextEdit has no keyboard caret by default, so the arrow
+    keys only scroll and NVDA cannot move by character, word or line. This
+    gives it a caret (like TeamTalk's history), keeps Tab moving to the next
+    control, and names the view.
+    """
+    view.setReadOnly(True)
+    view.setTextInteractionFlags(
+        Qt.TextInteractionFlag.TextSelectableByKeyboard
+        | Qt.TextInteractionFlag.TextSelectableByMouse
+        | Qt.TextInteractionFlag.LinksAccessibleByKeyboard
+        | Qt.TextInteractionFlag.LinksAccessibleByMouse)
+    view.setTabChangesFocus(True)
+    view.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    if name:
+        view.setAccessibleName(name)
+    if description:
+        view.setAccessibleDescription(description)
+
+
+def append_line_keep_caret(view, html):
+    """Append a line to a read-only view without moving the reader's caret.
+
+    If the caret was at the very end (the user is following along) it stays
+    at the end; otherwise it stays exactly where the user left it.
+    """
+    from PySide6.QtGui import QTextCursor
+    cursor = view.textCursor()
+    at_end = cursor.atEnd() and not cursor.hasSelection()
+    bar = view.verticalScrollBar()
+    at_bottom = bar.value() >= bar.maximum() - 4
+    saved = (cursor.anchor(), cursor.position())
+    end = QTextCursor(view.document())
+    end.movePosition(QTextCursor.MoveOperation.End)
+    if not view.document().isEmpty():
+        end.insertBlock()
+    end.insertHtml(html)
+    if at_end:
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        view.setTextCursor(cursor)
+    else:
+        restore = QTextCursor(view.document())
+        restore.setPosition(saved[0])
+        restore.setPosition(saved[1], QTextCursor.MoveMode.KeepAnchor)
+        view.setTextCursor(restore)
+    if at_bottom:
+        bar.setValue(bar.maximum())

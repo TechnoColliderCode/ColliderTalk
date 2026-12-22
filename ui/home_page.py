@@ -520,10 +520,19 @@ class HomePage(QWidget):
         server_btn_row.addStretch(1)
         content_layout.addLayout(server_btn_row)
 
-        self.server_card_list = QVBoxLayout()
+        self.server_scroll = QScrollArea()
+        self.server_scroll.setWidgetResizable(True)
+        self.server_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.server_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.server_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        self.server_scroll.setAccessibleName(tr(self.main_window.settings_store, "Your servers"))
+        server_scroll_content = QWidget()
+        server_scroll_content.setStyleSheet("background: transparent;")
+        self.server_card_list = QVBoxLayout(server_scroll_content)
+        self.server_card_list.setContentsMargins(0, 0, 8, 0)
         self.server_card_list.setSpacing(8)
-        content_layout.addLayout(self.server_card_list)
-        content_layout.addStretch()
+        self.server_scroll.setWidget(server_scroll_content)
+        content_layout.addWidget(self.server_scroll, 1)
 
         self.right_stack.addWidget(self.servers_page)
         self.dm_page = self._build_dm_page()
@@ -714,24 +723,26 @@ class HomePage(QWidget):
             placeholder.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px; padding: 40px;")
             placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.server_card_list.addWidget(placeholder)
+            self.server_card_list.addStretch()
             return
 
         for srv in servers:
             self.server_list.addItem(srv.name or srv.host)
             card = QFrame()
+            card.setObjectName("serverCard")
             card.setStyleSheet(f"""
-                QFrame {{
-                    background: {BG_TERTIARY}; border: 1px solid {BORDER};
-                    border-radius: 8px; padding: 12px;
+                QFrame#serverCard {{
+                    background: {BG_TERTIARY}; border: 1px solid #3a3a3a;
+                    border-radius: 8px;
                 }}
-                QFrame:hover {{ border-color: #444; }}
+                QFrame#serverCard:hover {{ border-color: {ACCENT}; }}
             """)
             card_layout = QHBoxLayout(card)
             card_layout.setContentsMargins(16, 12, 16, 12)
 
             info = QVBoxLayout()
             name_lbl = QLabel(srv.name or srv.host)
-            name_lbl.setStyleSheet(f"font-weight: bold; font-size: 14px; color: {TEXT};")
+            name_lbl.setStyleSheet(f"background: transparent; border: none; font-weight: bold; font-size: 14px; color: #ffffff;")
             info.addWidget(name_lbl)
 
             detail = f"{srv.host}:{srv.tcp_port}"
@@ -740,12 +751,12 @@ class HomePage(QWidget):
             if srv.username:
                 detail += f"  \u2022  user: {srv.username}"
             detail_lbl = QLabel(detail)
-            detail_lbl.setStyleSheet(f"color: {TEXT_DIM}; font-size: 11px;")
+            detail_lbl.setStyleSheet("background: transparent; border: none; color: #ffffff; font-size: 11px;")
             info.addWidget(detail_lbl)
 
             if srv.last_connected:
                 last_lbl = QLabel(tr(self.main_window.settings_store, "Last connected {value}", value=srv.last_connected))
-                last_lbl.setStyleSheet(f"color: #555; font-size: 10px;")
+                last_lbl.setStyleSheet("background: transparent; border: none; color: #ffffff; font-size: 10px;")
                 info.addWidget(last_lbl)
 
             card_layout.addLayout(info, 1)
@@ -770,6 +781,7 @@ class HomePage(QWidget):
 
             card_layout.addLayout(btn_row)
             self.server_card_list.addWidget(card)
+        self.server_card_list.addStretch()
 
     # ------------------------------------------------------------------
     # TTCom users / DMs

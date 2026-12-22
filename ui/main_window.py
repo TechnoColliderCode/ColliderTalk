@@ -49,6 +49,8 @@ class MainWindow(QMainWindow):
         self.client = None
         self.server_store = ServerStore()
         self.settings_store = SettingsStore()
+        from .accessibility import set_settings_store
+        set_settings_store(self.settings_store)
         sounds.set_sound_scheme(self.settings_store.get("sound_scheme", "bundled"))
         self.signals = BackendSignals()
 
@@ -764,7 +766,7 @@ class MainWindow(QMainWindow):
         elif name in ("desktop_share_started", "desktop_share_stopped"):
             self.server_page.on_own_share_changed(name == "desktop_share_started")
         elif name == "avatar_updated":
-            self.server_page.voice_grid.refresh()
+            self.server_page.camera_panel.refresh()
             self.server_page.channel_sidebar.refresh()
         elif name == "logged_out":
             self._log_event(tr(self.settings_store, "Logged out."), "login")
@@ -888,7 +890,8 @@ class MainWindow(QMainWindow):
                     sounds.play_event(sound_key)
         except Exception:
             pass
-        self._announce(text)
+        from .accessibility import speak_event
+        speak_event(text)
 
     def _show_dm_notification(self, dm, note):
         sender = (dm.get("display_name") or dm.get("name") or
@@ -903,7 +906,8 @@ class MainWindow(QMainWindow):
             accessible_name=f"{title}: {message}",
             dismiss_label=tr(self.settings_store, "Dismiss notification"))
         self._position_in_app_notification()
-        self._announce(f"{title}: {message}")
+        from .accessibility import speak_event
+        speak_event(f"{title}: {message}")
 
     def _position_in_app_notification(self):
         try:
@@ -995,7 +999,7 @@ class MainWindow(QMainWindow):
 
     def _open_selected_dm_shortcut(self):
         if self._server_page is not None and self.stack.currentWidget() == self._server_page:
-            self._server_page.voice_grid._open_selected_dm()
+            self._server_page.channel_sidebar.open_selected_dm()
 
     def _focus_channel_list_shortcut(self):
         if self.stack.currentWidget() != self.server_page:

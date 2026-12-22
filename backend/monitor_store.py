@@ -1,8 +1,8 @@
 """Local persistence for ColliderTalk Monitor (built-in TTCom) entries.
 
 A monitor is a named background login ("TTCom") that stays connected to one
-TeamTalk server and reports events on this machine. No tokens, push keys or
-cloud services are involved - everything is stored and processed locally.
+TeamTalk server and reports events. Events are shown in the app and can
+also be pushed to the user's phone through MG Notify (see mg_notify.py).
 """
 
 import uuid

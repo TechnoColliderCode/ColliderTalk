@@ -344,7 +344,8 @@ class MediaBotPage(QWidget):
             self.eas_clear_btns[level] = clear
 
         self.log_view = QTextEdit()
-        self.log_view.setReadOnly(True)
+        from .accessibility import make_text_view_navigable
+        make_text_view_navigable(self.log_view)
         self.log_view.setMinimumHeight(120)
         self.log_view.setStyleSheet(
             f"background: {BG_TERTIARY}; color: {TEXT}; border: 1px solid {BORDER};"

@@ -378,8 +378,11 @@ class SettingsPage(QWidget):
         self.tts_cb = QCheckBox(tr(self.main_window.settings_store, "Enable Text-To-Speech Events"))
         self.tts_cb.setChecked(self.main_window.settings_store.get("tts", False))
         self.tts_cb.setAccessibleName(tr(self.main_window.settings_store, "Enable Text-To-Speech Events"))
-        self.tts_cb.setAccessibleDescription(tr(self.main_window.settings_store, "Enable Text-To-Speech Events"))
+        self.tts_cb.setAccessibleDescription(tr(
+            self.main_window.settings_store,
+            "Read incoming messages, private messages, and people joining or leaving out loud with your screen reader, like TeamTalk. With NVDA this works even when ColliderTalk is in the background."))
         self.tts_cb.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
+        self.tts_cb.toggled.connect(self._save_tts_setting)
         notif_layout.addWidget(self.tts_cb)
 
         self.share_avatar_cb = QCheckBox(tr(self.main_window.settings_store, "Share my profile picture with other ColliderTalk users"))
@@ -813,6 +816,17 @@ class SettingsPage(QWidget):
             self.main_window.settings_store.set("monitor_dm_notifications", bool(checked))
         except Exception:
             pass
+
+    def _save_tts_setting(self, checked):
+        """Text-to-speech takes effect straight away; no Apply needed."""
+        self.main_window.settings_store.set("tts", bool(checked))
+        from .accessibility import announce
+        from . import speech
+        s = self.main_window.settings_store
+        if checked and not speech.nvda_running():
+            announce(tr(s, "Text-to-speech events on. NVDA is not running, so events are only read while ColliderTalk is the active window."))
+        else:
+            announce(tr(s, "Text-to-speech events on." if checked else "Text-to-speech events off."))
 
     def _apply_notification_settings(self):
         master = self.sound_events_cb.isChecked()

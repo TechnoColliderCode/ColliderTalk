@@ -2,6 +2,7 @@
 
 Layout, top to bottom:
   - title
+  - MG Notify: push monitor notifications to the user's phone
   - the saved servers (monitors) list
   - Add Server / Edit Server / Delete Server
   - Save Monitor Name + a blank box for the monitor (TTCom) name
@@ -20,10 +21,11 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QStackedWidget, QMessageBox, QDialog, QFormLayout,
     QLineEdit, QComboBox, QCheckBox, QTabWidget, QTextEdit, QGridLayout
 )
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QObject, Signal
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
 from monitor_store import MonitorEntry
+import mg_notify
 
 from .style import BG_TERTIARY, ACCENT, TEXT, TEXT_DIM, BORDER, RED, GREEN, YELLOW
 from .i18n import tr
@@ -275,6 +277,11 @@ class MonitorServerDialog(QDialog):
         self.accept()
 
 
+class _ResultBridge(QObject):
+    """Carries MG Notify results from the sender thread to the UI thread."""
+    result = Signal(bool, str)
+
+
 class MonitorPage(QWidget):
     """The Monitor section of the settings page."""
 
@@ -298,6 +305,10 @@ class MonitorPage(QWidget):
         self.subtitle.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
         self.subtitle.setWordWrap(True)
         layout.addWidget(self.subtitle)
+
+        self._mg_bridge = _ResultBridge(self)
+        self._mg_bridge.result.connect(self._on_mg_test_result)
+        layout.addLayout(self._build_mg_notify_section())
 
         self.stack = QStackedWidget()
         layout.addWidget(self.stack, 1)
@@ -431,12 +442,117 @@ class MonitorPage(QWidget):
         self._log_label_widget = log_label
 
         self.log_view = QTextEdit()
-        self.log_view.setReadOnly(True)
+        from .accessibility import make_text_view_navigable
+        make_text_view_navigable(self.log_view, tr(self.main_window.settings_store, "Monitor activity"))
         self.log_view.setStyleSheet(
             f"background: {BG_TERTIARY}; color: {TEXT}; border: 1px solid {BORDER};"
             f" border-radius: 8px; padding: 8px; font-family: Consolas, monospace; font-size: 12px;")
         layout.addWidget(self.log_view, 1)
         return view
+
+    def _build_mg_notify_section(self):
+        s = self.main_window.settings_store
+        box = QVBoxLayout()
+        box.setSpacing(8)
+
+        self.mg_heading = QLabel()
+        self.mg_heading.setStyleSheet(f"color: {TEXT}; font-size: 14px; font-weight: bold;")
+        box.addWidget(self.mg_heading)
+
+        self.mg_enable_cb = QCheckBox()
+        self.mg_enable_cb.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
+        self.mg_enable_cb.setChecked(bool(s.get("mg_notify_enabled", False)))
+        self.mg_enable_cb.toggled.connect(self._on_mg_enabled_toggled)
+        box.addWidget(self.mg_enable_cb)
+
+        key_row = QHBoxLayout()
+        key_row.setSpacing(8)
+        self.mg_key_label = QLabel()
+        self.mg_key_label.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
+        self.mg_key_input = QLineEdit()
+        self.mg_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.mg_key_input.setStyleSheet(_INPUT_STYLE)
+        self.mg_key_input.setText(str(s.get("mg_notify_key", "") or ""))
+        self.mg_key_input.editingFinished.connect(self._save_mg_key)
+        self.mg_key_label.setBuddy(self.mg_key_input)
+        self.mg_show_key_cb = QCheckBox()
+        self.mg_show_key_cb.setStyleSheet(f"color: {TEXT}; font-size: 12px;")
+        self.mg_show_key_cb.toggled.connect(
+            lambda on: self.mg_key_input.setEchoMode(
+                QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password))
+        self.mg_test_btn = QPushButton()
+        self.mg_test_btn.setStyleSheet(_BTN_PLAIN)
+        self.mg_test_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.mg_test_btn.clicked.connect(self._send_mg_test)
+        key_row.addWidget(self.mg_key_label)
+        key_row.addWidget(self.mg_key_input, 1)
+        key_row.addWidget(self.mg_show_key_cb)
+        key_row.addWidget(self.mg_test_btn)
+        box.addLayout(key_row)
+
+        self.mg_status = QLabel()
+        self.mg_status.setStyleSheet(f"color: {TEXT_DIM}; font-size: 11px;")
+        self.mg_status.setWordWrap(True)
+        self.mg_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.mg_status.setOpenExternalLinks(True)
+        box.addWidget(self.mg_status)
+        self._mg_status_is_result = False
+        return box
+
+    def _save_mg_key(self):
+        key = self.mg_key_input.text().strip()
+        if key != str(self.main_window.settings_store.get("mg_notify_key", "") or ""):
+            self.main_window.settings_store.set("mg_notify_key", key)
+
+    def _on_mg_enabled_toggled(self, checked):
+        self._save_mg_key()
+        self.main_window.settings_store.set("mg_notify_enabled", bool(checked))
+        s = self.main_window.settings_store
+        if checked and not self.mg_key_input.text().strip():
+            self._set_mg_status(tr(s, "Paste your MG Notify API key so notifications can be sent."))
+            self.mg_key_input.setFocus()
+        else:
+            self._set_mg_status(tr(s, "Phone notifications on.") if checked
+                                else tr(s, "Phone notifications off."))
+
+    def _send_mg_test(self):
+        s = self.main_window.settings_store
+        self._save_mg_key()
+        key = self.mg_key_input.text().strip()
+        if not key:
+            self._set_mg_status(tr(s, "Paste your MG Notify API key first."))
+            self.mg_key_input.setFocus()
+            return
+        self.mg_test_btn.setEnabled(False)
+        self._set_mg_status(tr(s, "Sending test notification..."))
+        server = str(s.get("mg_notify_server", "") or "").strip() or None
+        bridge = self._mg_bridge
+        mg_notify.send_async(
+            key, "ColliderTalk",
+            tr(s, "Test notification from ColliderTalk. Monitor notifications will arrive like this."),
+            server=server,
+            callback=lambda ok, text: bridge.result.emit(ok, text))
+
+    def _on_mg_test_result(self, ok, text):
+        s = self.main_window.settings_store
+        self.mg_test_btn.setEnabled(True)
+        if ok:
+            self._set_mg_status(tr(s, "Test notification sent. Check your phone."))
+        else:
+            self._set_mg_status(tr(s, text))
+
+    def _set_mg_status(self, text, announce=True):
+        self._mg_status_is_result = bool(announce)
+        self.mg_status.setText(text)
+        if announce:
+            self._announce(text)
+
+    def _mg_hint_text(self):
+        s = self.main_window.settings_store
+        return tr(
+            s, "MG Notify is free. Sign up at {link}, create an API key on the dashboard, "
+               "and paste it here. Each monitor's \"Notify me when\" choices decide what is sent.",
+            link=f'<a href="{mg_notify.SIGNUP_URL}" style="color: {ACCENT};">notify.mad-gamer.com</a>')
 
     # ------------------------------------------------------------------
     # List handling
@@ -722,7 +838,9 @@ class MonitorPage(QWidget):
     def _on_log_event(self, note):
         if note.get("monitor_id") != self._current_monitor_id:
             return
-        self.log_view.append(f"[{note.get('time', '')}] {note.get('text', '')}")
+        from .accessibility import append_line_keep_caret
+        import html as _html
+        append_line_keep_caret(self.log_view, _html.escape(f"[{note.get('time', '')}] {note.get('text', '')}"))
 
     # ------------------------------------------------------------------
     # Misc
@@ -740,7 +858,17 @@ class MonitorPage(QWidget):
         self.subtitle.setText(tr(
             s,
             "A monitor (TTCom) stays logged in to a server and tells you when something "
-            "happens there. Notifications stay local to this computer."))
+            "happens there. You can also have its notifications sent to your phone "
+            "with MG Notify."))
+        self.mg_heading.setText(tr(s, "Phone notifications (MG Notify)"))
+        self.mg_enable_cb.setText(tr(s, "Send monitor notifications to my phone with MG Notify"))
+        self.mg_key_label.setText(tr(s, "API key:"))
+        self.mg_key_input.setAccessibleName(tr(s, "MG Notify API key"))
+        self.mg_key_input.setPlaceholderText(tr(s, "Paste your MG Notify API key"))
+        self.mg_show_key_cb.setText(tr(s, "Show key"))
+        self.mg_test_btn.setText(tr(s, "Send Test Notification"))
+        if not self._mg_status_is_result:
+            self._set_mg_status(self._mg_hint_text(), announce=False)
         self.add_btn.setText(tr(s, "Add Server"))
         self.edit_btn.setText(tr(s, "Edit Server"))
         self.delete_btn.setText(tr(s, "Delete Server"))

@@ -7,7 +7,8 @@ private/channel/broadcast messages and connection changes.
 The monitor transport is ported from ColliderCom: a pure-Python TeamTalk
 text-protocol client (monitor_client.py) runs each monitor on its own TCP
 connection, independent from the main ColliderTalk SDK connection.
-Notifications stay local to this machine.
+Notifications appear in the app and, when MG Notify is turned on in
+Settings > Monitor, are also pushed to the user's phone (mg_notify.py).
 
 Monitors stay online when the user joins the same server in the main app.
 """
@@ -24,6 +25,10 @@ try:
 except Exception:
     import ttcom_dm_store
 from monitor_store import MonitorEntry, MonitorStore
+try:
+    from backend import mg_notify
+except Exception:
+    import mg_notify
 
 
 STATE_STOPPED = "stopped"
@@ -784,6 +789,7 @@ class MonitorService(QObject):
                         pass
                 self._append_log(monitor_id, note)
                 if note.get("notify"):
+                    self._push_to_phone(note)
                     if note.get("dm"):
                         # Incoming monitor DMs use the dedicated in-app switch.
                         try:
@@ -806,6 +812,23 @@ class MonitorService(QObject):
         if len(log) > _LOG_LIMIT:
             del log[:len(log) - _LOG_LIMIT]
         self.log_event.emit(note)
+
+    def _push_to_phone(self, note):
+        """Forward a monitor event to MG Notify when the user turned it on."""
+        try:
+            if not bool(self.settings_store.get("mg_notify_enabled", False)):
+                return
+            key = str(self.settings_store.get("mg_notify_key", "") or "").strip()
+            if not key:
+                return
+            server = str(self.settings_store.get("mg_notify_server", "") or "").strip() or None
+        except Exception:
+            return
+        title = note.get("monitor_name") or "ColliderTalk"
+        mg_notify.send_async(
+            key, title, note.get("text", ""),
+            priority=mg_notify.priority_for_event(note.get("event", "")),
+            server=server)
 
     def _notifications_on(self):
         try:

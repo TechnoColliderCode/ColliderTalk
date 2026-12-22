@@ -1,4 +1,7 @@
-"""Server page: 3-panel layout — Sidebar (channels) | Voice Grid | Chat/Files."""
+"""Server page: channel tree on the left; chat and files in the main area.
+
+Screen shares and cameras appear above the chat only while they are active.
+"""
 
 import threading
 import time
@@ -7,14 +10,14 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QSplitter, QListWidget, QListWidgetItem, QStackedWidget, QTextEdit,
     QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
-    QMenu, QMessageBox, QGridLayout, QScrollArea, QSizePolicy
+    QMenu, QMessageBox, QGridLayout, QScrollArea, QSizePolicy, QApplication
 )
 from PySide6.QtCore import Qt, QSize, QTimer
 from PySide6.QtGui import QFont, QColor, QAction
 
 from .style import BG_SECONDARY, BG_TERTIARY, BG_HOVER, ACCENT, ACCENT_DIM, TEXT, TEXT_DIM, BORDER, RED, YELLOW
 from .chat_files_panel import ChatFilesPanel
-from .voice_grid import VoiceGrid
+from .camera_panel import CameraPanel
 from .control_bar import ControlBar
 from .channel_sidebar import ChannelSidebar
 from .desktop_viewer import DesktopViewer
@@ -34,7 +37,7 @@ class ServerPage(QWidget):
         self.user_type = 1
         self.selected_for_move = []
         self.setAccessibleName(tr(self.main_window.settings_store, "Server Page"))
-        self.setAccessibleDescription(tr(self.main_window.settings_store, "Main server view with channel sidebar, voice grid, and chat panel"))
+        self.setAccessibleDescription(tr(self.main_window.settings_store, "Main server view with channel list, chat and files"))
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -44,11 +47,7 @@ class ServerPage(QWidget):
         self.channel_sidebar = ChannelSidebar(self)
         layout.addWidget(self.channel_sidebar)
 
-        # Middle+Right splitter
-        center_right = QSplitter(Qt.Orientation.Horizontal)
-        center_right.setHandleWidth(1)
-
-        # Middle: voice grid + control bar
+        # Main area: header, media (screen share + cameras), chat, controls
         middle = QWidget()
         middle_layout = QVBoxLayout(middle)
         middle_layout.setContentsMargins(0, 0, 0, 0)
@@ -138,16 +137,22 @@ class ServerPage(QWidget):
 
         middle_layout.addWidget(self.header)
 
-        # Desktop share viewer (top) + voice grid (bottom)
+        # Screen share viewer and cameras sit above the chat. Each is
+        # hidden while idle, so most of the time the chat fills the area.
         self.desktop_viewer = DesktopViewer(self)
-        self.voice_grid = VoiceGrid(self)
+        self.camera_panel = CameraPanel(self)
+        self.camera_panel.visibility_changed.connect(lambda _on: self._balance_middle())
+        self.chat_panel = ChatFilesPanel(self)
 
         self.middle_splitter = QSplitter(Qt.Orientation.Vertical)
         self.middle_splitter.setHandleWidth(1)
+        self.middle_splitter.setChildrenCollapsible(False)
         self.middle_splitter.addWidget(self.desktop_viewer)
-        self.middle_splitter.addWidget(self.voice_grid)
+        self.middle_splitter.addWidget(self.camera_panel)
+        self.middle_splitter.addWidget(self.chat_panel)
         self.middle_splitter.setStretchFactor(0, 3)
         self.middle_splitter.setStretchFactor(1, 1)
+        self.middle_splitter.setStretchFactor(2, 2)
         self.desktop_viewer.hide()
         self._selected_sharer = None
         self._sharer_names = {}
@@ -164,6 +169,14 @@ class ServerPage(QWidget):
 
         middle_layout.addWidget(self.middle_splitter, 1)
 
+        # Shown only when the chat is hidden and nothing else is on screen.
+        self.idle_label = QLabel()
+        self.idle_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.idle_label.setWordWrap(True)
+        self.idle_label.setStyleSheet(f"color: {TEXT_DIM}; font-size: 13px; padding: 40px; background: {BG_SECONDARY};")
+        self.idle_label.hide()
+        middle_layout.addWidget(self.idle_label, 1)
+
         # Control bar
         self.control_bar = ControlBar(self)
         middle_layout.addWidget(self.control_bar)
@@ -173,23 +186,10 @@ class ServerPage(QWidget):
         self._desktop_timer.timeout.connect(self._poll_desktop_sessions)
         self._desktop_timer.start()
 
-        center_right.addWidget(middle)
+        layout.addWidget(middle, 1)
 
-        # Right: chat/files panel
-        self.chat_panel = ChatFilesPanel(self)
-        center_right.addWidget(self.chat_panel)
-
-        self._splitter = center_right
-
-        center_right.setStretchFactor(0, 1)
-        center_right.setStretchFactor(1, 0)
-        center_right.setSizes([800, 320])
-
-        layout.addWidget(center_right, 1)
-
-        # Set tab order for screen reader navigation
-        self.setTabOrder(self.channel_sidebar, self.voice_grid)
-        self.setTabOrder(self.voice_grid, self.control_bar)
+        # Tab order for screen readers: channels, controls, chat.
+        self.setTabOrder(self.channel_sidebar, self.control_bar)
         self.setTabOrder(self.control_bar, self.chat_panel)
 
         self.server_management_page = None
@@ -233,7 +233,7 @@ class ServerPage(QWidget):
         except Exception:
             pass
         self.channel_sidebar.refresh()
-        self.voice_grid.refresh()
+        self.camera_panel.refresh()
         self.chat_panel.reset_files()
         self.chat_panel.set_current_channel(self.current_channel_id)
 
@@ -253,10 +253,10 @@ class ServerPage(QWidget):
         self.chat_panel.set_current_channel(self.current_channel_id)
         self.channel_sidebar._show_channel_join(self.current_channel_id)
         self.channel_sidebar.refresh()
-        self.voice_grid.refresh()
+        self.camera_panel.refresh()
 
     def on_user_update(self, user):
-        self.voice_grid.refresh()
+        self.camera_panel.refresh()
         self.channel_sidebar.refresh()
         self._update_admin_status(user)
 
@@ -280,7 +280,7 @@ class ServerPage(QWidget):
                 except Exception:
                     pass
         self._sys(f"{name} Joined Channel {ch_name}")
-        self.voice_grid.refresh()
+        self.camera_panel.refresh()
         self.channel_sidebar.refresh()
 
     def _sys(self, text, bold=False):
@@ -298,7 +298,7 @@ class ServerPage(QWidget):
             self._selected_sharer = None if self._selected_sharer == uid else self._selected_sharer
         if uid in self.selected_for_move:
             self.selected_for_move.remove(uid)
-        self.voice_grid.remove_user(uid)
+        self.camera_panel.remove_user(uid)
         self.channel_sidebar.refresh()
 
     # ---- Desktop share viewing ----
@@ -492,18 +492,21 @@ class ServerPage(QWidget):
             self._selected_sharer = min(real) if real else -1
 
         if has_sessions and not had_sessions:
-            total = max(self.middle_splitter.height(), 400)
-            self.middle_splitter.setSizes([int(total * 0.65), total - int(total * 0.65)])
+            self.desktop_viewer.setVisible(True)
+            self._balance_middle()
             from .accessibility import announce
             if self._selected_sharer == -1:
                 announce(tr(self.main_window.settings_store, "You are sharing your screen"))
             else:
                 first_name = names.get(self._selected_sharer, "someone")
-                announce(tr(self.main_window.settings_store, "{name} is sharing their screen", name=first_name))
+                from .accessibility import speak_event
+                speak_event(tr(self.main_window.settings_store, "{name} is sharing their screen", name=first_name))
         elif not has_sessions and had_sessions:
             self._selected_sharer = None
 
-        self.desktop_viewer.setVisible(has_sessions)
+        if self.desktop_viewer.isVisible() != has_sessions:
+            self.desktop_viewer.setVisible(has_sessions)
+            self._balance_middle()
 
         if not has_sessions:
             now = time.time()
@@ -572,9 +575,14 @@ class ServerPage(QWidget):
         self._desktop_no_session_since = 0.0
         self.desktop_viewer.reset()
         self.desktop_viewer.hide()
+        self.camera_panel.clear()
+        self._balance_middle()
 
     def on_user_talking(self, user):
-        self.voice_grid.refresh_talking()
+        # The channel tree updates in place, so this never moves the
+        # screen reader's position or re-announces anything.
+        self.channel_sidebar.refresh()
+        self.camera_panel.refresh_talking()
 
     def on_text_message(self, msg):
         msg_type = msg.get("msg_type", 0)
@@ -593,6 +601,9 @@ class ServerPage(QWidget):
         message = msg.get("message", "")
         if from_user_id == self.my_user_id:
             return
+        from .accessibility import speak_event
+        speak_event(tr(self.main_window.settings_store, "Private message from {name}: {message}",
+                       name=from_name, message=message))
         win = self._dm_windows.get(from_user_id)
         if win:
             win.receive_message(from_user_id, from_name, message)
@@ -875,20 +886,40 @@ class ServerPage(QWidget):
     def _show_voice_effects(self):
         self.main_window.show_voice_effects_dialog()
 
-    def _toggle_chat_panel(self):
-        sizes = self._splitter.sizes()
-        total = sum(sizes)
-        if sizes[1] > 0:
-            self._chat_panel_hidden_sizes = sizes
-            self._splitter.setSizes([total, 0])
-            self.main_window._announce("Chat panel hidden")
+    def _balance_middle(self):
+        """Share the main area between screen share, cameras and chat."""
+        desktop = self.desktop_viewer.isVisibleTo(self)
+        cameras = self.camera_panel.isVisibleTo(self)
+        chat = self.chat_panel.isVisibleTo(self)
+        nothing = not (desktop or cameras or chat)
+        self.middle_splitter.setVisible(not nothing)
+        self.idle_label.setVisible(nothing)
+        total = max(self.middle_splitter.height(), 400)
+        camera_h = 190 if cameras else 0
+        if desktop and chat:
+            desktop_h = int((total - camera_h) * 0.62)
+            chat_h = total - camera_h - desktop_h
+        elif desktop:
+            desktop_h, chat_h = total - camera_h, 0
         else:
-            saved = getattr(self, '_chat_panel_hidden_sizes', None)
-            if saved:
-                self._splitter.setSizes(saved)
-            else:
-                self._splitter.setSizes([total - 320, 320])
-            self.main_window._announce("Chat panel shown")
+            desktop_h, chat_h = 0, total - camera_h
+        self.middle_splitter.setSizes([desktop_h, camera_h, chat_h])
+
+    def _toggle_chat_panel(self):
+        s = self.main_window.settings_store
+        if self.chat_panel.isVisibleTo(self):
+            # Don't leave keyboard focus inside a hidden panel.
+            focus = QApplication.focusWidget()
+            had_focus = focus is not None and self.chat_panel.isAncestorOf(focus)
+            self.chat_panel.hide()
+            self._balance_middle()
+            if had_focus:
+                self.channel_sidebar.tree.setFocus(Qt.FocusReason.OtherFocusReason)
+            self.main_window._announce(tr(s, "Chat panel hidden"))
+        else:
+            self.chat_panel.show()
+            self._balance_middle()
+            self.main_window._announce(tr(s, "Chat panel shown"))
 
     def _open_new_window(self):
         if not self.main_window.launch_new_instance():
@@ -897,7 +928,7 @@ class ServerPage(QWidget):
     def refresh_translations(self):
         s = self.main_window.settings_store
         self.setAccessibleName(tr(s, "Server Page"))
-        self.setAccessibleDescription(tr(s, "Main server view with channel sidebar, voice grid, and chat panel"))
+        self.setAccessibleDescription(tr(s, "Main server view with channel list, chat and files"))
         if not self.admin_badge.isVisible() or self.user_type >= 2:
             self.admin_badge.setText(tr(s, "Admin"))
         self.manage_btn.setText(tr(s, "Server Settings"))
@@ -910,4 +941,5 @@ class ServerPage(QWidget):
         self.settings_btn.setText(tr(s, "Settings"))
         self.new_window_btn.setText(tr(s, "New Window"))
         self.leave_btn.setText(tr(s, "Leave"))
-        self.voice_grid.refresh_translations()
+        self.camera_panel.refresh_translations()
+        self.idle_label.setText(tr(s, "Chat is hidden. Press the Chat button to show it again."))

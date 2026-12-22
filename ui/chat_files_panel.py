@@ -20,7 +20,8 @@ import sounds
 
 from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, ACCENT_DIM, TEXT, TEXT_DIM, BORDER, RED
 from .i18n import tr
-from .accessibility import AccessibleMenu
+from .accessibility import (AccessibleMenu, make_text_view_navigable,
+                            append_line_keep_caret, speak_event)
 
 
 _TAB_STYLE_ACTIVE = f"""
@@ -45,7 +46,7 @@ class ChatFilesPanel(QWidget):
     def __init__(self, server_page):
         super().__init__()
         self.server_page = server_page
-        self.setFixedWidth(320)
+        self.setMinimumWidth(280)
         self._files = []
         self._file_count = 0
         self._unread_chat = 0
@@ -96,7 +97,9 @@ class ChatFilesPanel(QWidget):
         chat_layout.setSpacing(0)
 
         self.chat_display = QTextEdit()
-        self.chat_display.setReadOnly(True)
+        make_text_view_navigable(
+            self.chat_display, tr(self.server_page.main_window.settings_store, "Chat history"),
+            tr(self.server_page.main_window.settings_store, "Channel and server messages. Use the arrow keys to read, one message per line."))
         self.chat_display.setStyleSheet(f"""
             QTextEdit {{
                 background: {BG_SECONDARY}; color: {TEXT}; border: none;
@@ -143,7 +146,7 @@ class ChatFilesPanel(QWidget):
         logs_layout.setSpacing(0)
 
         self.log_display = QTextEdit()
-        self.log_display.setReadOnly(True)
+        make_text_view_navigable(self.log_display, tr(self.server_page.main_window.settings_store, "Event log"))
         self.log_display.setStyleSheet(f"""
             QTextEdit {{
                 background: {BG_SECONDARY}; color: {TEXT}; border: none;
@@ -181,7 +184,7 @@ class ChatFilesPanel(QWidget):
         global_layout.setSpacing(0)
 
         self.global_display = QTextEdit()
-        self.global_display.setReadOnly(True)
+        make_text_view_navigable(self.global_display)
         self.global_display.setAccessibleName(tr(self.server_page.main_window.settings_store, "Global Messages"))
         self.global_display.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Broadcast messages sent to everyone on the server"))
         self.global_display.setPlaceholderText(tr(self.server_page.main_window.settings_store, "No global messages yet."))
@@ -376,7 +379,6 @@ class ChatFilesPanel(QWidget):
     # ---- Chat ----
 
     def on_system_message(self, text, bold=False):
-        from .accessibility import announce
         self.append_log(text, "sys")
         history_key = self._history_key()
         entry = {
@@ -386,7 +388,7 @@ class ChatFilesPanel(QWidget):
         }
         self._chat_history.setdefault(history_key, []).append(entry)
         self._append_entry_to_display(self.chat_display, entry)
-        announce(text)
+        speak_event(text)
 
     def on_message(self, msg):
         from datetime import datetime
@@ -457,8 +459,7 @@ class ChatFilesPanel(QWidget):
             }
             self._global_entries.append(entry)
             self._append_entry_to_display(self.global_display, entry)
-            from .accessibility import announce
-            announce(global_text)
+            speak_event(global_text)
             return
 
         if msg_type == 1 and not is_me:
@@ -480,9 +481,8 @@ class ChatFilesPanel(QWidget):
         }
         self._chat_history.setdefault(history_key, []).append(entry)
         self._append_entry_to_display(self.chat_display, entry)
-        from .accessibility import announce
-        announce(f"{display_name} says: {message}")
         if not is_me:
+            speak_event(f"{display_name}: {message}")
             self._increment_unread()
 
     def _send_message(self):
@@ -540,12 +540,11 @@ class ChatFilesPanel(QWidget):
             del self._log_entries[: len(self._log_entries) - self._log_max]
         import html as _html
         color = self._LOG_COLORS.get(kind, TEXT)
-        self.log_display.append(
-            f'<span style="color:#555;">[{time_str}]</span> '
+        append_line_keep_caret(
+            self.log_display,
+            f'<span style="color:#8a8a8a;">[{time_str}]</span> '
             f'<span style="color:{color};">{_html.escape(text)}</span>'
         )
-        scrollbar = self.log_display.verticalScrollBar()
-        scrollbar.setValue(scrollbar.maximum())
 
     def clear_log(self):
         self._log_entries.clear()
@@ -810,17 +809,22 @@ class ChatFilesPanel(QWidget):
         return f'<img src="{res_name}" width="{size}" height="{size}" style="vertical-align:middle;">&nbsp;'
 
     def _append_entry_to_display(self, display, entry):
+        """One line per message, like TeamTalk: "12:34 Bob: hello".
+
+        A single line per entry means Up and Down read whole messages and
+        screen readers can move through them by character and word.
+        """
         if entry.get("kind") == "system":
             weight = "bold" if entry.get("bold") else "normal"
             text = _html.escape(str(entry.get("text", ""))).replace("\n", "<br>")
-            html = f'<br><span style="color:{ACCENT};font-weight:{weight};font-size:12px;">{text}</span><br>'
+            html = f'<span style="color:{ACCENT};font-weight:{weight};">{text}</span>'
         else:
             name_color = ACCENT if entry.get("is_me") else "#ffffff"
             name = _html.escape(str(entry.get("display_name", "Unknown")))
             message = _html.escape(str(entry.get("message", ""))).replace("\n", "<br>")
-            html = self._avatar_html(display, entry)
-            html += f'<span style="color:{name_color};font-weight:bold;">{name}</span>'
+            html = ""
             if entry.get("time_str"):
-                html += f' <span style="color:#555;font-size:11px;">{entry.get("time_str")}</span>'
-            html += f'<br><span style="color:#ccc;">{message}</span><br>'
-        display.append(html)
+                html += f'<span style="color:#8a8a8a;">{_html.escape(entry.get("time_str"))}</span> '
+            html += f'<span style="color:{name_color};font-weight:bold;">{name}:</span> '
+            html += f'<span style="color:#dddddd;">{message}</span>'
+        append_line_keep_caret(display, html)

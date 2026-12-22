@@ -348,7 +348,7 @@ class ControlBar(QWidget):
             self.camera_btn.setAccessibleDescription(tr(store, "Turn your camera on or off. Currently on."))
             self._style_camera()
             try:
-                self.server_page.voice_grid.refresh()
+                self.server_page.camera_panel.refresh()
             except Exception:
                 pass
             try:
@@ -364,7 +364,7 @@ class ControlBar(QWidget):
             self.camera_btn.setAccessibleDescription(tr(store, "Turn your camera on or off. Currently off."))
             self._style_camera()
             try:
-                self.server_page.voice_grid.refresh()
+                self.server_page.camera_panel.refresh()
             except Exception:
                 pass
             try:

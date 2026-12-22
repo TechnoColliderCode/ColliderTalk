@@ -1,4 +1,11 @@
-"""Channel sidebar — Discord-style channel list."""
+"""Channel sidebar: the channel tree, with the people in each channel.
+
+This is the one place that shows who is on the server. It is a standard
+tree control, so screen readers read it natively. Refreshes update the
+existing rows in place whenever the shape of the tree is unchanged (for
+example when someone starts or stops talking), so the keyboard position
+never jumps and nothing is re-announced.
+"""
 
 import os
 
@@ -15,11 +22,13 @@ from PySide6.QtGui import (
 from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, TEXT, TEXT_DIM, BORDER
 from .accessibility import announce, AccessibleMenu
 from .i18n import tr
+from .user_actions import UserActions
 
 _PASSWORD_ROLE = Qt.ItemDataRole.UserRole + 1
 _USER_ID_ROLE = Qt.ItemDataRole.UserRole + 2
 _ITEM_KIND_ROLE = Qt.ItemDataRole.UserRole + 3
 _USER_NAME_ROLE = Qt.ItemDataRole.UserRole + 4
+_CURRENT_ROLE = Qt.ItemDataRole.UserRole + 5
 
 _AVATAR_ICON_CACHE = {}
 _AVATAR_COLORS = (
@@ -279,31 +288,72 @@ class ChannelSidebar(QWidget):
                 if child.data(0, _ITEM_KIND_ROLE) == "channel":
                     walk(child)
 
+    def _item_key(self, item):
+        if item is None:
+            return None
+        if item.data(0, _ITEM_KIND_ROLE) == "user":
+            return ("user", int(item.data(0, _USER_ID_ROLE) or 0))
+        return ("channel", item.data(0, Qt.ItemDataRole.UserRole))
+
+    def _iter_items(self):
+        stack = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount() - 1, -1, -1)]
+        while stack:
+            item = stack.pop()
+            yield item
+            for i in range(item.childCount() - 1, -1, -1):
+                stack.append(item.child(i))
+
+    def _find_item_by_key(self, key):
+        if key is None:
+            return None
+        for item in self._iter_items():
+            if self._item_key(item) == key:
+                return item
+        return None
+
+    @staticmethod
+    def _sorted_members(users_by_channel, ch_id):
+        members = list((users_by_channel or {}).get(ch_id, []) or [])
+        members.sort(key=lambda u: (
+            (u.get("nickname") or u.get("username") or "").strip().lower(),
+            int(u.get("user_id", 0) or 0)))
+        return members
+
+    def _tree_shape(self, channels, users_by_channel):
+        """Everything that decides which rows exist and in what order."""
+        shape = []
+
+        def walk(ch):
+            cid = ch.get("channel_id", 0)
+            shape.append(("c", cid, ch.get("parent_id", 0)))
+            for u in self._sorted_members(users_by_channel, cid):
+                shape.append(("u", int(u.get("user_id", 0) or 0)))
+            kids = sorted((c for c in channels if c.get("parent_id", 0) == cid),
+                          key=lambda c: c.get("name", ""))
+            for kid in kids:
+                walk(kid)
+
+        for root in sorted((c for c in channels if c.get("parent_id", 0) == 0),
+                           key=lambda c: c.get("name", "")):
+            walk(root)
+        return tuple(shape)
+
     def refresh(self):
         current_id = self.server_page.current_channel_id
-        expanded_ids = self._collect_expanded_ids()
-        self.tree.clear()
-
         self.create_btn.setVisible(self.server_page.is_admin)
 
         client = self.server_page.main_window.client
         try:
-            channels = client.channels()
+            channels = client.channels() if client else []
         except Exception:
             channels = []
 
         if not channels:
-            empty = QLabel(tr(self.server_page.main_window.settings_store, "No channels found"))
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            empty.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px; padding: 20px;")
-            # Can't add QLabel to QTreeWidget, just leave empty
+            self.tree.clear()
+            self._last_shape = None
             return
 
-        # Build tree
-        roots = [c for c in channels if c.get("parent_id", 0) == 0]
-        roots.sort(key=lambda c: c.get("name", ""))
-
-        # Group logged-in users by channel for the Discord-style member list
+        # Group logged-in users by channel for the member list
         users_by_channel = {}
         try:
             server_users = client.server_users()
@@ -317,16 +367,56 @@ class ChannelSidebar(QWidget):
             if cid:
                 users_by_channel.setdefault(cid, []).append(u)
 
+        channels_by_id = {c.get("channel_id", 0): c for c in channels}
+        users_by_id = {int(u.get("user_id", 0) or 0): u for u in server_users}
+        if users_by_id:
+            try:
+                # People who left the server can no longer be moved.
+                self.server_page.prune_selected_for_move(set(users_by_id))
+            except Exception:
+                pass
+        shape = self._tree_shape(channels, users_by_channel)
+
+        if shape == getattr(self, "_last_shape", None) and self.tree.topLevelItemCount():
+            # Same rows as before: just update their text in place.
+            for item in self._iter_items():
+                if item.data(0, _ITEM_KIND_ROLE) == "user":
+                    user = users_by_id.get(int(item.data(0, _USER_ID_ROLE) or 0))
+                    if user is not None:
+                        self._fill_user_item(item, user)
+                else:
+                    ch = channels_by_id.get(item.data(0, Qt.ItemDataRole.UserRole))
+                    if ch is not None:
+                        self._fill_channel_item(item, ch)
+            return
+
+        # The rows changed (people moved, channels added...): rebuild, then
+        # put the cursor back on the same channel or person.
+        previous_key = self._item_key(self.tree.currentItem())
+        had_focus = self.tree.hasFocus()
+        expanded_ids = self._collect_expanded_ids()
+        self.tree.setUpdatesEnabled(False)
+        self.tree.clear()
+        roots = sorted((c for c in channels if c.get("parent_id", 0) == 0),
+                       key=lambda c: c.get("name", ""))
         for ch in roots:
             self._add_channel(ch, channels, None, users_by_channel)
-
-        # Keep channels closed by default, like before.  A user can open a
-        # channel to see the people under it.  Remember which ones are open.
         self._restore_expanded_ids(expanded_ids)
+        self._last_shape = shape
 
-        # Scroll to current channel
-        if current_id:
+        target = self._find_item_by_key(previous_key)
+        if target is not None:
+            parent = target.parent()
+            while parent is not None:
+                self.tree.setExpanded(self.tree.indexFromItem(parent), True)
+                parent = parent.parent()
+            self.tree.setCurrentItem(target)
+            self.tree.scrollToItem(target)
+        elif current_id:
             self._scroll_to_channel(current_id)
+        self.tree.setUpdatesEnabled(True)
+        if had_focus and not self.tree.hasFocus():
+            self.tree.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def focus_tree(self):
         """Open the people list for the selected channel and focus it."""
@@ -396,12 +486,13 @@ class ChannelSidebar(QWidget):
                 return found
         return None
 
-    def _add_channel(self, ch, all_channels, parent_item, users_by_channel=None):
-        item = QTreeWidgetItem()
-        item.setData(0, Qt.ItemDataRole.UserRole, ch.get("channel_id", 0))
-        item.setData(0, _PASSWORD_ROLE, ch.get("has_password", False))
-        item.setData(0, _ITEM_KIND_ROLE, "channel")
+    @staticmethod
+    def _set_if_changed(item, role, value):
+        if item.data(0, role) != value:
+            item.setData(0, role, value)
 
+    def _fill_channel_item(self, item, ch):
+        s = self.server_page.main_window.settings_store
         ch_id = ch.get("channel_id", 0)
         name = ch.get("name", "Unknown")
         user_count = ch.get("user_count", 0)
@@ -416,52 +507,93 @@ class ChannelSidebar(QWidget):
             icon = "# \U0001F512 "
         else:
             icon = "#  "
-        display = f"{icon}{name}  ({user_count})"
-        item.setText(0, display)
+        if item.text(0) != f"{icon}{name}  ({user_count})":
+            item.setText(0, f"{icon}{name}  ({user_count})")
+        self._set_if_changed(item, _PASSWORD_ROLE, has_password)
 
         acc_text = f"Channel {name}"
+        if ch_id == self.server_page.current_channel_id:
+            acc_text += ", " + tr(s, "your channel")
         if has_password:
             acc_text += ", password protected"
-        if user_count > 0:
+        if user_count == 1:
+            acc_text += ", 1 user"
+        elif user_count > 1:
             acc_text += f", {user_count} users"
-        acc_text += ". " + tr(self.server_page.main_window.settings_store,
-                               "Press Menu key or Shift+F10 for channel options")
-        item.setData(0, Qt.ItemDataRole.AccessibleTextRole, acc_text)
-        item.setData(0, Qt.ItemDataRole.AccessibleDescriptionRole, acc_text)
+        self._set_if_changed(item, Qt.ItemDataRole.AccessibleTextRole, acc_text)
+        self._set_if_changed(item, Qt.ItemDataRole.AccessibleDescriptionRole,
+                             tr(s, "Press Menu key or Shift+F10 for channel options"))
 
-        # Highlight current channel
-        if ch_id == self.server_page.current_channel_id:
-            item.setForeground(0, QColor(ACCENT))
-            item.setBackground(0, QColor("#00d4aa15"))
+        is_current = ch_id == self.server_page.current_channel_id
+        if bool(item.data(0, _CURRENT_ROLE)) != is_current:
+            item.setData(0, _CURRENT_ROLE, is_current)
             font = item.font(0)
-            font.setBold(True)
+            font.setBold(is_current)
             item.setFont(0, font)
+            if is_current:
+                item.setForeground(0, QColor(ACCENT))
+                item.setBackground(0, QColor("#00d4aa15"))
+            else:
+                item.setData(0, Qt.ItemDataRole.ForegroundRole, None)
+                item.setData(0, Qt.ItemDataRole.BackgroundRole, None)
+
+    def _fill_user_item(self, item, user):
+        s = self.server_page.main_window.settings_store
+        uid = int(user.get("user_id", 0) or 0)
+        my_uid = int(getattr(self.server_page, "my_user_id", 0) or 0)
+        is_me = bool(uid) and uid == my_uid
+        raw_name = (user.get("nickname") or user.get("username") or "User").strip()
+        name = raw_name + (tr(s, " (you)") if is_me else "")
+        self._set_if_changed(item, _USER_NAME_ROLE, raw_name)
+
+        talking = bool(user.get("is_talking"))
+        muted = bool(user.get("is_muted"))
+        prefix = "\U0001F50A " if talking else ("\U0001F507 " if muted else "\u2022 ")
+        if item.text(0) != prefix + name:
+            item.setText(0, prefix + name)
+
+        # Speaking is shown visually only. Putting it in the spoken name
+        # would make the screen reader repeat the row every time someone
+        # starts or stops talking.
+        acc = tr(s, "User {name}", name=name)
+        if muted:
+            acc += ", " + tr(s, "muted")
+        status_msg = (user.get("status_message") or "").strip()
+        if status_msg:
+            acc += ", " + status_msg
+        try:
+            if not is_me and self.server_page.is_selected_for_move(uid):
+                acc += ", " + tr(s, "Selected for move")
+        except Exception:
+            pass
+        self._set_if_changed(item, Qt.ItemDataRole.AccessibleTextRole, acc)
+        hint = tr(s, "Press Menu key or Shift+F10 for options") if is_me else tr(
+            s, "Press Enter to open a direct message, or the Menu key for more options")
+        self._set_if_changed(item, Qt.ItemDataRole.AccessibleDescriptionRole, hint)
+        if item.toolTip(0) != name:
+            item.setToolTip(0, name)
+
+    def _add_channel(self, ch, all_channels, parent_item, users_by_channel=None):
+        item = QTreeWidgetItem()
+        ch_id = ch.get("channel_id", 0)
+        item.setData(0, Qt.ItemDataRole.UserRole, ch_id)
+        item.setData(0, _ITEM_KIND_ROLE, "channel")
+        self._fill_channel_item(item, ch)
 
         if parent_item:
             parent_item.addChild(item)
         else:
             self.tree.addTopLevelItem(item)
 
-        # Add people in this channel first, like Discord's voice channel list.
-        members = []
-        if users_by_channel:
-            members = list(users_by_channel.get(ch_id, []) or [])
-        members.sort(key=lambda u: (
-            (u.get("nickname") or u.get("username") or "").strip().lower(),
-            int(u.get("user_id", 0) or 0)))
+        # People in this channel come first, then its subchannels.
         my_uid = int(getattr(self.server_page, "my_user_id", 0) or 0)
-        for user in members:
+        for user in self._sorted_members(users_by_channel, ch_id):
             user_item = QTreeWidgetItem()
             uid = int(user.get("user_id", 0) or 0)
             user_item.setData(0, _USER_ID_ROLE, uid)
             user_item.setData(0, _ITEM_KIND_ROLE, "user")
             user_item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-            name = (user.get("nickname") or user.get("username") or "User").strip()
-            raw_name = name
-            user_item.setData(0, _USER_NAME_ROLE, raw_name)
-            if uid and uid == my_uid:
-                name += tr(self.server_page.main_window.settings_store, " (you)")
-            # Find this user's profile picture.
+            raw_name = (user.get("nickname") or user.get("username") or "User").strip()
             profile_path = None
             try:
                 from backend import profile as profile_mod
@@ -483,29 +615,10 @@ class ChannelSidebar(QWidget):
                 except Exception:
                     profile_path = None
             user_item.setIcon(0, _avatar_icon(profile_path, raw_name))
-            if user.get("is_talking"):
-                prefix = "🔊 "
-            elif user.get("is_muted"):
-                prefix = "🔇 "
-            else:
-                prefix = "• "
-            user_item.setText(0, prefix + name)
-            acc = tr(self.server_page.main_window.settings_store,
-                     "User {name}", name=name)
-            if user.get("is_talking"):
-                acc += ", " + tr(self.server_page.main_window.settings_store, "speaking")
-            elif user.get("is_muted"):
-                acc += ", " + tr(self.server_page.main_window.settings_store, "muted")
-            if not (uid and uid == my_uid):
-                acc += ". " + tr(self.server_page.main_window.settings_store,
-                                 "Press Enter to open a direct message")
-            user_item.setData(0, Qt.ItemDataRole.AccessibleTextRole, acc)
-            user_item.setData(0, Qt.ItemDataRole.AccessibleDescriptionRole, acc)
             user_item.setForeground(0, QColor(ACCENT if uid and uid == my_uid else TEXT_DIM))
-            user_item.setToolTip(0, name)
+            self._fill_user_item(user_item, user)
             item.addChild(user_item)
 
-        # Add children
         children = [c for c in all_channels if c.get("parent_id", 0) == ch_id]
         children.sort(key=lambda c: c.get("name", ""))
         for child_ch in children:
@@ -526,6 +639,15 @@ class ChannelSidebar(QWidget):
             if self._find_and_scroll(item.child(i), ch_id):
                 return True
         return False
+
+    def open_selected_dm(self):
+        """Open a direct message with the person selected in the tree."""
+        item = self.tree.currentItem()
+        if item is not None and item.data(0, _ITEM_KIND_ROLE) == "user":
+            self._open_user_dm(item)
+            return
+        announce(tr(self.server_page.main_window.settings_store,
+                    "Select a person in the channel list first."))
 
     def _open_user_dm(self, item):
         uid = int(item.data(0, _USER_ID_ROLE) or 0)
@@ -550,12 +672,17 @@ class ChannelSidebar(QWidget):
         s = self.server_page.main_window.settings_store
         if item.data(0, _ITEM_KIND_ROLE) == "user":
             uid = int(item.data(0, _USER_ID_ROLE) or 0)
-            if not uid or uid == int(getattr(self.server_page, "my_user_id", 0) or 0):
+            if not uid:
                 return
-            menu = AccessibleMenu(self)
-            dm_action = menu.addAction(tr(s, "Open Direct Message"))
-            dm_action.triggered.connect(lambda: self._open_user_dm(item))
-            menu.exec(self.tree.mapToGlobal(pos))
+            user = None
+            try:
+                user = self.server_page.main_window.client.get_user(uid)
+            except Exception:
+                user = None
+            if not user:
+                user = {"user_id": uid, "nickname": item.data(0, _USER_NAME_ROLE) or ""}
+            actions = UserActions(self.server_page, user, self, on_change=self.refresh)
+            actions.exec_menu(self.tree.mapToGlobal(pos))
             return
         ch_id = item.data(0, Qt.ItemDataRole.UserRole)
         if not ch_id:

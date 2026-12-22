@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 
 from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, ACCENT_DIM, TEXT, TEXT_DIM, BORDER
 from .i18n import tr
+from .accessibility import make_text_view_navigable, append_line_keep_caret, speak_event
 
 
 class DMWindow(QWidget):
@@ -48,9 +49,8 @@ class DMWindow(QWidget):
 
         # History
         self.history = QTextEdit()
-        self.history.setReadOnly(True)
-        self.history.setAccessibleName(tr(self.server_page.main_window.settings_store,
-                                          "Message history"))
+        make_text_view_navigable(
+            self.history, tr(self.server_page.main_window.settings_store, "Message history"))
         self.history.setStyleSheet(f"""
             QTextEdit {{
                 background: {BG_SECONDARY}; color: {TEXT}; border: none;
@@ -115,10 +115,13 @@ class DMWindow(QWidget):
 
     def _append_message(self, sender, message, is_me=False):
         from datetime import datetime
+        import html as _html
         name_color = ACCENT if is_me else "#ffffff"
-        html = f'<span style="color:{name_color};font-weight:bold;">{sender}</span>'
-        html += f'<br><span style="color:#ccc;">{message}</span><br>'
-        self.history.append(html)
+        # One line per message, escaped so incoming text can't inject markup.
+        text = _html.escape(str(message or "")).replace("\n", "<br>")
+        html = f'<span style="color:{name_color};font-weight:bold;">{_html.escape(str(sender or ""))}:</span> '
+        html += f'<span style="color:#dddddd;">{text}</span>'
+        append_line_keep_caret(self.history, html)
         self.messages.append({"sender": sender, "message": message})
 
     def _load_history(self):

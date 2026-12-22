@@ -24,7 +24,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-set "APP_EXE=%TARGET_DIR%\ColliderTalk\ColliderTalk.exe"
+set "APP_EXE=%TARGET_DIR%\ColliderTalk.exe"
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws=New-Object -ComObject WScript.Shell; $sm=[Environment]::GetFolderPath('Programs'); $desk=[Environment]::GetFolderPath('Desktop'); foreach($pair in @(@($sm,'ColliderTalk.lnk'), @($desk,'ColliderTalk.lnk'))) { $lnk=$ws.CreateShortcut((Join-Path $pair[0] $pair[1])); $lnk.TargetPath='%APP_EXE%'; $lnk.WorkingDirectory=(Split-Path '%APP_EXE%'); $lnk.Description='ColliderTalk by Techno Collider/Blazy Enterprises'; $lnk.Save() }"
 

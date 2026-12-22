@@ -286,6 +286,9 @@ DEFAULTS = {
     "tts": False,
     "tts_voice": "",
     "monitor_dm_notifications": False,
+    "mg_notify_enabled": False,
+    "mg_notify_key": "",
+    "mg_notify_server": "",
     "language": "en",
     "user_audio": {},
     "shortcuts": {
