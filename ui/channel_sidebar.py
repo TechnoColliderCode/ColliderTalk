@@ -917,11 +917,7 @@ class ChannelSidebar(QWidget):
 
         parent_id = parent_ids[combo.currentIndex()]
         try:
-            from TeamTalk5 import Channel
-            ch = Channel()
-            ch.nParentID = parent_id
-            ch.szName = name.strip()
-            client.doMakeChannel(ch)
+            client.create_channel(name.strip(), parent_id=parent_id)
             self.refresh()
         except Exception as e:
             QMessageBox.warning(self, tr(self.server_page.main_window.settings_store, "Error"), str(e))

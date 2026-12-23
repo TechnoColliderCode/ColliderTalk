@@ -244,7 +244,7 @@ class ServerSettingsDialog(QDialog):
         s = self.server_page.main_window.settings_store
         try:
             self.server_page.main_window.client.doSaveConfig()
-            QMessageBox.information(self, tr(s, "Saved"), tr(s, "Server configuration saved."))
+            QMessageBox.information(self, tr(s, "Request sent"), tr(s, "Requested a configuration save."))
         except Exception as e:
             QMessageBox.warning(self, tr(s, "Error"), str(e))
 
@@ -564,6 +564,6 @@ class ServerSettingsDialog(QDialog):
         }
         try:
             client.update_server(props)
-            QMessageBox.information(self, tr(self.server_page.main_window.settings_store, "Saved"), tr(self.server_page.main_window.settings_store, "Server information updated."))
+            QMessageBox.information(self, tr(self.server_page.main_window.settings_store, "Request sent"), tr(self.server_page.main_window.settings_store, "Server update requested."))
         except Exception as e:
             QMessageBox.warning(self, tr(self.server_page.main_window.settings_store, "Error"), str(e))

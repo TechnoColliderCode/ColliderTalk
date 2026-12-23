@@ -1,0 +1,641 @@
+"""Qt-facing adapter for the independent client. One owner for each network session."""
+import base64
+from collections import deque
+import hashlib
+from io import BytesIO
+from pathlib import Path
+from queue import Empty, SimpleQueue
+import sys
+import threading
+import time
+
+from PySide6.QtCore import QTimer
+
+from independent_audio import Audio, sound_devices
+from independent_session import IndependentSession, TransportError
+
+DEFAULT_OPUS = "[3,48000,1,2048,10,1,0,32000,1,0,1920,1]"
+
+
+def library_path():
+    if getattr(sys, "frozen", False):
+        return Path(sys._MEIPASS) / "collider_transport.dll"
+    return Path(__file__).resolve().parents[1] / "native/collider_transport/target/release/collider_transport.dll"
+
+
+class IndependentClient:
+    """Queue socket work and deliver plain records on the Qt thread."""
+
+    def __init__(self, window, handle):
+        self.window = window
+        self.handle = handle
+        self.commands = SimpleQueue()
+        self.events = SimpleQueue()
+        self.outgoing = deque(maxlen=4)
+        self.incoming = deque(maxlen=64)
+        self.closed = threading.Event()
+        self.connected = self.logged_in = False
+        self.my_user_id = self.my_channel_id = 0
+        self._users = {}
+        self._channels = {}
+        self._files = []
+        self._talking = {}
+        self._avatars = {}
+        self._last_avatar = 0.0
+        self._account = {}
+        self._server = {}
+        self._cmd_complete = True
+        self._user_accounts, self._bans, self._server_stats = [], [], {}
+        self._udp = False
+        self._thread = None
+        self.audio = Audio(self._transmit, self.notice)
+        self.timer = QTimer(self.audio)
+        self.timer.setInterval(10)
+        self.timer.timeout.connect(self._deliver)
+        self.timer.start()
+
+    def notice(self, message):
+        self.events.put(("transport_notice", {"message": message}))
+
+    def _transmit(self, samples):
+        if self.my_channel_id and self.audio.enabled and not self.audio.deaf:
+            self.outgoing.append((self.my_channel_id, samples))
+
+    def _enqueue(self, method, *args, **kwargs):
+        if self.closed.is_set():
+            return False
+        self.commands.put((method, args, kwargs))
+        return True
+
+    def start_connect(self, host, tcp_port, udp_port, encrypted=False):
+        if self._thread or self.closed.is_set():
+            return False
+        self._thread = threading.Thread(target=self._run, name="Independent TeamTalk",
+                                        args=(host, int(tcp_port), int(udp_port), encrypted), daemon=True)
+        self._thread.start()
+        return True
+
+    def stop(self):
+        self.closed.set()
+        self.timer.stop()
+        self.audio.mic(False)
+        self.audio.joined(False)
+        self.outgoing.clear()
+        self.incoming.clear()
+        self.connected = self.logged_in = False
+
+    def _run(self, host, port, udp, encrypted):
+        connected = False
+        try:
+            with IndependentSession(library_path()) as session:
+                session.connect(host, port, encrypted=encrypted)
+                voice = False
+                if not encrypted:
+                    try:
+                        session.open_voice(udp)
+                        voice = True
+                    except TransportError:
+                        self.notice("UDP connection failed. Voice is unavailable.")
+                if self.closed.is_set():
+                    return
+                connected = True
+                self.events.put(("connect_success", {"voice": voice, "user_id": session.user_id}))
+                self._loop(session, voice)
+        except (TransportError, OSError, KeyError, ValueError, TypeError) as exc:
+            if not self.closed.is_set():
+                if connected:
+                    self.events.put(("connection_lost", {}))
+                elif encrypted and "TLS" in str(exc):
+                    self.events.put(("connect_crypt_error", {}))
+                else:
+                    self.events.put(("connect_failed", {}))
+
+    def _loop(self, session, voice):
+        login = None
+        accepted = False
+        ready = False
+        active = False
+        queries = set()
+        while not self.closed.is_set():
+            for _ in range(16):
+                try:
+                    method, args, kwargs = self.commands.get_nowait()
+                except Empty:
+                    break
+                try:
+                    result = getattr(session, method)(*args, **kwargs)
+                    if method == "command" and args[0] in ("listaccounts", "listbans", "querystats"):
+                        queries.add(result)
+                    if method == "do_login":
+                        login = result
+                    elif method == "join_channel_by_path" and not result:
+                        self.notice("Channel path was not found.")
+                except (OSError, TransportError, KeyError, ValueError) as exc:
+                    self.notice(str(exc) if isinstance(exc, TransportError) else "Command failed.")
+            if active:
+                try:
+                    if self.outgoing:
+                        channel, pcm = self.outgoing.popleft()
+                        if channel == session.channel_id:
+                            session.send_voice(pcm)
+                    for _ in range(12):
+                        packet = session.receive_voice()
+                        if not packet:
+                            break
+                        self.incoming.append((session.channel_id, time.monotonic(), packet))
+                except TransportError as exc:
+                    self.notice(str(exc))
+                    active = False
+                    self.events.put(("voice_unavailable", {}))
+            frame = session.poll()
+            if not frame:
+                continue
+            event, data = frame
+            if event == "end" and int(data["id"]) in queries:
+                queries.remove(int(data["id"]))
+                if not queries:
+                    self.events.put(("query_done", {}))
+            if event == "accepted":
+                accepted = True
+            if event == "error":
+                if login is not None:
+                    self.events.put(("login_failed", {}))
+                    return
+                self.notice(f"Server rejected command. TeamTalk error {data.get('number', 'unknown')}.")
+                continue
+            if event == "end" and login is not None and int(data.get("id", -1)) == login:
+                if not accepted:
+                    self.events.put(("login_failed", {}))
+                    return
+                ready = True
+                login = None
+                self.events.put(("snapshot", (session.server_users(), session.channels(),
+                                               dict(session.account), dict(session.server))))
+                self.events.put(("login_success", {"user_id": session.user_id}))
+            if not ready:
+                continue
+            if event in ("joined", "left", "kicked"):
+                samples = next((c.get("voice_samples", 0) for c in session.channels()
+                                if c["channel_id"] == session.channel_id), 0) if voice else 0
+                active = bool(samples)
+                self.events.put(("membership", (session.channel_id, samples, session.channel_files())))
+            elif event in ("adduser", "loggedin", "updateuser"):
+                user = session.get_user(int(data.get("userid", 0)))
+                if user:
+                    self.events.put((event, user))
+            elif event in ("loggedout", "removeuser", "addfile", "removefile", "file_complete"):
+                self.events.put((event, data))
+            elif event in ("addchannel", "removechannel", "updatechannel"):
+                self.events.put(("channels", session.channels()))
+            elif event == "text_message":
+                if data["message"].lstrip().startswith("CTPFP|"):
+                    if data["msg_type"] == 4:
+                        self.events.put(("avatar_chunk", data))
+                elif data["msg_type"] in (1, 2, 3):
+                    self.events.put(("text_message", {"message": data}))
+            elif event in ("useraccount", "userbanned", "stats"):
+                self.events.put((event, data))
+            elif event == "transfer_failed":
+                self.notice("File transfer failed. Check the destination and server limits.")
+            elif event == "serverupdate":
+                self.events.put(("properties", dict(session.server)))
+
+    def _deliver(self):
+        for _ in range(100):
+            if self.closed.is_set():
+                return
+            try:
+                name, payload = self.events.get_nowait()
+            except Empty:
+                break
+            self._dispatch(name, payload)
+        if self.closed.is_set():
+            return
+        now = time.monotonic()
+        while self.incoming:
+            cid, received, packet = self.incoming.popleft()
+            uid = packet["user_id"]
+            if (not self.audio.active or cid != self.my_channel_id or now - received > 0.25
+                    or self._users.get(uid, {}).get("channel_id") != cid):
+                continue
+            if not self.audio.deaf:
+                self.audio.mixer.push(packet)
+            new = uid not in self._talking
+            self._talking[uid] = received
+            if new:
+                self.handle(dict(_name="user_state_change", user=self.get_user(uid)))
+        for uid, then in list(self._talking.items()):
+            if now - then > 0.35:
+                del self._talking[uid]
+                self.handle(dict(_name="user_state_change", user=self.get_user(uid) or {}))
+
+    def _dispatch(self, name, data):
+        if name == "connect_success":
+            self.my_user_id, self._udp = data["user_id"], data["voice"]
+            self.connected = True
+        elif name == "snapshot":
+            users, channels, self._account, self._server = data
+            self._users = {u["user_id"]: u for u in users}
+            self._channels = {c["channel_id"]: c for c in channels}
+            return
+        elif name == "avatar_chunk":
+            self._receive_avatar(data)
+            return
+        elif name == "query_done":
+            self._cmd_complete = True
+            return
+        elif name in ("useraccount", "userbanned"):
+            (self._user_accounts if name == "useraccount" else self._bans).append(data)
+            return
+        elif name == "stats":
+            self._server_stats = data
+            return
+        elif name == "properties":
+            self._server = data
+            return
+        elif name == "login_success":
+            self.logged_in = True
+        elif name == "channels":
+            self._channels = {c["channel_id"]: c for c in data}
+            details = self.channel_details(self.my_channel_id)
+            flags = details.get("channel_type", 0)
+            if flags & 32 and self.audio.recording:
+                self.window.server_page.control_bar.force_stop_recording()
+                self.stop_recording()
+            if self.audio.activation and flags & 16:
+                self.set_mic_enabled(False)
+                self.window.server_page.control_bar.set_mic_state(False)
+            name, data = "channel_update", {}
+        elif name == "membership":
+            if self.audio.recording:
+                self.window.server_page.control_bar.force_stop_recording()
+                self.stop_recording()
+            self.my_channel_id, samples, self._files = data
+            self.outgoing.clear()
+            self._talking.clear()
+            self.audio.mic(False)
+            self.window.settings_store.set("mic_enabled", False)
+            self.window.server_page.control_bar.set_mic_state(False)
+            self.audio.joined(bool(samples), samples)
+            if self.my_user_id in self._users:
+                self._users[self.my_user_id]["channel_id"] = self.my_channel_id
+            if self.my_channel_id and not samples:
+                self.notice("Voice is unavailable for this connection or channel codec.")
+            name, data = "my_channel_joined", {"channel_id": self.my_channel_id}
+        elif name == "voice_unavailable":
+            self.audio.mic(False)
+            self.audio.joined(False)
+            self.window.server_page.control_bar.set_mic_state(False)
+            return
+        elif name in ("loggedin", "adduser", "updateuser", "loggedout", "removeuser"):
+            uid = data["user_id"]
+            if name == "loggedout":
+                self._users.pop(uid, None)
+                self._avatars.pop(uid, None)
+                self._talking.pop(uid, None)
+                mix = self.audio.mixer
+                mix.muted.discard(uid)
+                for state in (mix.frames, mix.sequence, mix.levels, mix.stereo):
+                    state.pop(uid, None)
+            elif name == "removeuser":
+                if uid in self._users:
+                    self._users[uid]["channel_id"] = 0
+            else:
+                self._users[uid] = data
+            data = {"user": data, "channel_id": data.get("channel_id", 0)}
+            name = {"loggedin": "user_logged_in", "loggedout": "user_logged_out",
+                    "adduser": "user_joined", "removeuser": "user_left", "updateuser": "user_update"}[name]
+        elif name in ("addfile", "removefile"):
+            if "file_id" not in data or data["channel_id"] != self.my_channel_id:
+                return
+            self._files = [f for f in self._files if f["file_id"] != data["file_id"]]
+            if name == "addfile":
+                self._files.append(data)
+            name, data = ("file_new" if name == "addfile" else "file_remove"), {"file": data}
+        elif name == "file_complete":
+            name, data = "file_transfer", {"transfer": data}
+        self.handle(dict(_name=name, **data))
+
+    def do_login(self, nickname, username, password, clientname="ColliderTalk"):
+        return self._enqueue("do_login", nickname, username or "", password or "", clientname)
+
+    def my_channel(self):
+        return self.my_channel_id
+
+    def channel_path(self, channel_id):
+        return IndependentSession.channel_path(self, channel_id)
+
+    getChannelPath = channel_path
+
+    def channels(self):
+        counts = {}
+        for user in self._users.values():
+            cid = user.get("channel_id")
+            counts[cid] = counts.get(cid, 0) + 1
+        return [dict(c, user_count=counts.get(cid, 0)) for cid, c in self._channels.items()]
+
+    def get_user(self, user_id):
+        user = self._users.get(user_id)
+        if user is None:
+            return None
+        mix = self.audio.mixer
+        left, right = mix.stereo.get(user_id, (True, True))
+        return dict(user, is_talking=user_id in self._talking, is_muted=user_id in mix.muted,
+                    volume_voice=int(mix.levels.get(user_id, 1.0)*1000),
+                    stereo_voice_left=left, stereo_voice_right=right)
+
+    user = get_user
+
+    def server_users(self):
+        return [self.get_user(uid) for uid in self._users]
+
+    def channel_users(self, channel_id):
+        return [u for u in self.server_users() if u["channel_id"] == channel_id]
+
+    def channel_files(self, channel_id=0):
+        return [dict(f) for f in self._files if f["channel_id"] == (channel_id or self.my_channel_id)]
+
+    def get_server_properties(self):
+        return dict(self._server)
+
+    def my_account_info(self):
+        return dict(self._account)
+
+    def channel_details(self, channel_id):
+        return dict(self._channels.get(channel_id, {}))
+
+    def _command(self, key, **fields):
+        return self._enqueue("command", key, **fields)
+
+    def subscribe_user(self, user_id, subscriptions):
+        return self._command("subscribe", userid=user_id, sublocal=subscriptions)
+
+    def unsubscribe_user(self, user_id, subscriptions):
+        return self._command("unsubscribe", userid=user_id, sublocal=subscriptions)
+
+    def set_mic_enabled(self, enabled):
+        if enabled and (not self.audio.active or self.audio.deaf):
+            self.notice("Join a supported voice channel and turn off deafen to enable the microphone.")
+            return False
+        if not enabled:
+            self.outgoing.clear()
+        if enabled and self.audio.activation and self.channel_details(self.my_channel_id).get("channel_type", 0) & 16:
+            self.notice("Voice activation is disabled in this channel.")
+            return False
+        return self.audio.mic(enabled)
+
+    def set_output_muted(self, mute):
+        self.audio.deaf = bool(mute)
+        if mute:
+            self.audio.mixer.frames.clear()
+            self.set_mic_enabled(False)
+        return True
+
+    def set_user_volume(self, user_id, volume_float, stream="voice"):
+        if stream != "voice":
+            return False
+        self.audio.mixer.levels[user_id] = min(32.0, max(0.0, float(volume_float)))
+        return True
+
+    def set_user_stereo(self, user_id, stream="voice", mute_left=False, mute_right=False):
+        if stream != "voice":
+            return False
+        self.audio.mixer.stereo[user_id] = (not mute_left, not mute_right)
+        return True
+
+    def set_user_muted(self, user_id, muted, stream="voice"):
+        if stream != "voice":
+            return False
+        mix = self.audio.mixer
+        if muted:
+            mix.muted.add(user_id)
+            mix.frames.pop(user_id, None)
+        else:
+            mix.muted.discard(user_id)
+        return True
+
+    def set_voice_effect(self, effect_name, echo_reverb=None):
+        self.audio.changer.set_effect(effect_name, echo_reverb)
+        return True
+
+    def set_voice_echo_reverb(self, cfg):
+        self.audio.changer.set_echo_reverb(cfg)
+
+    def set_voice_activation(self, enabled, level_float=0.05):
+        if enabled and self.channel_details(self.my_channel_id).get("channel_type", 0) & 16:
+            self.notice("Voice activation is disabled in this channel.")
+            return False
+        self.audio.activation = bool(enabled)
+        self.audio.threshold = float(level_float)
+
+    def apply_audio_settings(self, settings):
+        self.audio.gain = float(settings.get("input_gain", 1.0))
+        self.audio.mixer.volume = max(0, min(100, float(settings.get("output_volume", 100)))) / 100
+
+    def get_sound_devices(self):
+        return sound_devices()
+
+    def init_duplex(self, input_device_id, output_device_id):
+        store = self.window.settings_store
+        self.apply_audio_settings(store)
+        return self.audio.configure(store.get("input_device", input_device_id),
+                                    store.get("output_device", output_device_id))
+
+    def start_recording(self, path):
+        details = self.channel_details(self.my_channel_id)
+        if "channel_type" not in details or details["channel_type"] & 0x20:
+            self.notice("Recording is unavailable for this channel.")
+            return False
+        return self.audio.start_recording(path)
+
+    def stop_recording(self):
+        return self.audio.stop_recording()
+
+    def join_channel(self, channel_id, password=""):
+        return self._enqueue("join_channel", channel_id, password)
+
+    def join_channel_by_path(self, path, password=""):
+        return self._enqueue("join_channel_by_path", path, password)
+
+    def leave_channel(self):
+        return self._enqueue("leave_channel")
+
+    def change_nickname(self, nickname):
+        return self._enqueue("change_nickname", nickname)
+
+    def change_status(self, mode, message=""):
+        return self._enqueue("change_status", mode, message)
+
+    def send_user_message(self, content, to_user_id):
+        return self._enqueue("send_user_message", content, to_user_id)
+
+    def send_channel_message(self, content, channel_id=0):
+        return self._enqueue("send_channel_message", content, channel_id)
+
+    def send_broadcast_message(self, content):
+        return self._enqueue("send_broadcast_message", content)
+
+    def send_file(self, local_path, channel_id=0):
+        return self._enqueue("send_file", local_path, channel_id)
+
+    def recv_file(self, file_id, local_path, channel_id=0):
+        return self._enqueue("recv_file", file_id, local_path, channel_id)
+
+    def delete_file(self, file_id, channel_id=0):
+        return self._enqueue("delete_file", file_id, channel_id)
+
+    def create_channel(self, name, parent_id=0, topic="", password="", max_users=0, permanent=False):
+        import json
+        return self._command("makechannel", name=name, parentid=parent_id, topic=topic,
+                             password=password, maxusers=max_users or 100, type=int(permanent),
+                             audiocodec=json.loads(DEFAULT_OPUS))
+
+    def update_channel(self, channel_id, fields):
+        details = self._channels[channel_id]
+        params = {k: fields[k] for k in ("name", "topic", "password") if k in fields}
+        if "max_users" in fields:
+            params["maxusers"] = fields["max_users"]
+        if "permanent" in fields:
+            params["type"] = (details["channel_type"] & ~1) | int(fields["permanent"])
+        return self._command("updatechannel", chanid=channel_id, **params)
+
+    def doRemoveChannel(self, channel_id):
+        return self._command("removechannel", chanid=channel_id)
+
+    def is_channel_operator(self, channel_id):
+        return self.my_user_id in self.channel_details(channel_id).get("operators", ())
+
+    _streams = {1: "voiceusers", 2: "videousers", 12: "mediafileusers", 16: "desktopusers",
+                64: "chanmsgusers"}
+
+    def is_user_transmit_allowed(self, channel_id, user_id, stream_type):
+        details = self._channels[channel_id]
+        listed = user_id in details.get(self._streams[stream_type], ())
+        return listed == bool(details["channel_type"] & 4)
+
+    def set_user_transmit_allowed(self, channel_id, user_id, stream_type, allow):
+        field = self._streams[stream_type]
+        details = self._channels[channel_id]
+        users = set(details.get(field, ()))
+        if bool(allow) == bool(details["channel_type"] & 4):
+            users.add(user_id)
+        else:
+            users.discard(user_id)
+        return self._command("updatechannel", chanid=channel_id, **{field: sorted(users)})
+
+    def kick_user(self, user_id, channel_id=0):
+        cid = channel_id or self.my_channel_id
+        return bool(cid) and self._command("kick", userid=user_id, chanid=cid)
+
+    def kick_user_from_server(self, user_id):
+        return self._command("kick", userid=user_id)
+
+    def move_user(self, user_id, channel_id):
+        return self._command("moveuser", userid=user_id, chanid=channel_id)
+
+    def ban_user(self, user_id, channel_id=0):
+        cid = channel_id or self.my_channel_id
+        return bool(cid) and self._command("ban", userid=user_id, chanid=cid)
+
+    def ban_user_from_server(self, user_id):
+        return self._command("ban", userid=user_id)
+
+    def unban_banned_entry(self, ban):
+        return self._command("unban", ipaddr=ban["ip_address"], username=ban["username"],
+                             type=ban["ban_types"], channel=ban["channel_path"])
+
+    def doUnBanUser(self, ip, channel_id=0):
+        matches = [b for b in self._bans if b["ip_address"] == ip and not b["channel_path"]]
+        if channel_id or len(matches) != 1:
+            raise ValueError("Select a unique server ban.")
+        return self.unban_banned_entry(matches[0])
+
+    def begin_list_bans(self, channel_id=0):
+        self._bans = []
+        self._cmd_complete = False
+        return self._command("listbans", index=0, count=1000, chanid=channel_id)
+
+    def begin_list_user_accounts(self):
+        self._user_accounts = []
+        self._cmd_complete = False
+        return self._command("listaccounts", index=0, count=1000)
+
+    def begin_query_server_stats(self):
+        self._server_stats = {}
+        self._cmd_complete = False
+        return self._command("querystats")
+
+    def create_user_account(self, username, password, user_type):
+        return self._command("newaccount", username=username, password=password,
+                             usertype=user_type, userrights=0)
+
+    def delete_user_account(self, username):
+        return self._command("delaccount", username=username)
+
+    def doSaveConfig(self):
+        return self._command("saveconfig")
+
+    def update_server(self, props):
+        return self._command("updateserver", servername=props["szServerName"],
+                             motd=props["szMOTD"], maxusers=int(props["nMaxUsers"]))
+
+    def _avatar_peer(self, uid):
+        name = self._users.get(uid, {}).get("client_name", "").lower()
+        return uid != self.my_user_id and name.startswith("collidertalk") and "monitor" not in name
+
+    def send_profile_picture(self, force=False):
+        if not self.window.settings_store.get("share_profile_picture", False):
+            return False
+        if not force and time.monotonic() - self._last_avatar < 5:
+            return False
+        targets = [uid for uid, u in self._users.items() if self.my_channel_id
+                   and u.get("channel_id") == self.my_channel_id and self._avatar_peer(uid)]
+        if not targets:
+            return False
+        from backend import profile
+        data = profile.get_wire_bytes()
+        if not data or len(data) > 57000:
+            return False
+        self._last_avatar = time.monotonic()
+        # The short identifier groups chunks. It does not authenticate a peer.
+        digest = hashlib.md5(data, usedforsecurity=False).hexdigest()[:8]
+        encoded = base64.b64encode(data).decode("ascii")
+        chunks = [encoded[i:i+380] for i in range(0, len(encoded), 380)]
+        for uid in targets:
+            for index, chunk in enumerate(chunks, 1):
+                self._command("message", type=4, destuserid=uid,
+                              content=f"CTPFP|{digest}|{index}/{len(chunks)}|{chunk}")
+        return True
+
+    def _receive_avatar(self, message):
+        uid = message["from_user_id"]
+        if not self._avatar_peer(uid) or message["to_user_id"] != self.my_user_id:
+            return
+        user = self._users[uid]
+        name = user.get("username") or user.get("nickname")
+        if not name:
+            return
+        try:
+            _, digest, seq, chunk = message["message"].split("|", 3)
+            index, total = map(int, seq.split("/"))
+            if len(digest) != 8 or not 1 <= index <= total <= 200 or len(chunk) > 380:
+                return
+            if index == 1:
+                self._avatars[uid] = (digest, total, {})
+            current, count, parts = self._avatars.get(uid, (None, 0, {}))
+            if current != digest or count != total:
+                return
+            parts[index] = chunk
+            if len(parts) != count:
+                return
+            self._avatars.pop(uid)
+            data = base64.b64decode("".join(parts[i] for i in range(1, count+1)), validate=True)
+            from PIL import Image
+            with Image.open(BytesIO(data), formats=["JPEG"]) as image:
+                if image.size != (192, 192):
+                    return
+            from backend import profile
+            if profile.save_avatar(name, data):
+                self.handle(dict(_name="avatar_updated", user_id=uid, username=name))
+        except (ValueError, OSError):
+            return

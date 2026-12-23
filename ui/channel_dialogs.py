@@ -175,7 +175,7 @@ class ChannelPropertiesDialog(QDialog):
             QMessageBox.warning(self, tr(self.store, "Channel Properties"),
                                 tr(self.store, "Could not update channel properties."))
             return
-        msg = tr(self.store, "Channel properties updated.")
+        msg = tr(self.store, "Channel changes requested.")
         announce(msg)
         self.accept()
 
@@ -420,7 +420,7 @@ class TransmissionControlDialog(QDialog):
 
     def __init__(self, parent, server_page, user):
         super().__init__(parent)
-        from TeamTalk5 import StreamType
+        from teamtalk_values import StreamType
         self.server_page = server_page
         self.user = dict(user or {})
         self.store = server_page.main_window.settings_store
@@ -503,7 +503,7 @@ class TransmissionControlDialog(QDialog):
             QMessageBox.warning(self, tr(self.store, "Error"), str(e))
             return
         if changed:
-            msg = tr(self.store, "Transmission settings updated for {name}.", name=self.name)
+            msg = tr(self.store, "Transmission changes requested for {name}.", name=self.name)
         else:
             msg = tr(self.store, "No transmission changes.")
         announce(msg)

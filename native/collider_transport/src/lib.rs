@@ -7,6 +7,10 @@ use serde_json::{json, Map, Value};
 use std::ffi::{c_char, CStr, CString};
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc, Arc,
+};
 use std::time::{Duration, Instant};
 
 const LIMIT: usize = 64 * 1024;
@@ -15,11 +19,14 @@ trait Transport: Read + Write {}
 impl<T: Read + Write> Transport for T {}
 
 struct Connection {
-    plain_peer: Option<std::net::SocketAddr>,
+    peer: std::net::SocketAddr,
+    tls_host: Option<String>,
+    transfers: Option<mpsc::Receiver<Result<Value>>>,
+    cancelled: Arc<AtomicBool>,
     voice: Option<voice::Voice>,
     user_id: u16,
     channel: u16,
-    opus_channels: std::collections::HashSet<u16>,
+    opus_channels: std::collections::HashMap<u16, voice::Profile>,
     socket: Box<dyn Transport + Send>,
     buffer: Vec<u8>,
     last_ping: Instant,
@@ -129,8 +136,8 @@ impl Connection {
             .map_err(|_| "timeout setup failed")?;
         tcp.set_write_timeout(Some(timeout))
             .map_err(|_| "timeout setup failed")?;
-        let plain_peer = if tls { None } else { tcp.peer_addr().ok() };
-        let poll = Some(Duration::from_millis(100));
+        let peer = tcp.peer_addr().map_err(|_| "no remote address")?;
+        let poll = Some(Duration::from_millis(6));
         let socket: Box<dyn Transport + Send> = if tls {
             let stream = TlsConnector::new()
                 .map_err(|_| "TLS initialization failed")?
@@ -147,7 +154,10 @@ impl Connection {
             Box::new(tcp)
         };
         let mut conn = Self {
-            plain_peer,
+            peer,
+            tls_host: tls.then(|| host.to_owned()),
+            transfers: None,
+            cancelled: Arc::new(AtomicBool::new(false)),
             voice: None,
             user_id: 0,
             channel: 0,
@@ -215,7 +225,7 @@ impl Connection {
             return Err("frame too long");
         }
         let bytes: Vec<_> = self.buffer.drain(..=end).collect();
-        let event = parse(
+        let mut event = parse(
             std::str::from_utf8(&bytes)
                 .map_err(|_| "invalid UTF-8")?
                 .trim_end_matches(['\r', '\n']),
@@ -227,8 +237,9 @@ impl Connection {
             .unwrap_or(0);
         match event["event"].as_str() {
             Some("addchannel" | "updatechannel") if fields.get("audiocodec").is_some() => {
-                if fields["audiocodec"] == "[3,48000,1,2048,10,1,0,32000,1,0,1920,1]" {
-                    self.opus_channels.insert(cid);
+                if let Some(profile) = voice::Profile::parse(&fields["audiocodec"]) {
+                    self.opus_channels.insert(cid, profile);
+                    event["voice_samples"] = json!(profile.samples());
                 } else {
                     self.opus_channels.remove(&cid);
                 }
@@ -236,7 +247,12 @@ impl Connection {
             Some("removechannel") => {
                 self.opus_channels.remove(&cid);
             }
-            Some("joined") => self.channel = cid,
+            Some("joined") => {
+                self.channel = cid;
+                if let Some(voice) = self.voice.as_mut() {
+                    voice.reset();
+                }
+            }
             Some("left" | "kicked" | "logout") => self.channel = 0,
             _ => {}
         }
@@ -245,7 +261,10 @@ impl Connection {
 
     fn audio(&mut self, req: &Value) -> Result<Value> {
         if req["op"] == "open_voice" {
-            let mut peer = self.plain_peer.ok_or("encrypted voice unsupported")?;
+            if self.tls_host.is_some() {
+                return Err("encrypted voice unsupported");
+            }
+            let mut peer = self.peer;
             let port = req["port"]
                 .as_u64()
                 .and_then(|p| u16::try_from(p).ok())
@@ -254,15 +273,25 @@ impl Connection {
             self.voice = Some(voice::Voice::open(peer, self.user_id)?);
             return Ok(Value::Null);
         }
-        if !(1..=4095).contains(&self.channel) || !self.opus_channels.contains(&self.channel) {
-            return Err("voice requires a joined default Opus channel");
+        if !(1..=4095).contains(&self.channel) {
+            return Err("voice requires a joined voice channel");
         }
+        let profile = *self
+            .opus_channels
+            .get(&self.channel)
+            .ok_or("unsupported channel codec")?;
         let voice = self.voice.as_mut().ok_or("voice not open")?;
         if req["op"] == "send_voice" {
-            voice.send(self.channel, &req["pcm"])
+            voice.send(self.channel, profile, &req["pcm"])
         } else {
-            voice.receive(self.channel)
+            voice.receive(self.channel, profile)
         }
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
     }
 }
 
@@ -280,12 +309,33 @@ impl Session {
                 self.0.as_mut().ok_or("not connected")?.audio(&req)
             }
             Some("transfer") => {
-                let peer = self
-                    .0
-                    .as_ref()
-                    .and_then(|c| c.plain_peer)
-                    .ok_or("requires a plaintext test session")?;
-                files::transfer(peer, &req)
+                let conn = self.0.as_mut().ok_or("not connected")?;
+                if conn.transfers.is_some() {
+                    return Err("file transfer in progress");
+                }
+                let peer = conn.peer;
+                let host = conn.tls_host.clone();
+                let cancelled = conn.cancelled.clone();
+                let (send, receive) = mpsc::channel();
+                std::thread::Builder::new()
+                    .name("file transfer".into())
+                    .spawn(move || {
+                        let _ = send.send(files::transfer(peer, host.as_deref(), &req, &cancelled));
+                    })
+                    .map_err(|_| "file worker unavailable")?;
+                conn.transfers = Some(receive);
+                Ok(Value::Null)
+            }
+            Some("transfer_result") => {
+                let conn = self.0.as_mut().ok_or("not connected")?;
+                let rx = conn.transfers.as_ref().ok_or("no file transfer")?;
+                let result = match rx.try_recv() {
+                    Err(mpsc::TryRecvError::Empty) => return Ok(Value::Null),
+                    Err(mpsc::TryRecvError::Disconnected) => Err("file worker failed"),
+                    Ok(result) => result,
+                };
+                conn.transfers = None;
+                result
             }
             Some("poll") => self.0.as_mut().ok_or("not connected")?.poll(),
             Some("send") => {

@@ -1,13 +1,15 @@
 //! Secondary file connection. All paths originate at the local caller.
-//! Restrict this synchronous prototype to small local test transfers.
-use super::{command, parse, Result};
+//! Use a bounded worker so file I/O never blocks the voice loop.
+use super::{command, parse, Result, Transport};
+use native_tls::TlsConnector;
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-fn frame(socket: &mut BufReader<TcpStream>) -> Result<Value> {
+fn frame(socket: &mut BufReader<Box<dyn Transport>>) -> Result<Value> {
     let mut line = String::new();
     socket
         .take(65536)
@@ -19,7 +21,12 @@ fn frame(socket: &mut BufReader<TcpStream>) -> Result<Value> {
     parse(line.trim_end())
 }
 
-pub fn transfer(peer: SocketAddr, req: &Value) -> Result<Value> {
+pub fn transfer(
+    peer: SocketAddr,
+    tls_host: Option<&str>,
+    req: &Value,
+    cancelled: &AtomicBool,
+) -> Result<Value> {
     let path = req["path"].as_str().ok_or("missing local path")?;
     let size = req["size"]
         .as_u64()
@@ -39,9 +46,21 @@ pub fn transfer(peer: SocketAddr, req: &Value) -> Result<Value> {
         .map_err(|_| "file timeout failed")?;
     tcp.set_write_timeout(Some(timeout))
         .map_err(|_| "file timeout failed")?;
-    let mut socket = BufReader::new(tcp);
+    let stream: Box<dyn Transport> = match tls_host {
+        Some(host) => Box::new(
+            TlsConnector::new()
+                .map_err(|_| "file TLS initialization failed")?
+                .connect(host, tcp)
+                .map_err(|_| "file TLS connection failed")?,
+        ),
+        None => Box::new(tcp),
+    };
+    let mut socket = BufReader::new(stream);
     if frame(&mut socket)?["event"] != "teamtalk" {
         return Err("missing file greeting");
+    }
+    if cancelled.load(Ordering::Acquire) {
+        return Err("transfer cancelled");
     }
     socket
         .get_mut()
@@ -59,10 +78,24 @@ pub fn transfer(peer: SocketAddr, req: &Value) -> Result<Value> {
         if ack["event"] != "filedeliver" {
             return Err("upload refused");
         }
-        let file = File::open(path).map_err(|_| "cannot open source")?;
-        if io::copy(&mut file.take(size), socket.get_mut()).map_err(|_| "upload failed")? != size
-            || frame(&mut socket)?["event"] != "filecompleted"
-        {
+        let mut file = File::open(path)
+            .map_err(|_| "cannot open source")?
+            .take(size);
+        let mut block = [0; 16384];
+        while file.limit() > 0 {
+            if cancelled.load(Ordering::Acquire) {
+                return Err("transfer cancelled");
+            }
+            let n = file.read(&mut block).map_err(|_| "upload read failed")?;
+            if n == 0 {
+                return Err("upload truncated");
+            }
+            socket
+                .get_mut()
+                .write_all(&block[..n])
+                .map_err(|_| "upload failed")?;
+        }
+        if frame(&mut socket)?["event"] != "filecompleted" {
             return Err("upload incomplete");
         }
     } else {
@@ -77,6 +110,9 @@ pub fn transfer(peer: SocketAddr, req: &Value) -> Result<Value> {
         socket
             .read_exact(&mut data)
             .map_err(|_| "download incomplete")?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err("transfer cancelled");
+        }
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)

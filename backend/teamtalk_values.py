@@ -61,3 +61,11 @@ STATUS_LABELS = {
 
 SOUND_VOLUME_MAX = 32000    # SDK hard maximum (+32x gain)
 SOUND_VOLUME_DEFAULT = 1000  # SDK "normal" level (1.0x, permille gain scale)
+
+
+class StreamType:
+    STREAMTYPE_VOICE = 1
+    STREAMTYPE_VIDEOCAPTURE = 2
+    STREAMTYPE_MEDIAFILE = 12
+    STREAMTYPE_DESKTOP = 16
+    STREAMTYPE_CHANNELMSG = 64

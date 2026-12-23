@@ -292,7 +292,10 @@ class ControlBar(QWidget):
     def _toggle_mic(self):
         enabled = self.mic_btn.isChecked()
         if self.server_page.main_window.client:
-            self.server_page.main_window.client.set_mic_enabled(enabled)
+            result = self.server_page.main_window.client.set_mic_enabled(enabled)
+            if enabled and result is False and getattr(self.server_page.main_window, "independent", False):
+                self.set_mic_state(False)
+                return
         self.server_page.main_window.settings_store.set("mic_enabled", enabled)
         sounds.play_event("mic_tx_on" if enabled else "mic_tx_off")
         self.mic_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Toggle microphone transmission on or off. Currently on." if enabled else "Toggle microphone transmission on or off. Currently off."))
@@ -416,7 +419,8 @@ class ControlBar(QWidget):
         else:
             mic_pref = bool(store.get("mic_enabled", True))
             if client:
-                client.set_mic_enabled(mic_pref)
+                if client.set_mic_enabled(mic_pref) is False and getattr(mw, "independent", False):
+                    mic_pref = False
             self.mic_btn.setChecked(mic_pref)
         self.mic_btn.setAccessibleDescription(tr(store, "Toggle microphone transmission on or off. Currently on." if self.mic_btn.isChecked() else "Toggle microphone transmission on or off. Currently off."))
         self._style_mic()
@@ -458,7 +462,7 @@ class ControlBar(QWidget):
                 )
                 return
             temp_dir = tempfile.mkdtemp(prefix="ctrec_")
-            audio_path = os.path.join(temp_dir, "audio.mp3")
+            audio_path = os.path.join(temp_dir, "audio.wav" if getattr(self.server_page.main_window, "independent", False) else "audio.mp3")
             video_path = os.path.join(temp_dir, "screen.mp4")
             ok = False
             try:

@@ -1,6 +1,6 @@
 # Independent TeamTalk transport
 
-This experimental Windows DLL implements a subset of TeamTalk 5 using its own API. The source is in [src](src) and the Python adapter is [IndependentSession](../../backend/independent_session.py). The installed client and the media bot still use BearWare. Do not rename this DLL or copy it over TeamTalk5.dll.
+This experimental Windows DLL implements a subset of TeamTalk 5 using its own API. The source is in [src](src) and the Python adapter is [IndependentSession](../../backend/independent_session.py). The [preview entry point](../../independent.py) runs the existing Qt interface through [IndependentClient](../../backend/independent_client.py). The regular build and media bot still use BearWare. Do not rename this DLL or copy it over TeamTalk5.dll.
 
 ## Build and verify
 
@@ -21,13 +21,15 @@ The loopback server reported version 5.23.0.5209 and protocol 5.14. The test sui
 
 | Area | Verified | Still needed |
 | --- | --- | --- |
-| Sessions | Login, rejected login, joining the root by path, leaving, roster, status and nickname updates | Reconnect, long sessions, channel hierarchy changes, production error handling |
-| Chat | Channel and private messages, quoted strings and multi-part Unicode | Broadcast permissions, history integration for private messages and avatar sync |
-| Voice | Two-way synthesized tones through the server using 48 kHz mono Opus at 32 kbps with one 40 ms frame per packet | Device capture and playback, jitter handling, loss recovery, mixing, stereo, other codecs, effects and recording |
-| Files | Upload, list, byte-for-byte download and delete of a temporary 64 KiB file | Progress, cancellation, interrupted transfers and large files. Current transfers are synchronous and limited to 1 byte through 8 MiB |
-| Encryption | Refusal to fall back to plaintext when TLS is requested | Successful TLS interoperability with a trusted test certificate. Encrypted voice and file transfer are unsupported |
-| Accessibility | Live channel messages delivered to the real Qt server page, caret and selection stability, keyboard navigation, grid grouping and focus | Actual NVDA speech, braille, live call announcements and sustained use on Windows |
-| Other features | No parity claim | Video, screen sharing, desktop audio, media streaming, subscriptions, administration, moderation and the media bot |
+| Sessions | Login, rejected login, joining by path, leaving, restart and reconnect with microphone off, roster, nickname and status | Long calls, multiple server versions, reconnection under packet loss |
+| Chat | Public and private text, quoted strings, multipart Unicode, opt-in avatar chunks kept out of chat | Broadcast permissions, persistent private history, interoperability with other clients |
+| Voice | Synthesized tones over UDP, default 32 kbps VoIP and 48 kbps audio profiles, 10/20/40/60 ms single frames at 48 kHz mono | Hardware latency and device changes, stereo, multiple frames per packet, other sample rates and codecs |
+| Local audio | Fake capture and playback devices, voice activation, robot effect, left/right mute, volume, mixing, duplicate packets, gaps, WAV output and recording restriction | Microphone and speakers, noise reduction, automatic gain, echo cancellation, end-to-end screen recording |
+| Files | Upload, list, byte-for-byte download of 64 KiB, overwrite refusal, deletion | Progress, cancellation UI and larger files. One transfer at a time, 1 byte through 8 MiB |
+| Encryption | A TLS request fails against a plaintext endpoint. File connections reuse the selected TLS mode and hostname | Successful TLS sessions and file transfers with a trusted server. Encrypted voice is unavailable |
+| Administration | Read account list without returning passwords, query statistics, create, edit and delete rooms, move, restrict, unrestrict, ban, unban and kick a participant, change subscriptions | Full permissions matrix, persistent configuration changes and account lifecycle through the UI |
+| Accessibility | Live local messages, chat caret and selection stability, keyboard navigation, accessible parent of participant tiles and focus order | Actual NVDA speech, braille, live call announcements and sustained use on Windows |
+| Other features | Existing three-column Qt window retained | Camera, screen sharing, desktop audio, media streams and the media bot |
 
 A separate one-time comparison used a stock SDK peer with a virtual output device. The independent side decoded seven audio frames and the stock side returned 46,080 samples from the independent sender. The automated tests deliberately use two independent peers instead, because running the vendor client can display trial dialogs.
 
@@ -37,9 +39,10 @@ A separate one-time comparison used a stock SDK peer with a virtual output devic
 
 - Connect with an explicit TLS choice. Plaintext sends credentials and data in the clear. Use only isolated test accounts on loopback. The adapter requires an explicit UDP opt-in before login for voice.
 - Send commands using typed fields. Keep polling for command results and asynchronous events. Command submission alone does not mean the server accepted a request. A null poll result indicates that no complete event was available.
-- The adapter tracks channel and user snapshots and converts incoming chat to the dictionary expected by `ServerPage.on_text_message`. In tests the caller delivers the event on the Qt thread. The production event dispatcher has not been switched.
-- The audio test passes blocks of 1,920 signed 16-bit samples. UDP datagrams use a packed route and timestamp followed by typed fields for the Opus frame and its sequence. Only the observed default channel profile is enabled. This prototype sends PCM through JSON for testability and has no real-time audio scheduler.
-- File registration runs on the control connection. A second connection to the same peer carries the bytes. The caller chooses the local path and downloads refuse to overwrite existing files.
+- The network worker queues plain records. A Qt timer delivers them on the GUI thread. UI controls, messages and accessibility events use the same main window as the regular application.
+- The transport validates the room profile before opening the audio path. Qt captures and plays PCM16 blocks at the room interval. The mixer rejects duplicate and old packets and inserts silence for short gaps. Blocks cross the DLL boundary as JSON, so sustained CPU and latency measurements are still needed.
+- File registration runs on the control connection. A separate worker exchanges bytes with the same peer. Downloads require a new local path. The worker checks for session closure before creating a file or sending more upload data.
+- To verify a packaged build, run `tests/smoke_independent.ps1` from PowerShell with the build environment active. It checks the packaged DLL hash, native imports and Python archive before starting the preview offscreen with a temporary profile. It does not install software or launch the regular client.
 
 ## Requirements before switching the application
 

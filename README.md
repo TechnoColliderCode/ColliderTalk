@@ -1,6 +1,8 @@
 # ColliderTalk
 A TeamTalk5 client inspired by Discord's interface, while keeping things easy to use.
 
+For the separate SDK-free test build, see [Windows preview](#windows-preview-without-the-bearware-client-sdk).
+
 ## Install or upgrade on Windows
 
 Run `ColliderTalk-Setup.exe` from a trusted build. Close ColliderTalk before upgrading. Setup installs for the current user under `%LOCALAPPDATA%\Programs\ColliderTalk` by default. Keep the launcher and its `_internal` folder together.
@@ -33,7 +35,7 @@ In chat history, Left and Right move by character, Ctrl+Left and Ctrl+Right move
 
 Change the shortcuts in **Settings > Shortcuts**. If an existing shortcut already uses Ctrl+H, assign a free key to **Focus Chat History**.
 
-## Run from source
+## Run the regular client from source
 
 Use Windows and a Python installation matching the architecture of your TeamTalk SDK. Place the compatible, licensed `TeamTalk5.dll` in `backend` beside `TeamTalk5.py`. The SDK library and license key are not in Git. Use a registration issued to you for this project. Set both `TT_REG_NAME` and `TT_REG_KEY` before launching, or store the registration name and key on separate lines in `%APPDATA%\ColliderTalk\bearware.key` (UTF-8 plain text). Keep that file private. A complete environment pair takes precedence. Restart after changes and check **Settings > About** for the SDK version and registration result. The app does not display the credentials. Without a valid registration, the SDK can display trial warnings. See [BearWare licensing page](https://bearware.dk/?page_id=316).
 
@@ -50,9 +52,22 @@ python main.py
 
 The entry point is `main.py`. The Qt screens, keyboard handling and speech helpers live in `ui`. The TeamTalk bindings, client, storage, audio and media services live in `backend`.
 
-## Independent transport experiment
+## Windows preview without the BearWare client SDK
 
-The [experimental Rust DLL and compatibility report](native/collider_transport/README.md) cover SDK-free text, file and Opus voice tests against a local TeamTalk server. The experiment is separate from the application and installer. It is not a replacement for the full client yet.
+Use **ColliderTalk-Independent-Setup.exe** for the preview. It installs alongside the regular app with its own Start menu entry, uninstaller and settings in `%APPDATA%\ColliderTalk-Independent`. It starts with an empty server list. The preview excludes the vendor DLL and Python bindings. The regular installer and `main.py` still require them.
+
+The preview uses the same three-column view, keyboard shortcuts, voice grid and chat history. Use a private test server and disposable account. Plaintext connections expose credentials and messages on the network. The microphone starts off each time you join a room or reconnect. For voice tests use headphones and a 48 kHz mono Opus room with a single 10, 20, 40 or 60 ms frame per packet.
+
+**Keep the regular client for features the preview lacks.** Encrypted voice, stereo and multi-frame codecs, camera, screen sharing, desktop audio, media streaming, the media bot and several audio processing controls are unavailable. File transfers are limited to one file at a time, up to 8 MiB. Physical devices and live NVDA speech still need testing. See the [compatibility report and test instructions](native/collider_transport/README.md).
+
+To build the preview, install the Python requirements, PyInstaller, 64-bit Rust MSVC, Visual C++ build tools, CMake and Inno Setup 6. From an activated project environment run the following commands.
+
+```powershell
+.\build_independent.ps1
+.\tests\smoke_independent.ps1
+```
+
+The build writes `dist_installer\ColliderTalk-Independent-Setup.exe` and an adjacent SHA-256 checksum. To run from source after building the native transport, use `python independent.py`.
 
 ## Test accessibility
 

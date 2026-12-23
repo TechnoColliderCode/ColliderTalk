@@ -38,7 +38,9 @@ class Interop(unittest.TestCase):
           <file-storage><files-root>files</files-root><max-diskusage>10000000</max-diskusage>
           <channel-diskquota>5000000</channel-diskquota></file-storage>
           <users><user><username>tester</username><password>{self.password}</password>
-          <user-type>1</user-type><user-rights>12842503</user-rights></user></users>
+          <user-type>1</user-type><user-rights>12842503</user-rights></user>
+          <user><username>manager</username><password>{self.password}</password>
+          <user-type>2</user-type><user-rights>12842503</user-rights></user></users>
         </teamtalk>""")
         with socket.socket() as tcp:
             tcp.bind(("127.0.0.1", 0))
@@ -88,6 +90,256 @@ class Interop(unittest.TestCase):
         self.wait(client, "end")
         return client
 
+    def test_opus_frame_sizes(self):
+        admin = self.enterContext(IndependentSession(DLL))
+        admin.connect("127.0.0.1", self.port, encrypted=False)
+        admin.open_voice(self.port)
+        admin.do_login("Manager", "manager", self.password)
+        self.wait(admin, "end")
+        peer = self.login("Ada")
+        root = peer.channel_id
+        for samples in (480, 960, 1920, 2880):
+            admin.command("makechannel", name=f"Room{samples}", parentid=root, type=1,
+                          audiocodec=[3,48000,1,2049,8,0,0,48000,1,0,samples,1], maxusers=3)
+            cid = int(self.wait(admin, "addchannel")["chanid"])
+            self.wait(admin, "end")
+            self.wait(peer, "addchannel")
+            for client in (admin, peer):
+                client.join_channel(cid)
+                self.wait(client, "joined")
+                self.wait(client, "end")
+                room = next(c for c in client.channels() if c["channel_id"] == cid)
+                self.assertEqual(room["voice_samples"], samples)
+            tone = [int(8000 * math.sin(i * math.tau / 120)) for i in range(samples)]
+            admin.send_voice(tone)
+            deadline = time.monotonic() + 1
+            packet = None
+            while packet is None and time.monotonic() < deadline:
+                packet = peer.receive_voice()
+                time.sleep(0.002)
+            self.assertIsNotNone(packet)
+            self.assertEqual(len(packet["pcm"]), samples)
+
+    def test_manage_channel(self):
+        client = self.enterContext(IndependentSession(DLL))
+        client.connect("127.0.0.1", self.port, encrypted=False)
+        client.do_login("Manager", "manager", self.password)
+        self.wait(client, "end")
+        root = client.channels()[0]["channel_id"]
+        client.command("makechannel", name="Workshop", topic="", password="", parentid=root, type=1,
+                       audiocodec=[3,48000,1,2048,10,1,0,32000,1,0,1920,1], maxusers=5)
+        cid = int(self.wait(client, "addchannel")["chanid"])
+        self.wait(client, "end")
+        client.command("updatechannel", chanid=cid, topic="Team meeting")
+        self.wait(client, "updatechannel")
+        self.wait(client, "end")
+        self.assertEqual(next(c for c in client.channels() if c["channel_id"] == cid)["topic"], "Team meeting")
+        self.assertTrue(client.join_channel_by_path("/Workshop/"))
+        self.wait(client, "joined")
+        self.wait(client, "end")
+        client.leave_channel()
+        self.wait(client, "end")
+        client.command("removechannel", chanid=cid)
+        self.wait(client, "removechannel")
+        self.assertEqual(len(client.channels()), 1)
+
+    def test_admin_and_subscription_events(self):
+        from independent_client import IndependentClient
+        peer = self.login("Participant")
+        events = []
+        client = IndependentClient(None, events.append)
+        self.addCleanup(client.stop)
+        client.start_connect("127.0.0.1", self.port, self.port)
+
+        def until(condition):
+            deadline = time.monotonic() + 4
+            while not condition() and time.monotonic() < deadline:
+                QTest.qWait(10)
+                errors = [e["message"] for e in events if e["_name"] == "transport_notice"]
+                self.assertFalse(errors, errors)
+            self.assertTrue(condition())
+
+        until(lambda: client.connected)
+        client.do_login("Manager", "manager", self.password)
+        until(lambda: client.logged_in)
+        client.begin_list_user_accounts()
+        until(lambda: client._cmd_complete)
+        self.assertEqual({"manager", "tester"}, {u["username"] for u in client._user_accounts})
+        self.assertTrue(all("password" not in u for u in client._user_accounts))
+        client.begin_query_server_stats()
+        until(lambda: client._cmd_complete)
+        self.assertGreaterEqual(client._server_stats["users_peak"], 2)
+        client.unsubscribe_user(peer.user_id, 16)
+        until(lambda: not client.get_user(peer.user_id)["local_subscriptions"] & 16)
+        client.subscribe_user(peer.user_id, 16)
+        until(lambda: client.get_user(peer.user_id)["local_subscriptions"] & 16)
+        client.create_channel("Breakout", parent_id=peer.channel_id, permanent=True)
+        until(lambda: len(client.channels()) == 2)
+        cid = next(c["channel_id"] for c in client.channels() if c["name"] == "Breakout")
+        client.update_channel(cid, {"name": "Studio", "topic": "Recording", "max_users": 8})
+        until(lambda: client.channel_details(cid)["name"] == "Studio")
+        client.move_user(peer.user_id, cid)
+        until(lambda: client.get_user(peer.user_id)["channel_id"] == cid)
+        client.set_user_transmit_allowed(cid, peer.user_id, 1, False)
+        until(lambda: not client.is_user_transmit_allowed(cid, peer.user_id, 1))
+        client.set_user_transmit_allowed(cid, peer.user_id, 1, True)
+        until(lambda: client.is_user_transmit_allowed(cid, peer.user_id, 1))
+        client.ban_user(peer.user_id, cid)
+        client.begin_list_bans(cid)
+        until(lambda: client._cmd_complete)
+        ban, = client._bans
+        client.unban_banned_entry(ban)
+        client.begin_list_bans(cid)
+        until(lambda: client._cmd_complete)
+        self.assertEqual(client._bans, [])
+        client.kick_user(peer.user_id, cid)
+        until(lambda: not client.get_user(peer.user_id)["channel_id"])
+        client.doRemoveChannel(cid)
+        until(lambda: len(client.channels()) == 1)
+
+    def test_window_connect_chat_and_leave(self):
+        from ui.main_window import MainWindow
+        from store import ServerEntry
+        from independent_audio import Audio
+        self.enterContext(patch("ui.speech.speak"))
+        self.enterContext(patch("sounds.play_event"))
+        self.enterContext(patch("independent_client.sound_devices", return_value=([], 0, 0)))
+        self.enterContext(patch("PySide6.QtWidgets.QMessageBox.warning"))
+        self.enterContext(patch.object(Audio, "play"))
+        self.enterContext(patch("monitor.MonitorService.start_service"))
+        peer = self.login("Sam")
+        window = MainWindow(independent=True)
+        self.addCleanup(window.close)
+        window.show()
+        entry = ServerEntry(name="Loopback", host="127.0.0.1", tcp_port=self.port,
+                            udp_port=self.port, channel="/", username="tester", password=self.password)
+        window.connect_to_server(entry)
+        page = window.server_page
+
+        def until(condition):
+            deadline = time.monotonic() + 5
+            while not condition() and time.monotonic() < deadline:
+                QTest.qWait(15)
+            self.assertTrue(condition())
+
+        until(lambda: len(page.voice_grid._tiles) == 2)
+        self.assertTrue(window.client.logged_in)
+        self.assertTrue(window.client.audio.active)
+        self.assertFalse(window.client.audio.enabled)
+        self.assertIsNone(window.client.audio.source)
+        fake_format = SimpleNamespace(channelCount=lambda: 1)
+        self.enterContext(patch("independent_audio._device", return_value=(None, fake_format)))
+        self.enterContext(patch("independent_audio.QAudioSource"))
+        client = window.client
+        self.assertTrue(client.set_mic_enabled(True))
+        from independent_audio import pcm16, SAMPLES
+        tone = [int(7500 * math.sin(i * math.tau / 120)) for i in range(SAMPLES)]
+        client.set_voice_activation(True)
+        client.audio.reader.readAll.return_value = bytes(2*SAMPLES)
+        client.audio.read_input()
+        self.assertFalse(client.outgoing)
+        client.audio.reader.readAll.return_value = pcm16(tone)
+        client.audio.read_input()
+        packets = []
+        def received():
+            packet = peer.receive_voice()
+            if packet:
+                packets.append(packet)
+            return bool(packets)
+        until(received)
+        self.assertGreater(max(packets[0]["pcm"]), 500)
+        client.set_output_muted(True)
+        self.assertIsNone(client.audio.source)
+        self.assertFalse(client.set_mic_enabled(True))
+        client.set_output_muted(False)
+        self.assertFalse(client.audio.enabled)
+        peer.send_voice(tone)
+        until(lambda: client.get_user(peer.user_id)["is_talking"])
+        client.set_user_stereo(peer.user_id, mute_left=True)
+        client.set_user_volume(peer.user_id, 0.5)
+        stereo = client.audio.mixer.mix()
+        self.assertFalse(stereo[:, 0].any())
+        self.assertGreater(stereo[:, 1].max(), 500)
+        client.set_user_muted(peer.user_id, True)
+        self.assertTrue(client.get_user(peer.user_id)["is_muted"])
+        import wave
+        recording = self.temp / "recording.wav"
+        room = client._channels[client.my_channel_id]
+        flags = room["channel_type"]
+        room["channel_type"] |= 32
+        self.assertFalse(client.start_recording(recording))
+        self.assertFalse(recording.exists())
+        room["channel_type"] = flags
+        self.assertTrue(client.start_recording(recording))
+        self.assertTrue(client.stop_recording())
+        with wave.open(str(recording)) as audio:
+            self.assertEqual((audio.getframerate(), audio.getnchannels()), (48000, 2))
+        from backend import profile
+        from PIL import Image
+        from io import BytesIO
+        buffer = BytesIO()
+        Image.new("RGB", (192, 192), "blue").save(buffer, "JPEG")
+        image = buffer.getvalue()
+        self.enterContext(patch.object(profile, "get_wire_bytes", return_value=image))
+        save = self.enterContext(patch.object(profile, "save_avatar", return_value=True))
+        window.settings_store.set("share_profile_picture", False)
+        self.assertFalse(client.send_profile_picture(force=True))
+        window.settings_store.set("share_profile_picture", True)
+        self.assertTrue(client.send_profile_picture(force=True))
+        for _ in range(200):
+            message = self.wait(peer, "text_message")
+            if message["msg_type"] != 4:
+                continue
+            chunk = message["message"]
+            peer.command("message", type=4, destuserid=client.my_user_id, content=chunk)
+            idx, total = chunk.split("|")[2].split("/")
+            if idx == total:
+                break
+        until(lambda: save.called)
+        save.assert_called_once_with("tester", image)
+        self.assertNotIn("CTPFP|", page.chat_panel.chat_display.toPlainText())
+        page.leave_btn.setFocus()
+        QTest.keyClick(page.leave_btn, Qt.Key_Tab)
+        self.assertIs(self.app.focusWidget(), page.voice_grid._tiles[0])
+        QTest.keyClick(window, Qt.Key_H, Qt.ControlModifier)
+        view = page.chat_panel.chat_display
+        self.assertIs(self.app.focusWidget(), view)
+        before = view.textCursor().position()
+        peer.send_channel_message("Welcome to the loopback room")
+        until(lambda: "Welcome to the loopback room" in view.toPlainText())
+        self.assertEqual(before, view.textCursor().position())
+        QTest.keyClick(view, Qt.Key_End, Qt.ControlModifier)
+        QTest.keyClick(view, Qt.Key_Left)
+        self.assertEqual(view.textCursor().position(), len(view.toPlainText()) - 1)
+        page.chat_panel.chat_input.setText("Sent from the main window")
+        QTest.keyClick(page.chat_panel.chat_input, Qt.Key_Return)
+        until(lambda: "Sent from the main window" in view.toPlainText())
+        QTest.keyClick(window, Qt.Key_L, Qt.ControlModifier)
+        self.assertIs(self.app.focusWidget(), page.channel_sidebar.tree)
+        self.assertIsNotNone(window.settings_page)
+        with patch("PySide6.QtWidgets.QMessageBox.information"):
+            window.settings_page._apply_sound_settings()
+        self.assertTrue(window.client.set_mic_enabled(True))
+        old = window.client
+        self.stop_server()
+        until(lambda: window._reconnecting)
+        self.assertFalse(old.audio.enabled)
+        self.assertIsNone(old.audio.source)
+        self.server = subprocess.Popen(self.server.args, cwd=self.temp, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        until(lambda: window.client is not None and window.client.my_channel_id != 0)
+        self.assertIsNot(window.client, old)
+        self.assertFalse(window._reconnecting)
+        self.assertFalse(window.client.audio.enabled)
+        self.assertIsNone(window.client.audio.source)
+        worker = window.client._thread
+        page.leave_btn.click()
+        worker.join(timeout=1)
+        self.assertFalse(worker.is_alive())
+        self.assertIsNone(window.client)
+        self.assertIs(window.stack.currentWidget(), window.home_page)
+        self.assertNotIn("TeamTalk5", sys.modules)
+
     def test_no_plaintext_fallback(self):
         client = self.enterContext(IndependentSession(DLL))
         with self.assertRaises(TransportError):
@@ -130,12 +382,17 @@ class Interop(unittest.TestCase):
         src.write_bytes(bytes(range(256)) * 256)
         cmd = client.send_file(src)
         self.assertEqual(self.wait(client, "file_complete")["command_id"], cmd)
-        self.wait(client, "addfile")
+        if not client.channel_files():
+            self.wait(client, "addfile")
         file, = client.channel_files()
         self.assertEqual(file["name"], src.name)
         client.recv_file(file["file_id"], dst)
         self.wait(client, "file_complete")
         self.assertEqual(src.read_bytes(), dst.read_bytes())
+        dst.write_bytes(b"existing")
+        client.recv_file(file["file_id"], dst)
+        self.wait(client, "transfer_failed")
+        self.assertEqual(dst.read_bytes(), b"existing")
         client.delete_file(file["file_id"])
         self.wait(client, "removefile")
         self.assertFalse(client.channel_files())

@@ -20,7 +20,8 @@ def get_data_dir():
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
     else:
         base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    data_dir = os.path.join(base, APP_NAME)
+    profile = "ColliderTalk-Independent" if os.environ.get("COLLIDERTALK_INDEPENDENT") == "1" else APP_NAME
+    data_dir = os.path.join(base, profile)
     os.makedirs(data_dir, exist_ok=True)
     return data_dir
 

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QSize, QTimer, Signal
 from PySide6.QtGui import QFont, QColor, QIcon, QPixmap, QPainter, QPainterPath, QPen
 from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, ACCENT_DIM, TEXT, TEXT_DIM, BORDER, RED
-from teamtalk_client import TTLink, TTLinkError
+from teamtalk_link import TTLink, TTLinkError
 from list_sync import ensure_monitor_for_server
 from .i18n import tr
 

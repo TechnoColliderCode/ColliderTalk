@@ -1,4 +1,4 @@
-//! Unencrypted TeamTalk 5.14 voice for the default mono Opus room profile.
+//! Unencrypted TeamTalk 5.14 voice for single-frame mono Opus rooms.
 //! Frame sizes and field layout were observed on a private loopback server.
 use super::Result;
 use opus::{Application, Bitrate, Channels, Decoder, Encoder};
@@ -7,15 +7,50 @@ use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
-const SAMPLES: usize = 1920;
 const RATE: u32 = 48000;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Profile([i32; 12]);
+
+impl Profile {
+    pub fn parse(value: &Value) -> Option<Self> {
+        let fields: [i32; 12] = serde_json::from_str(value.as_str()?).ok()?;
+        match fields {
+            [3, 48000, 1, 2048 | 2049, 0..=10, 0..=1, 0..=1, 6000..=96000, 0..=1, 0..=1, 480 | 960 | 1920 | 2880, 1] => {
+                Some(Self(fields))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn samples(self) -> usize {
+        self.0[10] as usize
+    }
+
+    fn encoder(self) -> opus::Result<Encoder> {
+        let p = self.0;
+        let app = if p[3] == 2048 {
+            Application::Voip
+        } else {
+            Application::Audio
+        };
+        let mut encoder = Encoder::new(RATE, Channels::Mono, app)?;
+        encoder.set_complexity(p[4])?;
+        encoder.set_inband_fec(p[5] == 1)?;
+        encoder.set_dtx(p[6] == 1)?;
+        encoder.set_bitrate(Bitrate::Bits(p[7]))?;
+        encoder.set_vbr(p[8] == 1)?;
+        encoder.set_vbr_constraint(p[9] == 1)?;
+        Ok(encoder)
+    }
+}
 
 pub struct Voice {
     socket: UdpSocket,
     uid: u16,
     clock: Instant,
     sequence: u16,
-    encoder: Encoder,
+    encoder: Option<(Profile, Encoder)>,
     decoders: HashMap<u16, (u8, Decoder)>,
 }
 
@@ -56,30 +91,27 @@ impl Voice {
         socket
             .set_nonblocking(true)
             .map_err(|_| "UDP setup failed")?;
-        let mut encoder = Encoder::new(RATE, Channels::Mono, Application::Voip)
-            .map_err(|_| "Opus unavailable")?;
-        encoder
-            .set_bitrate(Bitrate::Bits(32000))
-            .map_err(|_| "Opus bitrate failed")?;
-        encoder
-            .set_inband_fec(true)
-            .map_err(|_| "Opus FEC failed")?;
         Ok(Self {
             socket,
             uid,
             clock: Instant::now(),
             sequence: 0,
-            encoder,
+            encoder: None,
             decoders: HashMap::new(),
         })
     }
 
-    pub fn send(&mut self, channel: u16, samples: &Value) -> Result<Value> {
+    pub fn reset(&mut self) {
+        self.decoders.clear();
+        self.encoder = None;
+    }
+
+    pub fn send(&mut self, channel: u16, profile: Profile, samples: &Value) -> Result<Value> {
         let pcm = samples
             .as_array()
-            .filter(|v| v.len() == SAMPLES)
-            .ok_or("expected 1920 mono samples")?;
-        let mut input = [0i16; SAMPLES];
+            .filter(|v| v.len() == profile.samples())
+            .ok_or("incorrect mono PCM length")?;
+        let mut input = vec![0i16; profile.samples()];
         for (out, sample) in input.iter_mut().zip(pcm) {
             *out = sample
                 .as_i64()
@@ -87,8 +119,17 @@ impl Voice {
                 .ok_or("invalid PCM16 sample")?;
         }
         let mut compressed = [0; 1200];
+        if self.encoder.as_ref().map(|e| e.0) != Some(profile) {
+            self.encoder = Some((
+                profile,
+                profile.encoder().map_err(|_| "invalid Opus settings")?,
+            ));
+        }
         let size = self
             .encoder
+            .as_mut()
+            .ok_or("Opus unavailable")?
+            .1
             .encode(&input, &mut compressed)
             .map_err(|_| "Opus encoding failed")?;
         let mut packet = header(
@@ -106,7 +147,7 @@ impl Voice {
         Ok(Value::Null)
     }
 
-    pub fn receive(&mut self, channel: u16) -> Result<Value> {
+    pub fn receive(&mut self, channel: u16, profile: Profile) -> Result<Value> {
         let mut packet = [0u8; 2048];
         let n = match self.socket.recv(&mut packet) {
             Ok(n) => n,
@@ -133,10 +174,15 @@ impl Voice {
             self.decoders.insert(uid, (stream, decoder));
         }
         let decoder = &mut self.decoders.get_mut(&uid).unwrap().1;
-        let mut pcm = [0i16; SAMPLES];
-        let count = decoder
-            .decode(&packet[10..10 + len], &mut pcm, false)
-            .map_err(|_| "invalid Opus packet")?;
+        let mut pcm = vec![0i16; profile.samples()];
+        // A malformed datagram must not disable the entire call.
+        if len == 0
+            || decoder.decode(&packet[10..10 + len], &mut pcm, false).ok()
+                != Some(profile.samples())
+        {
+            return Ok(Value::Null);
+        }
+        let count = profile.samples();
         Ok(json!({"user_id":uid,"sequence":sequence,"pcm":&pcm[..count]}))
     }
 }

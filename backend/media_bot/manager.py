@@ -11,7 +11,6 @@ import time
 
 import config
 from media_bot.store import MediaBotStore, MediaBotLibrary, DEFAULT_STATUS
-from media_bot.runtime import MediaBotRuntime
 
 
 class MediaBotManager:
@@ -114,6 +113,7 @@ class MediaBotManager:
         if cfg is None:
             self._log("Server not found.")
             return
+        from media_bot.runtime import MediaBotRuntime
         runtime = MediaBotRuntime(cfg, self.store, self.library, self)
         self.runtimes[str(server_id)] = runtime
         ok = runtime.start_bot()

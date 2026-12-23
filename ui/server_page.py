@@ -181,6 +181,11 @@ class ServerPage(QWidget):
         self._splitter.setSizes([800, 320])
         layout.addWidget(self._splitter, 1)
         self.voice_grid.refresh()
+        if getattr(main_window, "independent", False):
+            for widget in (self.control_bar.camera_btn, self.control_bar.share_btn,
+                           self.chat_panel.stream_btn, self.chat_panel.stop_stream_btn):
+                widget.setEnabled(False)
+                widget.setAccessibleDescription("Unavailable in the independent preview")
 
         self.server_management_page = None
         self._dm_windows = {}
@@ -283,7 +288,7 @@ class ServerPage(QWidget):
             name = user.get("nickname") or user.get("username", "")
         self._sys(f"{name} has left the channel.")
         client = self.main_window.client
-        if client and uid:
+        if client and uid and hasattr(client, "drop_desktop_session"):
             client.drop_desktop_session(uid)
             self._selected_sharer = None if self._selected_sharer == uid else self._selected_sharer
         if uid in self.selected_for_move:
@@ -433,7 +438,7 @@ class ServerPage(QWidget):
 
     def _poll_desktop_sessions(self):
         client = self.main_window.client
-        if not client:
+        if not client or not hasattr(client, "desktop_sessions"):
             return
         try:
             self._own_sharing = bool(client.is_desktop_sharing())

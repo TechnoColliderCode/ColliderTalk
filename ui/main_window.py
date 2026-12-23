@@ -15,7 +15,6 @@ from PySide6.QtGui import QShortcut, QKeySequence
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
 
-from teamtalk_client import Client
 from store import ServerStore, SettingsStore
 from monitor_store import MonitorStore
 from monitor import MonitorService
@@ -38,10 +37,13 @@ class BackendSignals(QObject):
 class MainWindow(QMainWindow):
     TT_EVENT_MSG = 0x8001
 
-    def __init__(self):
+    def __init__(self, independent=False):
         super().__init__()
+        self.independent = independent
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION} — TeamTalk5 Client")
-        self.setAccessibleName(APP_NAME)
+        if independent:
+            self.setWindowTitle(f"{APP_NAME} Independent Preview v{APP_VERSION}")
+        self.setAccessibleName(f'{APP_NAME} Independent Preview' if independent else APP_NAME)
         self.setAccessibleDescription(tr(None, "ColliderTalk main application window"))
         self.setMinimumSize(1100, 700)
         self.resize(1280, 820)
@@ -174,6 +176,8 @@ class MainWindow(QMainWindow):
 
     def _check_teamtalk_transfer(self):
         """Detect installed TeamTalk clients and ask once to transfer data."""
+        if self.independent:
+            return
         try:
             from PySide6.QtWidgets import QMessageBox
             if self.settings_store.get("teamtalk_transfer_prompted", False):
@@ -486,7 +490,7 @@ class MainWindow(QMainWindow):
                 subprocess.Popen([sys.executable], cwd=os.path.dirname(sys.executable))
             else:
                 app_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-                subprocess.Popen([sys.executable, "main.py"], cwd=app_root)
+                subprocess.Popen([sys.executable, "independent.py" if self.independent else "main.py"], cwd=app_root)
             self._announce(tr(self.settings_store, "Opened a new ColliderTalk window"))
             return True
         except Exception:
@@ -503,6 +507,11 @@ class MainWindow(QMainWindow):
         if self._backend_running:
             return
         self._backend_running = True
+        if self.independent:
+            from independent_client import IndependentClient
+            self.client = IndependentClient(self, self._handle_event)
+            return
+        from teamtalk_client import Client
         hwnd = int(self.winId()) if sys.platform == "win32" else 0
         if sys.platform == "win32" and hwnd > 1:
             self.client = Client(hwnd=hwnd, event_msg=self.TT_EVENT_MSG)
@@ -514,6 +523,9 @@ class MainWindow(QMainWindow):
 
     def stop_backend(self):
         self._backend_running = False
+        if self.independent and self.client:
+            self.client.stop()
+            return
         try:
             if self.client:
                 self.client.do_logout()
@@ -538,7 +550,7 @@ class MainWindow(QMainWindow):
                 self.signals.event.emit({"_name": name, **payload})
 
     def nativeEvent(self, eventType, message):
-        if sys.platform == "win32" and self._backend_running and self.client:
+        if not getattr(self, "independent", False) and sys.platform == "win32" and self._backend_running and self.client:
             try:
                 msg = ctypes.wintypes.MSG.from_address(int(message))
                 if msg.message == self.TT_EVENT_MSG:
@@ -603,6 +615,10 @@ class MainWindow(QMainWindow):
             self._channel_presence_ready_at = 0.0
             mic_enabled = bool(self.settings_store.get("mic_enabled", True))
             deafen = bool(self.settings_store.get("deafen", False))
+            if self.independent:
+                # Independent sessions always start with transmission off.
+                mic_enabled = False
+                self.settings_store.set("mic_enabled", False)
             self.client.set_mic_enabled(mic_enabled and not deafen)
             self.client.set_output_muted(deafen)
             self.client.set_voice_activation(
@@ -815,6 +831,11 @@ class MainWindow(QMainWindow):
                 sounds.play_event("file_tx_complete")
         elif name == "cmd_error":
             self._handle_command_error(event)
+        elif name == "transport_notice":
+            text = event["message"]
+            self._log_event(text, "error")
+            self.server_page.chat_panel.on_system_message(text)
+            self._announce(text)
         elif name == "internal_error":
             msg = (event.get("message") or "").strip()
             lowered = msg.lower()
@@ -966,6 +987,9 @@ class MainWindow(QMainWindow):
                                    application_wide=(action == "focus_channels"))
 
     def _toggle_streaming_shortcut(self):
+        if self.independent:
+            self._announce("Media streaming unavailable in this preview.")
+            return
         if self._server_page is not None and self.stack.currentWidget() == self._server_page and self._server_page.chat_panel.isVisible():
             self._server_page.chat_panel.toggle_media_stream()
 

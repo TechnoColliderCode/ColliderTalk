@@ -1,0 +1,65 @@
+# Check the independent package before starting it on the offscreen Qt platform.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$dist = Join-Path $root 'dist\ColliderTalk-Independent'
+$exe = Join-Path $dist 'ColliderTalk-Independent.exe'
+$library = Join-Path $dist '_internal\collider_transport.dll'
+$release = Join-Path $root 'native\collider_transport\target\release\collider_transport.dll'
+if ((Get-FileHash $library).Hash -ne (Get-FileHash $release).Hash) {
+    throw 'Packaged transport differs from the local release build.'
+}
+if (Get-ChildItem -LiteralPath $dist -Recurse -File -Filter 'TeamTalk5*') {
+    throw 'Vendor files found. Refusing to start.'
+}
+@"
+import sys, pathlib, pefile
+from PyInstaller.archive.readers import CArchiveReader
+exe = pathlib.Path(sys.argv[1])
+modules = CArchiveReader(str(exe)).open_embedded_archive('PYZ.pyz').toc
+if 'independent_client' not in modules or any(
+    name.lower().split('.')[-1] in ('teamtalk5', 'teamtalk_client') for name in modules
+):
+    sys.exit('Unexpected backend modules. Refusing to start.')
+count = 0
+for path in exe.parent.rglob('*'):
+    if path.suffix.lower() not in ('.dll', '.exe', '.pyd'):
+        continue
+    with pefile.PE(str(path), fast_load=True) as pe:
+        pe.parse_data_directories(directories=[1, 13])
+        for group in ('DIRECTORY_ENTRY_IMPORT', 'DIRECTORY_ENTRY_DELAY_IMPORT'):
+            if any(b'teamtalk5' in entry.dll.lower() for entry in getattr(pe, group, [])):
+                sys.exit('Unexpected vendor dependency. Refusing to start.')
+    count += 1
+print(f'Checked {count} native binaries and the Python archive.')
+"@ | python - $exe
+if ($LASTEXITCODE -ne 0) { throw 'Package verification failed.' }
+$previousProfile = $env:APPDATA
+$previousQt = $env:QT_QPA_PLATFORM
+$temp = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))
+$process = $null
+try {
+    $env:APPDATA = $temp.FullName
+    $env:QT_QPA_PLATFORM = 'offscreen'
+    $process = Start-Process -FilePath $exe -WorkingDirectory $dist -PassThru -WindowStyle Hidden
+    Start-Sleep -Seconds 5
+    $process.Refresh()
+    if ($process.HasExited) { throw 'The preview exited during startup.' }
+    $modules = $process.Modules.ModuleName
+    if ($modules -contains 'TeamTalk5.dll' -or $modules -notcontains 'qoffscreen.dll' -or
+        -not (Test-Path (Join-Path $temp.FullName 'ColliderTalk-Independent\recordings')) -or
+        (Test-Path (Join-Path $temp.FullName 'ColliderTalk'))) {
+        throw 'Unexpected application startup state.'
+    }
+    Write-Output 'Independent preview started offscreen with an isolated profile and no TeamTalk5.dll.'
+} finally {
+    $env:APPDATA = $previousProfile
+    $env:QT_QPA_PLATFORM = $previousQt
+    if ($process -and -not $process.HasExited) {
+        $process.Kill()
+        $process.WaitForExit()
+    }
+    if ($temp.Parent.FullName -eq ([IO.Path]::GetTempPath()).TrimEnd('\') -and
+        $temp.Name -match '^[a-f0-9-]{36}$') {
+        Remove-Item -LiteralPath $temp.FullName -Recurse -Force
+    }
+}

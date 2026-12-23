@@ -409,7 +409,10 @@ class SettingsPage(QWidget):
         self._add_nav_item("Monitor", self.monitor_page)
 
         # 4c. Media Bot (built-in music bot)
-        self.media_bot_page = MediaBotPage(self.main_window)
+        if getattr(self.main_window, "independent", False):
+            self.media_bot_page = QLabel("The media bot is unavailable in this preview.")
+        else:
+            self.media_bot_page = MediaBotPage(self.main_window)
         self._add_nav_item("Media Bot", self.media_bot_page)
 
         shortcuts_widget = QWidget()
@@ -507,6 +510,8 @@ class SettingsPage(QWidget):
             "built with Python and PySide6 (Qt). It uses the official BearWare "
             "TeamTalk SDK through the TeamTalk5 DLL."
         )
+        if getattr(self.main_window, "independent", False):
+            about_desc.setText("Independent transport preview. Text, small files and single-frame 48 kHz mono Opus channels are supported. Encrypted media is unavailable.")
         about_desc.setWordWrap(True)
         about_desc.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
         about_layout.addWidget(about_desc)
@@ -620,6 +625,12 @@ class SettingsPage(QWidget):
         self.desktop_audio_volume_slider = QSlider(Qt.Orientation.Horizontal)
         self.desktop_audio_volume_slider.setRange(0, 100)
         self.desktop_audio_volume_slider.setValue(max(0, min(100, int(self.main_window.settings_store.get("desktop_audio_volume", 100) or 100))))
+        if getattr(self.main_window, "independent", False):
+            for option in (self.echo_cb, self.agc_cb, self.denoise_cb, self.share_desktop_audio_cb):
+                option.setChecked(False)
+                option.setEnabled(False)
+                option.setAccessibleDescription("Unavailable in the independent preview")
+            self.desktop_audio_volume_slider.setEnabled(False)
         da_row.addWidget(self.desktop_audio_volume_slider, 1)
         self.desktop_audio_volume_value = QLabel(f"{self.desktop_audio_volume_slider.value()}%")
         self.desktop_audio_volume_value.setStyleSheet(f"color: {TEXT}; font-size: 12px;")
@@ -715,6 +726,9 @@ class SettingsPage(QWidget):
         self.output_combo.setToolTip(f"{max(0, self.output_combo.count() - 1)} speaker option(s) loaded.")
 
     def _standalone_sound_devices(self):
+        if getattr(self.main_window, "independent", False):
+            from independent_audio import sound_devices
+            return sound_devices()
         from TeamTalk5 import TeamTalk
         temp_client = TeamTalk()
         try:
@@ -777,8 +791,8 @@ class SettingsPage(QWidget):
             if self.main_window.settings_store.sound_event("voice_activation"):
                 sounds.play_event("voiceact_on" if self.voice_activation_enabled_cb.isChecked() else "voiceact_off")
             if self.main_window.client:
-                self.main_window.client.set_desktop_audio_volume(
-                    self.desktop_audio_volume_slider.value() / 100.0)
+                if not getattr(self.main_window, "independent", False):
+                    client.set_desktop_audio_volume(self.desktop_audio_volume_slider.value() / 100.0)
                 self.main_window.client.set_voice_effect(
                     self.main_window.settings_store.get("voice_effect", "normal"),
                     self.main_window.voice_echo_reverb_config(),

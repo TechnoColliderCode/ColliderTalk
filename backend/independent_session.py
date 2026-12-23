@@ -1,7 +1,6 @@
 """Experimental TeamTalk text and PCM session. Run blocking operations on a worker thread.
 
-The application still uses the full native SDK. This module is deliberately
-independent of that SDK and has no access to saved server credentials.
+The preview supplies credentials at login. This module never reads saved profiles.
 """
 
 import ctypes
@@ -30,12 +29,14 @@ class IndependentSession:
             release.argtypes = [ptr]
             release.restype = None
         self._handle = dll.ct_new()
+        self.account = {}
+        self.server = {}
         self._users = {}
         self._channels = {}
         self._files = {}
         self._pending = {}
         self._block_id = None
-        self._encrypted = True
+        self._transfer = None
         self.user_id = self.channel_id = 0
         self._command_id = 0
 
@@ -73,7 +74,6 @@ class IndependentSession:
 
     def connect(self, host, port, *, encrypted):
         hello = self._request(op="connect", host=host, port=port, tls=encrypted)
-        self._encrypted = encrypted
         self.user_id = int(hello["fields"]["userid"])
         return hello["fields"]
 
@@ -82,13 +82,13 @@ class IndependentSession:
         self._request(op="open_voice", port=udp_port)
 
     def send_voice(self, samples):
-        """Send one 40 ms block of 48 kHz mono PCM16."""
+        """Send one channel-sized block of 48 kHz mono PCM16."""
         self._request(op="send_voice", pcm=samples)
 
     def receive_voice(self):
         return self._request(op="receive_voice")
 
-    def command(self, name, **fields):
+    def command(self, name, /, **fields):
         self._command_id += 1
         self._request(op="send", command=name, fields=dict(fields, id=self._command_id))
         return self._command_id
@@ -170,14 +170,16 @@ class IndependentSession:
         return [dict(f) for f in self._files.values() if f["channel_id"] == cid]
 
     def _register_file(self, path, name, size, cid, upload):
-        if self._encrypted or not cid or not 0 < size <= 8 * 1024 * 1024:
-            raise TransportError("requires a plaintext test channel and a file of 1 byte to 8 MiB")
+        if self._pending or self._transfer:
+            raise TransportError("Wait for the current transfer to finish.")
+        if not cid or not 0 < size <= 8 * 1024 * 1024:
+            raise TransportError("requires a channel and a file of 1 byte to 8 MiB")
         key = secrets.token_hex(16)
         fields = dict(filename=name, chanid=cid, filetxkey=key)
         if upload:
             fields["filesize"] = size
         cmd = self.command("regsendfile" if upload else "regrecvfile", **fields)
-        self._pending[cmd] = dict(key=key, path=str(path.absolute()), size=size, upload=upload)
+        self._pending[cmd] = dict(key=key, path=str(path.absolute()), size=size, upload=upload, channel=cid, remote=name)
         return cmd
 
     def send_file(self, local_path, channel_id=0):
@@ -204,34 +206,86 @@ class IndependentSession:
 
     def poll(self):
         """Consume one frame. Return None on timeout or (event, data) for the UI."""
+        if self._transfer:
+            command_id, params = self._transfer
+            try:
+                size = self._request(op="transfer_result")
+            except TransportError:
+                self._transfer = None
+                return "transfer_failed", {"command_id": command_id}
+            if size is not None:
+                self._transfer = None
+                return "file_complete", dict(command_id=command_id, size=size,
+                    local_path=params["path"], remote_name=params["remote"],
+                    inbound=not params["upload"], channel_id=params["channel"], status=3)
         frame = self._request(op="poll")
         if frame is None:
             return None
         event, fields = frame["event"], frame["fields"]
         uid = int(fields.get("userid", 0))
         cid = int(fields.get("chanid", 0))
-        if event == "begin":
+        if event == "accepted":
+            self.account = dict(user_type=int(fields.get("usertype", 1)),
+                                user_rights=int(fields.get("userrights", 0)),
+                                username=fields.get("username", ""))
+        elif event == "serverupdate":
+            for key, alias in (("servername", "szServerName"), ("motd", "szMOTD"),
+                               ("maxusers", "nMaxUsers"), ("usertimeout", "nUserTimeout")):
+                if key in fields:
+                    self.server[alias] = fields[key]
+        elif event == "useraccount":
+            return event, dict(username=fields.get("username", ""), note=fields.get("note", ""),
+                               user_type=int(fields["usertype"]), user_rights=int(fields["userrights"]))
+        elif event == "userbanned":
+            return event, dict(username=fields.get("username", ""), nickname=fields.get("nickname", ""),
+                               ip_address=fields.get("ipaddr", ""), channel_path=fields.get("channel", ""),
+                               ban_types=int(fields.get("type", 0)), ban_time=fields.get("bantime", ""))
+        elif event == "stats":
+            keys = dict(totalrx="bytes_rx", totaltx="bytes_tx", voicerx="voice_bytes_rx",
+                        voicetx="voice_bytes_tx", usersserved="users_served", userspeak="users_peak")
+            return event, {alias: int(fields[k]) for k, alias in keys.items() if k in fields}
+        elif event == "begin":
             self._block_id = int(fields["id"])
         elif event == "end":
             self._pending.pop(self._block_id, None)
             self._block_id = None
         elif event == "fileaccepted" and self._block_id in self._pending:
             params = self._pending.pop(self._block_id)
-            size = self._request(op="transfer", id=int(fields["transferid"]), **params)
-            return "file_complete", dict(command_id=self._block_id, size=size)
+            try:
+                self._request(op="transfer", id=int(fields["transferid"]), **params)
+            except TransportError:
+                return "transfer_failed", {"command_id": self._block_id}
+            self._transfer = self._block_id, params
         elif event == "addfile":
             fid = int(fields["fileid"])
             self._files[cid, fid] = dict(file_id=fid, channel_id=cid, name=fields["filename"],
                                          size=int(fields["filesize"]), username=fields.get("owner", ""),
                                          upload_time=fields.get("uploadtime", ""))
+            return event, dict(self._files[cid, fid])
         elif event == "removefile":
             for f in self.channel_files(cid):
                 if f["name"] == fields["filename"]:
                     del self._files[cid, f["file_id"]]
+                    return event, f
         elif event in ("addchannel", "updatechannel"):
             channel = self._channels.setdefault(cid, dict(channel_id=cid, name="", parent_id=0))
-            channel["name"] = fields.get("channel", channel["name"])
+            channel["name"] = fields.get("name", fields.get("channel", channel["name"]))
             channel["parent_id"] = int(fields.get("parentid", channel["parent_id"]))
+            for key in ("topic", "audiocodec"):
+                if key in fields:
+                    channel[key] = fields[key]
+            for key, alias in (("type", "channel_type"), ("maxusers", "max_users"),
+                               ("diskquota", "disk_quota")):
+                if key in fields:
+                    channel[alias] = int(fields[key])
+            if "audiocodec" in fields:
+                channel["voice_samples"] = frame.get("voice_samples", 0)
+            channel["permanent"] = bool(channel.get("channel_type", 0) & 1)
+            for key in ("operators", "voiceusers", "videousers", "desktopusers", "mediafileusers", "chanmsgusers"):
+                # Full channel snapshots omit empty transmission lists.
+                if key in fields or "audiocodec" in fields:
+                    value = fields.get(key, "[]")
+                    channel[key] = tuple(int(i) for i in value.strip("[]").split(",") if i.strip())
             if "protected" in fields:
                 channel["has_password"] = fields["protected"] == "1"
         elif event == "removechannel":
@@ -245,14 +299,25 @@ class IndependentSession:
                     user[key] = fields[key]
             if "chanid" in fields:
                 user["channel_id"] = cid
+            for key, alias in (("ipaddr", "ip_address"), ("clientname", "client_name"), ("version", "version")):
+                if key in fields:
+                    user[alias] = fields[key]
+            if "sublocal" in fields:
+                user["local_subscriptions"] = int(fields["sublocal"])
+            if "usertype" in fields:
+                user["user_type"] = int(fields["usertype"])
             if "statusmode" in fields:
                 user["status_mode"] = int(fields["statusmode"])
             if "statusmsg" in fields:
                 user["status_message"] = fields["statusmsg"]
         elif event == "loggedout":
-            self._users.pop(uid, None)
-        elif event == "removeuser" and uid in self._users:
+            return event, self._users.pop(uid, {"user_id": uid})
+        elif event == "removeuser" and uid not in self._users:
+            return event, dict(user_id=uid, channel_id=cid)
+        elif event == "removeuser":
+            previous = dict(self._users[uid])
             self._users[uid]["channel_id"] = 0
+            return event, previous
         elif event in ("joined", "left", "kicked"):
             self.channel_id = cid if event == "joined" else 0
             if self.user_id in self._users:

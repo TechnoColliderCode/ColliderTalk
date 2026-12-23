@@ -14,16 +14,18 @@ import sys
 import os
 from collections import OrderedDict
 
-_LOG_DIR = os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'ColliderTalk')
-try:
-    os.makedirs(_LOG_DIR, exist_ok=True)
-except Exception:
-    pass
-DEBUG_LOG = os.path.join(_LOG_DIR, 'monitor_debug.log')
+if __package__:
+    from .config import DATA_DIR
+else:
+    from config import DATA_DIR
+
+DEBUG_LOG = os.path.join(DATA_DIR, 'monitor_debug.log')
 
 
 def _dbg(msg):
-    '''Write to debug log file.'''
+    '''Opt-in diagnostics. Keep command contents and credentials out of logs.'''
+    if os.environ.get("COLLIDERTALK_MONITOR_DEBUG") != "1":
+        return
     try:
         with open(DEBUG_LOG, 'a', encoding='utf-8') as f:
             f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
@@ -355,7 +357,7 @@ class TTClient:
 
     def _process_line(self, line):
         '''Parse and dispatch a single protocol line.'''
-        _dbg(f'RECV: {line[:120]}')
+        _dbg('Received server frame')
 
         if line.lower().startswith('begin'):
             self._in_block = True
@@ -438,7 +440,7 @@ class TTClient:
 
         _dbg(f'Total channels now: {len(self.channels)}')
         if found_error:
-            _dbg(f'ERROR in block: {found_error}')
+            _dbg('Server returned an error')
             self.state = self.STATE_LOGIN_ERROR
             self._emit('_error_', {'name': self.name, 'error': found_error})
             self._handle_disconnect()
@@ -473,7 +475,7 @@ class TTClient:
     def _send_status(self):
         '''Send status mode and message after login.'''
         cmd = f'changestatus statusmode={self.statusmode} statusmsg="{self.statusmsg}"'
-        _dbg(f'SEND STATUS: {cmd}')
+        _dbg('Sending status')
         self._send(cmd)
 
     def _try_auto_join(self):
@@ -514,7 +516,7 @@ class TTClient:
                 self._channel_id = cid
                 pw = f' password="{self.chanpassword}"' if self.chanpassword else ''
                 cmd = f'join chanid={cid}{pw}'
-                _dbg(f'JOINING: {cmd}')
+                _dbg('Joining channel')
                 self._send(cmd)
                 self._emit('_debug_', {'name': self.name, 'message': f'>>> JOINED: {cmd}'})
                 return
