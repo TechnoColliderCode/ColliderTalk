@@ -67,6 +67,10 @@ A separate one-time comparison used a stock SDK peer with a virtual output devic
 - File registration runs on the control connection. A separate worker exchanges bytes with the same peer. Downloads require a new local path. The worker checks for session closure before creating a file or sending more upload data.
 - To verify a packaged build, run `tests/smoke_independent.ps1` from PowerShell with the build environment active. It checks the packaged DLL hash, native imports and Python archive before starting the preview offscreen with a temporary profile. It does not install software or launch the regular client.
 
+## Media bot development
+
+The [source-only voice playback adapter](../../backend/media_bot/voice_playback.py) accepts the existing player's FFmpeg stereo PCM, mixes it to mono, and sends paced packets on a dedicated independent voice session. The loopback test uses a generated one-second WAV file and verifies that leaving the channel blocks queued audio. This exercises the voice path only. The media bot runtime, remote commands, media stream protocol, and user controls are still outside the preview.
+
 ## Requirements before switching the application
 
 The existing bindings declare 153 native function references. A replacement needs to cover the behavior actually used by the application and media bot. The experimental ABI cannot satisfy the existing ctypes bindings. Preserve the current UI and establish equivalent events for the Windows message loop, the worker queue and reconnect flow before switching providers.

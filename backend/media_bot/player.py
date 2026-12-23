@@ -1,7 +1,7 @@
 """PCM audio player for the media bot.
 
 Decodes a track with ffmpeg to 48 kHz stereo 16-bit PCM and injects 20 ms
-frames straight into the TeamTalk audio mixer with TT_InsertAudioBlock.
+frames into the selected PCM sink or the regular TeamTalk audio mixer.
 No virtual audio cable (VAC / VB-Cable) is needed.
 """
 
@@ -17,12 +17,6 @@ import numpy as np
 
 import config
 from screen_recorder import find_ffmpeg
-
-try:
-    from TeamTalk5 import AudioBlock, _InsertAudioBlock
-except Exception:  # pragma: no cover - only when the SDK DLL is missing
-    AudioBlock = None
-    _InsertAudioBlock = None
 
 SAMPLE_RATE = 48000
 CHANNELS = 2
@@ -41,7 +35,15 @@ CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
 class AudioPlayer:
-    def __init__(self, get_tt=None, log=None, inject=None):
+    def __init__(self, get_tt=None, log=None, inject=None, pcm_sink=None):
+        self._pcm_sink = pcm_sink
+        self._block_type = self._insert = None
+        if pcm_sink is None:
+            try:
+                from TeamTalk5 import AudioBlock, _InsertAudioBlock
+                self._block_type, self._insert = AudioBlock, _InsertAudioBlock
+            except (ImportError, OSError):
+                pass
         self._get_tt = get_tt
         self._inject = inject
         self._log = log or (lambda msg: None)
@@ -275,8 +277,8 @@ class AudioPlayer:
                 pcm = samples.tobytes()
                 raw_buf = ctypes.create_string_buffer(pcm, len(pcm))
                 block = None
-                if AudioBlock is not None:
-                    block = AudioBlock()
+                if self._block_type is not None:
+                    block = self._block_type()
                     block.nStreamID = stream_id
                     block.nSampleRate = SAMPLE_RATE
                     block.nChannels = CHANNELS
@@ -362,14 +364,17 @@ class AudioPlayer:
         its queued audio). One 20 ms silent frame closes the old stream
         cleanly so stop, pause, seek and track changes are immediate.
         """
-        if AudioBlock is None:
+        if self._pcm_sink is not None:
+            self._pcm_sink.clear()
+            return
+        if self._block_type is None:
             return
         try:
             self._stream_id = (self._stream_id + 1) or 1
             stream_id = self._stream_id
             pcm = b"\x00" * FRAME_BYTES
             raw_buf = ctypes.create_string_buffer(pcm, len(pcm))
-            block = AudioBlock()
+            block = self._block_type()
             block.nStreamID = stream_id
             block.nSampleRate = SAMPLE_RATE
             block.nChannels = CHANNELS
@@ -379,9 +384,9 @@ class AudioPlayer:
             block.uStreamTypes = STREAMTYPE_VOICE
             self._do_inject(block, raw_buf)
             tt = self._get_tt() if self._get_tt else None
-            if self._inject is None and tt is not None and _InsertAudioBlock is not None:
+            if self._inject is None and tt is not None and self._insert is not None:
                 try:
-                    _InsertAudioBlock(tt._tt, None)
+                    self._insert(tt._tt, None)
                 except Exception:
                     pass
         except Exception:
@@ -464,12 +469,14 @@ class AudioPlayer:
         return cmd
 
     def _do_inject(self, block, raw_buf):
+        if self._pcm_sink is not None:
+            return self._pcm_sink.offer(raw_buf.raw)
         if self._inject is not None:
             return bool(self._inject(block))
         tt = self._get_tt() if self._get_tt else None
-        if tt is None or _InsertAudioBlock is None:
+        if tt is None or self._insert is None:
             return False
-        return bool(_InsertAudioBlock(tt._tt, ctypes.byref(block)))
+        return bool(self._insert(tt._tt, ctypes.byref(block)))
 
     @staticmethod
     def _ffmpeg_error_line(err_file):
@@ -546,8 +553,8 @@ class AudioPlayer:
                 samples = np.clip(samples, -32768, 32767).astype("<i2")
                 pcm = samples.tobytes()
                 raw_buf = ctypes.create_string_buffer(pcm, len(pcm))
-                if AudioBlock is not None:
-                    block = AudioBlock()
+                if self._block_type is not None:
+                    block = self._block_type()
                     block.nStreamID = stream_id
                     block.nSampleRate = SAMPLE_RATE
                     block.nChannels = CHANNELS

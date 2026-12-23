@@ -246,6 +246,45 @@ class Interop(unittest.TestCase):
                     crossings = sum(x < 0 <= y for x,y in zip(pcm, pcm[1:]))
                     self.assertAlmostEqual(crossings * 48000 / samples, 500, delta=110)
 
+    def test_media_bot_pcm(self):
+        import wave
+        from media_bot.voice_playback import VoicePlayback
+        sender = self.login("Bot")
+        peer = self.login("Listener")
+        self.wait(sender, "adduser")
+        bridge = VoicePlayback(sender)
+        self.addCleanup(bridge.player.stop)
+        errors = []
+        bridge.player.on_error = lambda track, error: errors.append(error)
+        source = self.temp / "synthetic.wav"
+        import numpy as np
+        with wave.open(str(source), "wb") as audio:
+            audio.setparams((1, 2, 48000, 0, "NONE", ""))
+            tone = np.sin(np.arange(48000) * math.tau / 96) * 9000
+            audio.writeframes(tone.astype("<i2").tobytes())
+        bridge.player.play({"url": str(source), "duration": 1})
+        frames = []
+        deadline = time.monotonic() + 6
+        while len(frames) < 25 and time.monotonic() < deadline and not errors:
+            sender.poll()
+            bridge.pump()
+            packet = peer.receive_voice()
+            if packet:
+                frames.append(packet["pcm"])
+        self.assertFalse(errors, errors)
+        self.assertEqual(len(frames), 25)
+        self.assertGreater(max(frames[5]), 1000)
+        bridge.player.stop()
+        self.assertFalse(bridge.pump())
+        self.assertTrue(bridge.offer(bytes(3840)))
+        self.assertTrue(bridge.offer(bytes(3840)))
+        sender.leave_channel()
+        self.wait(sender, "left")
+        with self.assertRaisesRegex(RuntimeError, "supported voice room"):
+            bridge.pump()
+        self.assertFalse(bridge.offer(bytes(3840)))
+        self.assertNotIn("TeamTalk5", sys.modules)
+
     def test_manage_channel(self):
         client = self.enterContext(IndependentSession(DLL))
         client.connect("127.0.0.1", self.port, encrypted=False)
