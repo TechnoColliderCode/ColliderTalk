@@ -10,6 +10,7 @@ class Relay:
     def __init__(self, context, server_port):
         self.context = context
         self.delay = 0
+        self.turn_delay = 0
         self.server_port = server_port
         self.listener = socket.socket()
         self.listener.bind(("127.0.0.1", 0))
@@ -46,12 +47,17 @@ class Relay:
                 with context.wrap_socket(sock, server_side=True) as secure, socket.create_connection(
                         ("127.0.0.1", self.server_port), timeout=2) as server:
                     self.established += 1
+                    previous = None
                     while not self.closed.is_set():
                         readable = [secure] if secure.pending() else select.select([secure, server], [], [], .1)[0]
                         for src in readable:
                             block = src.recv(65536)
                             if not block:
                                 return
+                            # Delay the first block after each direction change, not every TLS record.
+                            if self.turn_delay and src is not previous:
+                                time.sleep(self.turn_delay)
+                            previous = src
                             if self.delay and len(block) >= 8192:
                                 time.sleep(self.delay)
                             (server if src is secure else secure).sendall(block)

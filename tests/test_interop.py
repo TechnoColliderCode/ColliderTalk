@@ -849,7 +849,7 @@ class Interop(unittest.TestCase):
         self.wait(client, "end")
         src = self.temp / "large.bin"
         with src.open("wb") as stream:
-            for i in range(192):
+            for i in range(256):
                 stream.write(bytes([i]) * 65536)
         relay.delay = 0.004
         upload = client.send_file(src)
@@ -868,6 +868,7 @@ class Interop(unittest.TestCase):
         self.wait(client, "updateuser")
         # The server may process socket close after the control connection's
         # next command. Simulate another manual selection only on confirmed 3009.
+        relay.turn_delay = .12
         for attempt in range(4):
             self.assertFalse(client.channel_files())
             command = client.send_file(src)
@@ -893,6 +894,7 @@ class Interop(unittest.TestCase):
             self.wait(client, "addfile")
         fid = client.channel_files()[0]["file_id"]
         dst = self.temp / "copy.bin"
+        relay.turn_delay = 0
         relay.delay = 0.004
         command = client.recv_file(fid, dst)
         progress = self.wait(client, "transfer_progress")
@@ -905,9 +907,13 @@ class Interop(unittest.TestCase):
         self.assertFalse(dst.exists())
         self.assertFalse(list(self.temp.glob(".collidertalk-*")))
         relay.delay = 0
+        relay.turn_delay = .12
         client.change_nickname("Retry")
         self.wait(client, "updateuser")
         client.recv_file(fid, dst)
+        self.wait(client, "transfer_progress")
+        client.send_channel_message("Chat during delayed transfer")
+        self.assertEqual(self.wait(client, "text_message")["message"], "Chat during delayed transfer")
         self.wait(client, "file_complete")
         import filecmp
         self.assertTrue(filecmp.cmp(src, dst, shallow=False))
