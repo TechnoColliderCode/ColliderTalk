@@ -179,7 +179,8 @@ class Interop(unittest.TestCase):
         root = peer.channel_id
         for rate, channels, frame, bitrate in [
                 (48000, 1, n, 48000) for n in (480, 960, 1920, 2880)
-        ] + [(48000, 2, 960, 128000), (16000, 1, 320, 24000), (24000, 2, 960, 64000)]:
+        ] + [(8000, 1, 160, 12000), (12000, 1, 240, 18000),
+             (48000, 2, 960, 128000), (16000, 1, 320, 24000), (24000, 2, 960, 64000)]:
             samples = frame * 48000 // rate
             admin.command("makechannel", name=f"Room{rate}_{channels}_{frame}", parentid=root, type=1,
                           audiocodec=[3,rate,channels,2049,8,0,0,bitrate,1,0,frame,1], maxusers=3)
@@ -211,7 +212,8 @@ class Interop(unittest.TestCase):
         self.wait(sender, "end")
         root = sender.channels()[0]["channel_id"]
         for i, codec in enumerate(([3,48000,2,2049,10,1,0,64000,1,0,960,2],
-                                   [1,1,6,2,0], [2,2,7,0,0,0,3,1])):
+                                   [3,48000,1,2049,8,0,0,48000,1,0,480,6],
+                                   [1,0,6,1,0], [1,1,6,2,0], [2,2,7,0,0,0,3,1])):
             with self.subTest(codec=codec):
                 sender.command("makechannel", name=f"Reference{i}", parentid=root, type=1,
                                audiocodec=codec, maxusers=3)
@@ -826,6 +828,60 @@ class Interop(unittest.TestCase):
         self.assertIn("number", error)
         self.assertFalse(client.channels())
         self.assertFalse(client.my_channel())
+
+    def test_private_and_broadcast_permissions(self):
+        admin = self.enterContext(IndependentSession(DLL))
+        admin.connect("127.0.0.1", self.port, encrypted=False)
+        admin.do_login("Manager", "manager", self.password)
+        self.wait(admin, "end")
+        a, b = self.login("Alice"), self.login("Bob")
+        a.send_broadcast_message("denied")
+        self.assertIn("number", self.wait(a, "error"))
+        self.wait(a, "end")
+        private = "private " + "\u03bb" * 550
+        admin.send_user_message(private, a.user_id)
+        admin.send_broadcast_message("marker")
+        parts = []
+        for _ in range(5):
+            msg = self.wait(a, "text_message")
+            self.assertEqual((1, admin.user_id), (msg["msg_type"], msg["from_user_id"]))
+            parts.append(msg["message"])
+            if not msg["more"]:
+                break
+        self.assertEqual(private, "".join(parts))
+        for recipient in (a, b):
+            msg = self.wait(recipient, "text_message")
+            self.assertEqual((3, "marker"), (msg["msg_type"], msg["message"]))
+
+    def test_account_lifecycle_and_permissions(self):
+        admin = self.enterContext(IndependentSession(DLL))
+        admin.connect("127.0.0.1", self.port, encrypted=False)
+        admin.do_login("Manager", "manager", self.password)
+        self.wait(admin, "end")
+        guest = self.login("Guest")
+        password = secrets.token_hex(16)
+        for client in (guest, admin):
+            client.command("newaccount", username="limited", password=password, usertype=1, userrights=0)
+            if client is guest:
+                self.assertIn("number", self.wait(client, "error"))
+            self.wait(client, "end")
+        limited = self.enterContext(IndependentSession(DLL))
+        limited.connect("127.0.0.1", self.port, encrypted=False)
+        limited.do_login("Limited", "limited", password)
+        self.wait(limited, "end")
+        self.assertEqual(0, limited.account["user_rights"])
+        limited.command("listaccounts", index=0, count=100)
+        self.assertIn("number", self.wait(limited, "error"))
+        self.wait(limited, "end")
+        limited.send_user_message("denied", guest.user_id)
+        self.assertIn("number", self.wait(limited, "error"))
+        limited.close()
+        admin.command("delaccount", username="limited")
+        self.wait(admin, "end")
+        retry = self.enterContext(IndependentSession(DLL))
+        retry.connect("127.0.0.1", self.port, encrypted=False)
+        retry.do_login("Limited", "limited", password)
+        self.assertIn("number", self.wait(retry, "error"))
 
     def test_presence_and_multi_part_text(self):
         a = self.login("Alice")
