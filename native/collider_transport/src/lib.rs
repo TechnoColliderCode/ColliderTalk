@@ -273,6 +273,14 @@ impl Connection {
                     self.voice_channels.remove(&cid);
                 }
             }
+            Some("removeuser" | "loggedout") => {
+                if let (Some(voice), Some(uid)) = (
+                    self.voice.as_mut(),
+                    fields["userid"].as_str().and_then(|s| s.parse().ok()),
+                ) {
+                    voice.forget_user(uid);
+                }
+            }
             Some("removechannel") => {
                 self.voice_channels.remove(&cid);
             }

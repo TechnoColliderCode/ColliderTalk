@@ -323,6 +323,9 @@ class IndependentClient:
                 for state in (mix.frames, mix.sequence, mix.levels, mix.stereo):
                     state.pop(uid, None)
             elif name == "removeuser":
+                self.audio.mixer.frames.pop(uid, None)
+                self.audio.mixer.sequence.pop(uid, None)
+                self._talking.pop(uid, None)
                 if uid in self._users:
                     self._users[uid]["channel_id"] = 0
             else:
@@ -674,7 +677,7 @@ class IndependentClient:
 
     def update_server(self, props):
         return self._command("updateserver", servername=props["szServerName"],
-                             motd=props["szMOTD"], maxusers=int(props["nMaxUsers"]))
+                             motdraw=props["szMOTD"], maxusers=int(props["nMaxUsers"]))
 
     def _avatar_peer(self, uid):
         name = self._users.get(uid, {}).get("client_name", "").lower()

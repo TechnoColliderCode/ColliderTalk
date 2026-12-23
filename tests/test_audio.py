@@ -70,6 +70,13 @@ class SyntheticAudio(unittest.TestCase):
         mixer.push(dict(user_id=1, sequence=1, pcm=[4000, -2000] * mixer.samples))
         self.assertEqual(mixer.mix()[0].tolist(), [4000, -2000])
 
+    def test_new_stream_resets_queued_audio(self):
+        mixer = Mixer()
+        mixer.push(dict(user_id=1, stream=1, sequence=80, pcm=[5000]*mixer.samples))
+        mixer.push(dict(user_id=1, stream=2, sequence=0, pcm=[1000]*mixer.samples))
+        self.assertEqual(mixer.mix()[0].tolist(), [1000, 1000])
+        self.assertFalse(mixer.mix().any())
+
     def test_gap_duplicate_wrap_and_mix(self):
         mixer = Mixer()
         mixer.samples = 480

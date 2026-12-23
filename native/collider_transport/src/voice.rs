@@ -153,13 +153,19 @@ enum VoiceDecoder {
     Speex(Box<speex::Codec>),
 }
 
+struct StreamDecoder {
+    stream: u8,
+    last: Option<(u16, Instant)>,
+    codec: VoiceDecoder,
+}
+
 pub struct Voice {
     socket: UdpSocket,
     uid: u16,
     clock: Instant,
     sequence: u16,
     encoder: Option<(Profile, VoiceEncoder)>,
-    decoders: HashMap<u16, (u8, VoiceDecoder)>,
+    decoders: HashMap<u16, StreamDecoder>,
 }
 
 fn header(kind: u8, uid: u16, channel: u16, timestamp: u32) -> Vec<u8> {
@@ -207,6 +213,10 @@ impl Voice {
             encoder: None,
             decoders: HashMap::new(),
         })
+    }
+
+    pub fn forget_user(&mut self, uid: u16) {
+        self.decoders.remove(&uid);
     }
 
     pub fn reset(&mut self) {
@@ -276,11 +286,25 @@ impl Voice {
         }
         let stream = packet[n - 3];
         let sequence = u16::from_le_bytes([packet[n - 2], packet[n - 1]]);
-        if self.decoders.get(&uid).map(|v| v.0) != Some(stream) {
-            let decoder = profile.decoder()?;
-            self.decoders.insert(uid, (stream, decoder));
+        if self.decoders.get(&uid).map(|v| v.stream) != Some(stream) {
+            self.decoders.insert(
+                uid,
+                StreamDecoder {
+                    stream,
+                    last: None,
+                    codec: profile.decoder()?,
+                },
+            );
         }
-        let decoder = &mut self.decoders.get_mut(&uid).unwrap().1;
+        let state = self.decoders.get_mut(&uid).unwrap();
+        // Late or duplicate packets must not advance the stateful decoder.
+        if let Some((last, received)) = state.last {
+            let delta = sequence.wrapping_sub(last);
+            if received.elapsed() < Duration::from_millis(500) && !(1..32768).contains(&delta) {
+                return Ok(Value::Null);
+            }
+        }
+        let decoder = &mut state.codec;
         let mut pcm = vec![0i16; profile.samples() * profile.channels() as usize];
         let payload = &packet[10..10 + len];
         let valid = match decoder {
@@ -292,8 +316,9 @@ impl Voice {
         if !valid {
             return Ok(Value::Null);
         }
+        state.last = Some((sequence, Instant::now()));
         let count = pcm.len();
-        Ok(json!({"user_id":uid,"sequence":sequence,"pcm":&pcm[..count]}))
+        Ok(json!({"user_id":uid,"stream":stream,"sequence":sequence,"pcm":&pcm[..count]}))
     }
 }
 

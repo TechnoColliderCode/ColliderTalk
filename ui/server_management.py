@@ -375,7 +375,7 @@ class ServerSettingsDialog(QDialog):
             props = self.server_page.main_window.client.get_server_properties()
             if props:
                 self.info_name.setText(props.get("szServerName", ""))
-                self.info_motd.setText(props.get("szMOTD", ""))
+                self.info_motd.setText(props.get("szMOTDRaw", props.get("szMOTD", "")) if self.independent else props.get("szMOTD", ""))
                 self.info_max_users.setText(str(props.get("nMaxUsers", 0)))
         except Exception:
             pass

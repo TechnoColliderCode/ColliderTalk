@@ -61,7 +61,13 @@ class Mixer:
         uid = packet["user_id"]
         seq = packet["sequence"]
         now = time.monotonic()
-        previous, last = self.sequence.get(uid, (None, 0))
+        if len(packet["pcm"]) not in (self.samples, self.samples * 2):
+            return
+        stream = packet.get("stream")
+        previous, last, old_stream = self.sequence.get(uid, (None, 0, None))
+        if old_stream != stream:
+            self.frames.pop(uid, None)
+            previous = None
         if previous is not None and now - last < 0.5:
             delta = (seq - previous) & 65535
             if not 0 < delta < 32768:
@@ -69,8 +75,8 @@ class Mixer:
             if delta in (2, 3):
                 for _ in range(delta - 1):
                     self.frames[uid].append(np.zeros(self.samples, dtype=np.float32))
-        self.sequence[uid] = seq, now
-        if uid not in self.muted and len(packet["pcm"]) in (self.samples, self.samples * 2):
+        self.sequence[uid] = seq, now, stream
+        if uid not in self.muted:
             self.frames[uid].append(np.asarray(packet["pcm"], dtype=np.float32))
 
     def mix(self):

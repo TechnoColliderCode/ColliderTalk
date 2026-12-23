@@ -441,6 +441,7 @@ class Interop(unittest.TestCase):
         until(lambda: any(e.get("message") == "User account removed temporary" for e in events))
         client.update_server(dict(szServerName="Local", szMOTD="Local test", nMaxUsers=30))
         until(lambda: client.get_server_properties().get("szServerName") == "Local")
+        self.assertEqual(client.get_server_properties()["szMOTD"], "Local test")
         client.doSaveConfig()
         until(lambda: any(e.get("message") == "Server configuration saved" for e in events))
         client.begin_query_server_stats()
@@ -1181,6 +1182,110 @@ class Interop(unittest.TestCase):
         client.delete_file(file["file_id"])
         self.wait(client, "removefile")
         self.assertFalse(client.channel_files())
+
+    def test_saved_configuration_and_mixed_traffic_after_restart(self):
+        from independent_audio import Mixer
+        admin = self.enterContext(IndependentSession(DLL))
+        admin.connect("127.0.0.1", self.port, encrypted=False)
+        admin.do_login("Manager", "manager", self.password)
+        self.wait(admin, "end")
+        admin.command("updateserver", servername="Saved local", motdraw="After restart", maxusers=27)
+        self.wait(admin, "end")
+        root = admin.channels()[0]["channel_id"]
+        admin.command("makechannel", name="Persistent", parentid=root, type=1, topic="Saved topic",
+                      audiocodec=[3,48000,1,2048,10,1,0,32000,1,0,1920,1], maxusers=8)
+        self.wait(admin, "end")
+        admin.command("saveconfig")
+        self.wait(admin, "ok")
+        self.wait(admin, "end")
+        admin.close()
+        for epoch in range(2):
+            with self.subTest(epoch=epoch):
+                if epoch:
+                    self.stop_server()
+                    self.server = subprocess.Popen(self.server.args, cwd=self.temp, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+                    deadline = time.monotonic() + 5
+                    while True:
+                        try:
+                            with socket.create_connection(("127.0.0.1", self.port), timeout=.2):
+                                break
+                        except OSError:
+                            if time.monotonic() > deadline:
+                                raise
+                            time.sleep(.05)
+                sender = self.login("Sender")
+                self.assertEqual(sender.server["szServerName"], "Saved local")
+                self.assertEqual(sender.server["szMOTD"], "After restart")
+                self.assertEqual(sender.server["nMaxUsers"], 27)
+                self.assertTrue(any(c.get("topic") == "Saved topic" for c in sender.channels()))
+                receiver = self.enterContext(IndependentSession(DLL))
+                receiver.connect("127.0.0.1", self.port, encrypted=False)
+                relay = self.enterContext(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                relay.bind(("127.0.0.1", 0))
+                relay.settimeout(2)
+                server = ("127.0.0.1", self.port)
+                route = []
+                def hello():
+                    request, address = relay.recvfrom(128)
+                    route.append(address)
+                    relay.sendto(request, server)
+                    relay.sendto(relay.recv(128), address)
+                handshake = threading.Thread(target=hello, daemon=True)
+                handshake.start()
+                receiver.open_voice(relay.getsockname()[1])
+                handshake.join(3)
+                receiver.do_login("Receiver", "tester", self.password)
+                self.wait(receiver, "end")
+                receiver.join_channel_by_path("/")
+                self.wait(receiver, "joined")
+                self.wait(receiver, "end")
+                self.wait(sender, "adduser")
+                mixer = Mixer()
+                tone = [int(8000 * math.sin(math.tau * i / 96)) for i in range(mixer.samples)]
+                start = time.monotonic()
+                previous = None
+                received = []
+                packet_count = 500 if os.getenv("COLLIDER_STRESS") == "1" else 100
+                for n in range(packet_count):
+                    time.sleep(max(0, start + n * .04 - time.monotonic()))
+                    sender.send_voice(tone)
+                    packet = relay.recv(2048)
+                    if n % 10 == 0:
+                        message = f"epoch {epoch} message {n}"
+                        sender.send_channel_message(message)
+                        self.assertEqual(self.wait(receiver, "text_message")["message"], message)
+                    if n % 20 == 5:
+                        continue  # dropped
+                    if n % 20 == 10:
+                        previous = packet
+                        continue  # hold until the following packet
+                    batch = [packet]
+                    if previous:
+                        batch.append(previous)
+                        previous = None
+                    if n % 20 == 14:
+                        batch.append(packet)
+                    for i, raw in enumerate(batch):
+                        relay.sendto(raw, route[0])
+                        frame = receiver.receive_voice()
+                        if i:
+                            self.assertIsNone(frame)
+                            continue
+                        deadline = time.monotonic() + .2
+                        while not frame and time.monotonic() < deadline:
+                            time.sleep(.001)
+                            frame = receiver.receive_voice()
+                        self.assertIsNotNone(frame)
+                        received.append(frame["sequence"])
+                        mixer.push(frame)
+                    if n % 20 in (6, 11):
+                        self.assertFalse(mixer.mix().any())
+                    self.assertGreater(mixer.mix().max(), 500)
+                self.assertEqual(received, [n for n in range(packet_count) if n % 20 not in (5, 10)])
+                receiver.close()
+                sender.close()
+                relay.close()
 
     def test_two_way_opus_without_devices(self):
         a = self.login("Ada")

@@ -256,10 +256,10 @@ class IndependentSession:
                                 user_rights=int(fields.get("userrights", 0)),
                                 username=fields.get("username", ""))
         elif event == "serverupdate":
-            for key, alias in (("servername", "szServerName"), ("motd", "szMOTD"),
+            for key, alias in (("servername", "szServerName"), ("motd", "szMOTD"), ("motdraw", "szMOTDRaw"),
                                ("maxusers", "nMaxUsers"), ("usertimeout", "nUserTimeout")):
                 if key in fields:
-                    self.server[alias] = fields[key]
+                    self.server[alias] = int(fields[key]) if key in ("maxusers", "usertimeout") else fields[key]
         elif event == "useraccount":
             return event, dict(username=fields.get("username", ""), note=fields.get("note", ""),
                                user_type=int(fields["usertype"]), user_rights=int(fields["userrights"]))
