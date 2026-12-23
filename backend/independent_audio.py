@@ -25,8 +25,13 @@ def sound_devices():
 def _device(kind, selected):
     inputs = kind == "input"
     devices = QMediaDevices.audioInputs() if inputs else QMediaDevices.audioOutputs()
-    default = QMediaDevices.defaultAudioInput() if inputs else QMediaDevices.defaultAudioOutput()
-    dev = next((d for d in devices if bytes(d.id()).hex() == selected), default)
+    if selected in (None, "", 0, "0", -1, "-1"):
+        dev = QMediaDevices.defaultAudioInput() if inputs else QMediaDevices.defaultAudioOutput()
+    else:
+        dev = next((d for d in devices if bytes(d.id()).hex() == selected), None)
+        if dev is None:
+            name = "microphone" if inputs else "output device"
+            raise RuntimeError(f"Selected {name} unavailable. Choose a device in Sound settings.")
     fmt = QAudioFormat()
     fmt.setSampleRate(RATE)
     fmt.setSampleFormat(QAudioFormat.SampleFormat.Int16)
@@ -88,9 +93,10 @@ class Mixer:
 class Audio(QObject):
     """All Qt objects live on the GUI thread. The worker owns the sockets."""
 
-    def __init__(self, transmit, notice):
+    def __init__(self, transmit, notice, input_failed=None):
         super().__init__()
         self.transmit, self.notice = transmit, notice
+        self.input_failed = input_failed
         self.mixer = Mixer()
         self.changer = VoiceChanger(channels=1)
         self.source = self.sink = self.recording = None
@@ -98,7 +104,7 @@ class Audio(QObject):
         self.enabled = self.active = self.deaf = self.activation = False
         self.threshold, self.gain = 0.05, 1.0
         self.capture = bytearray()
-        self.output_failed = False
+        self.retry_at = 0.0
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.setInterval(SAMPLES * 1000 // RATE)
@@ -107,19 +113,44 @@ class Audio(QObject):
     def configure(self, input_id, output_id):
         self.input_id, self.output_id = input_id, output_id
         self._stop_devices()
-        self.output_failed = False
+        self.retry_at = 0.0
         return self.mic(self.enabled)
 
     def _stop_devices(self):
         self.mic(False, remember=False)
-        if self.sink:
-            self.sink.stop()
-            self.sink.deleteLater()
-            self.sink = None
+        self._stop_output()
+
+    def _stop_output(self):
+        sink, self.sink = self.sink, None
+        self.writer = None
+        if sink:
+            sink.stop()
+            sink.deleteLater()
+
+    def _output_failure(self, message):
+        self._stop_output()
+        if not self.retry_at:
+            self.notice(message)
+        self.retry_at = time.monotonic() + 2
+
+    def _state_changed(self, state):
+        if state.name != "StoppedState":
+            return
+        device = self.sender()
+        if device is not None and device is self.source:
+            self._input_failure("Microphone stopped. Check Sound settings and unmute to retry.")
+        elif device is not None and device is self.sink:
+            self._output_failure("Playback stopped. Retrying when audio arrives.")
+
+    def _input_failure(self, message):
+        self.mic(False)
+        if self.input_failed:
+            self.input_failed()
+        self.notice(message)
 
     def joined(self, active, samples=SAMPLES):
         self.active = active
-        self.output_failed = False
+        self.retry_at = 0.0
         self._stop_devices()
         self.mixer.frames.clear()
         self.mixer.sequence.clear()
@@ -137,9 +168,10 @@ class Audio(QObject):
             self.enabled = bool(enabled)
         if not enabled or not self.active or self.deaf:
             if self.source:
-                self.source.stop()
-                self.source.deleteLater()
-                self.source = None
+                source, self.source = self.source, None
+                self.reader = None
+                source.stop()
+                source.deleteLater()
             self.capture.clear()
             return True
         if self.source:
@@ -151,17 +183,24 @@ class Audio(QObject):
             self.reader = self.source.start()
             if not self.reader:
                 raise RuntimeError("Unable to open microphone")
+            self.source.stateChanged.connect(self._state_changed)
             self.reader.readyRead.connect(self.read_input)
             return True
         except RuntimeError as exc:
-            self.mic(False)
-            self.notice(str(exc))
+            self._input_failure(str(exc))
             return False
 
     def read_input(self):
         if not self.source or not self.enabled or self.deaf:
             return
-        self.capture.extend(bytes(self.reader.readAll()))
+        try:
+            raw = bytes(self.reader.readAll())
+        except RuntimeError as exc:
+            self._input_failure(str(exc))
+            return
+        if not self.source:
+            return
+        self.capture.extend(raw)
         count = self.mixer.samples * self.channels * 2
         while len(self.capture) >= count:
             data = bytes(self.capture[:count])
@@ -182,23 +221,25 @@ class Audio(QObject):
             except OSError:
                 self.stop_recording()
                 self.notice("Recording stopped because the audio file could not be written.")
-        if self.deaf or self.output_failed:
+        if self.deaf or time.monotonic() < self.retry_at:
             return
-        if not self.sink:
-            try:
+        try:
+            if not self.sink:
                 dev, fmt = _device("output", self.output_id)
                 self.sink = QAudioSink(dev, fmt, self)
                 self.sink.setBufferSize(4 * self.mixer.samples * fmt.channelCount() * 2)
                 self.writer = self.sink.start()
                 if not self.writer:
                     raise RuntimeError("Unable to open speakers")
-            except RuntimeError as exc:
-                self.output_failed = True
-                self.notice(str(exc))
-                return
-        data = pcm16(stereo if self.sink.format().channelCount() == 2 else stereo.mean(axis=1))
-        if self.sink.bytesFree() >= len(data):
-            self.writer.write(data)
+                self.sink.stateChanged.connect(self._state_changed)
+            data = pcm16(stereo if self.sink.format().channelCount() == 2 else stereo.mean(axis=1))
+            if self.sink.bytesFree() >= len(data):
+                written = self.writer.write(data)
+                if written != len(data):
+                    raise RuntimeError("Audio output write failed")
+                self.retry_at = 0.0
+        except RuntimeError as exc:
+            self._output_failure(str(exc))
 
     def start_recording(self, path):
         if self.recording or not self.active:

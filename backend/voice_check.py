@@ -24,6 +24,7 @@ def run(app, window_type):
     independent_audio._device = lambda *args: (None, SimpleNamespace(channelCount=lambda: 1))
     reader = SimpleNamespace(readyRead=SimpleNamespace(connect=lambda slot: None))
     independent_audio.QAudioSource = lambda *args: SimpleNamespace(
+        stateChanged=SimpleNamespace(connect=lambda slot: None),
         start=lambda: reader, stop=lambda: None, deleteLater=lambda: None)
     window = window_type(independent=True)
     window.show()

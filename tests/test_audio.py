@@ -84,6 +84,56 @@ class SyntheticAudio(unittest.TestCase):
         self.assertEqual(mixer.mix()[0].tolist(), [20000, 20000])
         self.assertFalse(mixer.mix().any())
 
+    def test_device_removal_and_recovery(self):
+        from independent_audio import _device
+        from PySide6.QtCore import QObject, Signal
+        from types import SimpleNamespace
+
+        with patch("independent_audio.QMediaDevices") as devices:
+            devices.audioInputs.return_value = []
+            with self.assertRaisesRegex(RuntimeError, "Selected microphone"):
+                _device("input", "deadbeef")
+            devices.defaultAudioInput.assert_not_called()
+
+        class Source(QObject):
+            stateChanged = Signal(object)
+            start = Mock()
+            stop = Mock()
+
+        source, notice, mute = Source(), Mock(), Mock()
+        audio = Audio(Mock(), notice, mute)
+        self.addCleanup(audio.joined, False)
+        fmt = Mock()
+        fmt.channelCount.return_value = 1
+        self.enterContext(patch("independent_audio._device", return_value=(None, fmt)))
+        self.enterContext(patch("independent_audio.QAudioSource", return_value=source))
+        audio.joined(True, 960)
+        self.assertTrue(audio.mic(True))
+        audio.capture.extend(b"partial")
+        source.stateChanged.emit(SimpleNamespace(name="StoppedState"))
+        mute.assert_called_once()
+        self.assertFalse(audio.enabled)
+        self.assertFalse(audio.capture)
+        self.assertIsNone(audio.source)
+        notice.reset_mock()
+        sink = self.enterContext(patch("independent_audio.QAudioSink")).return_value
+        writer = Mock()
+        writer.write.side_effect = len
+        sink.start.side_effect = [None, None, writer]
+        sink.bytesFree.return_value = 10000
+        sink.format.return_value = fmt
+        clock = self.enterContext(patch("independent_audio.time.monotonic"))
+        for seq, now in enumerate((10, 11, 12, 13, 14)):
+            clock.return_value = now
+            audio.mixer.push(dict(user_id=1, sequence=seq, pcm=[1]*960))
+            audio.play()
+            if now < 14:
+                self.assertIsNone(audio.sink)
+        notice.assert_called_once()
+        self.assertEqual(sink.start.call_count, 3)
+        writer.write.assert_called_once()
+        self.assertFalse(audio.enabled)
+
     def test_capture_effect_output_and_recording(self):
         send = Mock()
         notice = Mock()
@@ -96,6 +146,7 @@ class SyntheticAudio(unittest.TestCase):
         speaker = self.enterContext(patch("independent_audio.QAudioSink")).return_value
         speaker.format.return_value = fmt
         speaker.bytesFree.return_value = 100000
+        speaker.start.return_value.write.side_effect = len
         audio.joined(True, 960)
         self.assertEqual(audio.timer.interval(), 20)
         audio.changer.set_effect("robot")

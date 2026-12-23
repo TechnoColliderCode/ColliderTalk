@@ -49,7 +49,7 @@ class IndependentClient:
         self._udp = False
         self._voice_error = ""
         self._thread = None
-        self.audio = Audio(self._transmit, self.notice)
+        self.audio = Audio(self._transmit, self.notice, self._mute)
         self.timer = QTimer(self.audio)
         self.timer.setInterval(10)
         self.timer.timeout.connect(self._deliver)
