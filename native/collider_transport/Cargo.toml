@@ -8,6 +8,10 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+aes = { version = "0.8.4", features = ["zeroize"] }
+cbc = { version = "0.1.2", features = ["alloc"] }
+crc32fast = "1.5"
+zeroize = "1.8"
 native-tls = "0.2"
 opus = "0.4"
 serde_json = "1"

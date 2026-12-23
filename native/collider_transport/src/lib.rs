@@ -1,6 +1,7 @@
 //! Independent TeamTalk 5 text, file and voice transport. No TeamTalk SDK linkage.
 //! The caller serializes requests for each session, including its destruction.
 mod files;
+mod media_crypto;
 mod speex;
 mod voice;
 use native_tls::TlsConnector;
@@ -22,6 +23,7 @@ struct Connection {
     transfers: Option<mpsc::Receiver<Result<Value>>>,
     progress: Arc<files::Progress>,
     voice: Option<voice::Voice>,
+    keys: std::collections::HashMap<u16, media_crypto::Key>,
     user_id: u16,
     channel: u16,
     voice_channels: std::collections::HashMap<u16, voice::Profile>,
@@ -175,6 +177,7 @@ impl Connection {
             transfers: None,
             progress: Default::default(),
             voice: None,
+            keys: Default::default(),
             user_id: 0,
             channel: 0,
             voice_channels: Default::default(),
@@ -253,11 +256,27 @@ impl Connection {
                 .trim_end_matches(['\r', '\n']),
         )?;
         self.last_frame = Instant::now();
+        // Channel keys stay in the transport, never in the application event stream.
+        let supplied = event["fields"]
+            .as_object_mut()
+            .and_then(|m| m.remove("cryptkey"));
         let fields = &event["fields"];
         let cid = fields["chanid"]
             .as_str()
             .and_then(|v| v.parse::<u16>().ok())
             .unwrap_or(0);
+        let kind = event["event"].as_str();
+        if self.tls.is_some()
+            && (1..=4095).contains(&cid)
+            && matches!(kind, Some("joined" | "addchannel" | "updatechannel"))
+        {
+            if kind == Some("addchannel") || supplied.is_some() {
+                self.keys.remove(&cid);
+                if let Some(key) = supplied.and_then(media_crypto::parse) {
+                    self.keys.insert(cid, key);
+                }
+            }
+        }
         match event["event"].as_str() {
             Some("addchannel" | "updatechannel") if fields.get("audiocodec").is_some() => {
                 if let Some(profile) = voice::Profile::parse(&fields["audiocodec"]) {
@@ -282,25 +301,32 @@ impl Connection {
                 }
             }
             Some("removechannel") => {
+                self.keys.remove(&cid);
                 self.voice_channels.remove(&cid);
             }
             Some("joined") => {
+                if self.channel != cid {
+                    self.keys.remove(&self.channel);
+                }
                 self.channel = cid;
                 if let Some(voice) = self.voice.as_mut() {
                     voice.reset();
                 }
             }
-            Some("left" | "kicked" | "logout") => self.channel = 0,
+            Some("left" | "kicked" | "logout") => {
+                self.keys.remove(&self.channel);
+                self.channel = 0;
+            }
             _ => {}
+        }
+        if self.tls.is_some() && cid != 0 {
+            event["media_ready"] = json!(self.keys.contains_key(&cid));
         }
         Ok(event)
     }
 
     fn audio(&mut self, req: &Value) -> Result<Value> {
         if req["op"] == "open_voice" {
-            if self.tls.is_some() {
-                return Err("encrypted voice unsupported");
-            }
             let mut peer = self.peer;
             let port = req["port"]
                 .as_u64()
@@ -317,11 +343,20 @@ impl Connection {
             .voice_channels
             .get(&self.channel)
             .ok_or("unsupported channel codec")?;
+        let key = if self.tls.is_some() {
+            Some(
+                self.keys
+                    .get(&self.channel)
+                    .ok_or("missing encrypted channel key")?,
+            )
+        } else {
+            None
+        };
         let voice = self.voice.as_mut().ok_or("voice not open")?;
         if req["op"] == "send_voice" {
-            voice.send(self.channel, profile, &req["pcm"])
+            voice.send(self.channel, profile, &req["pcm"], key)
         } else {
-            voice.receive(self.channel, profile)
+            voice.receive(self.channel, profile, key)
         }
     }
 }

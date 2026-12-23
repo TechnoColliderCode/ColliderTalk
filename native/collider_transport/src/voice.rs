@@ -1,6 +1,6 @@
-//! Unencrypted TeamTalk 5.14 voice for Opus and Speex rooms.
+//! TeamTalk 5.14 voice for Opus and Speex rooms.
 //! Frame sizes and field layout were observed on a private loopback server.
-use super::{speex, Result};
+use super::{media_crypto, speex, Result};
 use opus::{Application, Bandwidth, Bitrate, Channels, Decoder, Encoder};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -224,7 +224,13 @@ impl Voice {
         self.encoder = None;
     }
 
-    pub fn send(&mut self, channel: u16, profile: Profile, samples: &Value) -> Result<Value> {
+    pub fn send(
+        &mut self,
+        channel: u16,
+        profile: Profile,
+        samples: &Value,
+        key: Option<&media_crypto::Key>,
+    ) -> Result<Value> {
         let pcm = samples
             .as_array()
             .filter(|v| v.len() == profile.samples())
@@ -259,18 +265,37 @@ impl Voice {
         packet.extend_from_slice(&compressed[..size]);
         packet.extend([3, 16, 1]);
         packet.extend(self.sequence.to_le_bytes());
+        if let Some(key) = key {
+            packet = media_crypto::wrap(&packet, key)?;
+        }
         self.socket.send(&packet).map_err(|_| "voice send failed")?;
         self.sequence = self.sequence.wrapping_add(1);
         Ok(Value::Null)
     }
 
-    pub fn receive(&mut self, channel: u16, profile: Profile) -> Result<Value> {
+    pub fn receive(
+        &mut self,
+        channel: u16,
+        profile: Profile,
+        key: Option<&media_crypto::Key>,
+    ) -> Result<Value> {
         let mut packet = [0u8; 2048];
         let n = match self.socket.recv(&mut packet) {
             Ok(n) => n,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(Value::Null),
             Err(_) => return Err("UDP receive failed"),
         };
+        let decoded;
+        let packet = if let Some(key) = key {
+            let Some(inner) = media_crypto::unwrap(&packet[..n], key) else {
+                return Ok(Value::Null);
+            };
+            decoded = inner;
+            decoded.as_slice()
+        } else {
+            &packet[..n]
+        };
+        let n = packet.len();
         if n < 16 || packet[0] != 3 {
             return Ok(Value::Null);
         }

@@ -1039,6 +1039,63 @@ class Interop(unittest.TestCase):
         import filecmp
         self.assertTrue(filecmp.cmp(src, dst, shallow=False))
 
+    def test_tls_channel_key_and_encrypted_udp(self):
+        # A synthetic TLS/UDP peer, independent of the installed Standard server.
+        context = self.local_tls_server()
+        listener = self.enterContext(socket.socket())
+        udp = self.enterContext(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        for sock in (listener, udp):
+            sock.bind(("127.0.0.1", 0))
+            sock.settimeout(3)
+        listener.listen()
+        key = secrets.token_hex(32)
+        sent = threading.Event()
+        done = threading.Event()
+        result = []
+
+        def peer():
+            with listener.accept()[0] as conn, context.wrap_socket(conn, server_side=True) as control:
+                control.sendall(b"teamtalk userid=7 usertimeout=60\r\n")
+                hello, addr = udp.recvfrom(256)
+                udp.sendto(hello[:1] + bytes(3) + hello[4:], addr)
+                control.sendall(b"addchannel chanid=1 audiocodec=[3,48000,1,2048,10,1,0,32000,1,0,1920,1]\r\n"
+                                + f'joined chanid=1 cryptkey="{key}"\r\n'.encode())
+                packet, _ = udp.recvfrom(2048)
+                result.append(packet[0])
+                udp.sendto(packet, addr)
+                sent.wait(3)
+                control.sendall(b'updatechannel chanid=1 cryptkey="invalid"\r\n')
+                done.wait(3)
+
+        worker = threading.Thread(target=peer, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 4)
+        self.addCleanup(done.set)
+        self.addCleanup(sent.set)
+        client = self.enterContext(IndependentSession(DLL))
+        client.connect("127.0.0.1", listener.getsockname()[1], encrypted=True,
+                       ca_pem=(self.temp / "temp.crt").read_text())
+        client.open_voice(udp.getsockname()[1])
+        joined = self.wait(client, "joined")
+        self.assertNotIn("cryptkey", joined)
+        self.assertNotIn("cryptkey", client.channels()[0])
+        self.assertTrue(client.channels()[0]["media_ready"])
+        client.send_voice([int(7000 * math.sin(i / 16)) for i in range(1920)])
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            frame = client.receive_voice()
+            if frame:
+                break
+            time.sleep(.005)
+        self.assertEqual(result, [4])
+        self.assertIsNotNone(frame)
+        self.assertGreater(max(frame["pcm"]), 1000)
+        sent.set()
+        self.wait(client, "updatechannel")
+        self.assertFalse(client.channels()[0]["media_ready"])
+        with self.assertRaisesRegex(TransportError, "missing encrypted channel key"):
+            client.send_voice([0] * 1920)
+
     def test_authenticated_control_and_file_tls(self):
         from tls_relay import Relay
         context = self.local_tls_server()
@@ -1047,13 +1104,15 @@ class Interop(unittest.TestCase):
         self.addCleanup(relay.close)
         client = self.enterContext(IndependentSession(DLL))
         client.connect("127.0.0.1", relay.port, encrypted=True, ca_pem=ca)
-        with self.assertRaisesRegex(TransportError, "encrypted voice unsupported"):
-            client.open_voice(self.port)
+        client.open_voice(self.port)
         client.do_login("Secure", "tester", self.password)
         self.wait(client, "end")
         client.join_channel_by_path("/")
         self.wait(client, "joined")
         self.wait(client, "end")
+        self.assertFalse(client.channels()[0]["media_ready"])
+        with self.assertRaisesRegex(TransportError, "missing encrypted channel key"):
+            client.send_voice([0] * 1920)
         src = self.temp / "secure.bin"
         src.write_bytes(bytes(range(256)) * 1024)
         client.send_file(src)

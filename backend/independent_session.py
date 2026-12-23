@@ -99,7 +99,7 @@ class IndependentSession:
         return hello["fields"]
 
     def open_voice(self, udp_port):
-        """Opt in to UDP on an unencrypted test server before login."""
+        """Open UDP. TLS sessions require a server-issued key for media."""
         self._request(op="open_voice", port=udp_port)
 
     def send_voice(self, samples):
@@ -263,6 +263,9 @@ class IndependentSession:
         event, fields = frame["event"], frame["fields"]
         uid = int(fields.get("userid", 0))
         cid = int(fields.get("chanid", 0))
+        if "media_ready" in frame and event in ("joined", "addchannel", "updatechannel"):
+            room = self._channels.setdefault(cid, dict(channel_id=cid, name="", parent_id=0))
+            room["media_ready"] = frame["media_ready"]
         if event == "accepted":
             self.account = dict(user_type=int(fields.get("usertype", 1)),
                                 user_rights=int(fields.get("userrights", 0)),

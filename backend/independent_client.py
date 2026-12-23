@@ -104,13 +104,12 @@ class IndependentClient:
                 if self.closed.is_set():
                     return
                 voice = False
-                reason = "Encrypted voice is unavailable in this preview." if encrypted else ""
-                if not encrypted:
-                    try:
-                        session.open_voice(udp)
-                        voice = True
-                    except TransportError as exc:
-                        reason = f"Voice UDP connection failed on port {udp}. {exc}."
+                reason = ""
+                try:
+                    session.open_voice(udp)
+                    voice = True
+                except TransportError as exc:
+                    reason = f"Voice UDP connection failed on port {udp}. {exc}."
                 if self.closed.is_set():
                     return
                 connected = True
@@ -255,7 +254,7 @@ class IndependentClient:
             if event in ("joined", "left", "kicked", "addchannel", "updatechannel", "removechannel"):
                 rooms = session.channels()
                 samples = next((c.get("voice_samples", 0) for c in rooms
-                                if c["channel_id"] == session.channel_id), 0) if voice else 0
+                                if c["channel_id"] == session.channel_id and c.get("media_ready", True)), 0) if voice else 0
                 active = bool(samples)
                 if event in ("joined", "left", "kicked"):
                     self.events.put(("membership", (session.channel_id, samples, session.channel_files())))
@@ -341,15 +340,16 @@ class IndependentClient:
         elif name == "login_success":
             self.logged_in = True
         elif name == "channels":
-            previous = self.channel_details(self.my_channel_id).get("audiocodec")
+            previous = self.channel_details(self.my_channel_id)
             self._channels = {c["channel_id"]: c for c in data}
             details = self.channel_details(self.my_channel_id)
             flags = details.get("channel_type", 0)
             if flags & 32 and self.audio.recording:
                 self.window.server_page.control_bar.force_stop_recording()
                 self.stop_recording()
-            if self.my_channel_id and previous != details.get("audiocodec"):
-                self._reset_audio(details.get("voice_samples", 0) if self._udp else 0)
+            if self.my_channel_id and any(previous.get(k) != details.get(k) for k in ("audiocodec", "media_ready")):
+                ready = self._udp and details.get("media_ready", True)
+                self._reset_audio(details.get("voice_samples", 0) if ready else 0)
             elif self.audio.enabled and (reason := self._mic_blocker()):
                 self._mute()
                 self.notice(reason)
@@ -481,7 +481,10 @@ class IndependentClient:
             return "No voice channel joined yet. Select a channel and press Enter."
         if self._voice_error:
             return self._voice_error
-        codec = self.channel_details(self.my_channel_id).get("audiocodec")
+        room = self.channel_details(self.my_channel_id)
+        if not room.get("media_ready", True):
+            return "Waiting for the encrypted channel key. Voice remains disabled."
+        codec = room.get("audiocodec")
         if not codec:
             return "Waiting for the server to send this channel's audio settings."
         if not self.audio.active:
