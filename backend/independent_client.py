@@ -551,6 +551,10 @@ class IndependentClient:
         return self._enqueue("change_status", mode, message)
 
     def send_user_message(self, content, to_user_id):
+        if (self._account.get("user_type") != 2 and "user_rights" in self._account
+                and not self._account["user_rights"] & 0x400000):
+            self.notice("Your server account cannot send private messages.")
+            return False
         return self._enqueue("send_user_message", content, to_user_id)
 
     def send_channel_message(self, content, channel_id=0):

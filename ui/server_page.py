@@ -189,11 +189,43 @@ class ServerPage(QWidget):
 
         self.server_management_page = None
         self._dm_windows = {}
+        self._dm_parts = {}
         self.refresh_translations()
+
+    def close_conversation(self, uid):
+        self._dm_parts.pop(uid, None)
+        win = self._dm_windows.pop(uid, None)
+        if win:
+            win.close()
+
+    def end_independent_session(self):
+        for uid in list(self._dm_windows):
+            self.close_conversation(uid)
+        self._dm_parts.clear()
+        self.current_channel_id = self.my_user_id = self.user_type = 0
+        self.users = []
+        self.selected_for_move = []
+        self._account_is_admin = False
+        self._set_admin_status(False)
+        if self.server_management_page:
+            self.server_management_page.close()
+            self.server_management_page = None
+        self.chat_panel._pending_messages.clear()
+        self.chat_panel.reset_files()
+        self.chat_panel.update_transfer("reset", {})
+        self.voice_grid.refresh()
+        self.channel_sidebar.refresh()
+        self.control_bar.set_mic_state(False)
 
     def set_current_server(self, entry):
         if getattr(self.main_window, "independent", False):
             self.chat_panel.update_transfer("reset", {})
+            if not self.main_window._reconnecting:
+                panel = self.chat_panel
+                panel._chat_history.clear()
+                panel._global_entries.clear()
+                for widget in (panel.chat_display, panel.global_display, panel.chat_input, panel.global_input):
+                    widget.clear()
         self.current_server = entry
         self.header_title.setText(entry.name or entry.host)
         self.header_sub.setText(f"{entry.host}:{entry.tcp_port}")
@@ -598,21 +630,37 @@ class ServerPage(QWidget):
         message = msg.get("message", "")
         if from_user_id == self.my_user_id:
             return
+        independent = getattr(self.main_window, "independent", False)
+        if independent:
+            if not from_user_id or msg.get("to_user_id") not in (0, None, self.my_user_id):
+                return
+            parts = self._dm_parts.pop(from_user_id, "")
+            if parts is None or len(parts) + len(message) > 65536:
+                if msg.get("more"):
+                    self._dm_parts[from_user_id] = None
+                return
+            message = parts + message
+            if msg.get("more"):
+                self._dm_parts[from_user_id] = message
+                return
+            user = self.main_window.client.get_user(from_user_id) or {}
+            from_name = user.get("nickname") or from_name or str(from_user_id)
         from .accessibility import speak_event
         speak_event(tr(self.main_window.settings_store, "Private message from {name}: {message}",
                        name=from_name, message=message))
         win = self._dm_windows.get(from_user_id)
         if win:
             win.receive_message(from_user_id, from_name, message)
-            win.raise_()
-            win.activateWindow()
+            if not independent:
+                win.raise_()
+                win.activateWindow()
         else:
-            self.open_dm(from_user_id, from_name)
+            self.open_dm(from_user_id, from_name, background=independent)
             win = self._dm_windows.get(from_user_id)
             if win:
                 win.receive_message(from_user_id, from_name, message)
 
-    def open_dm(self, user_id, username=None):
+    def open_dm(self, user_id, username=None, background=False):
         win = self._dm_windows.get(user_id)
         if win:
             win.show()
@@ -632,8 +680,18 @@ class ServerPage(QWidget):
         from .dm_window import DMWindow
         win = DMWindow(self, user_id, username)
         win.setWindowTitle(f"DM — {username}")
-        win.destroyed.connect(lambda: self._dm_windows.pop(user_id, None))
+        def forget(*args):
+            if self._dm_windows.get(user_id) is win:
+                self._dm_windows.pop(user_id, None)
+        win.destroyed.connect(forget)
         self._dm_windows[user_id] = win
+        if background:
+            previous = QApplication.activeWindow()
+            win.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+            win.show()
+            if previous is not None:
+                previous.activateWindow()
+            return
         win.show()
         win.raise_()
         win.activateWindow()
@@ -870,7 +928,8 @@ class ServerPage(QWidget):
 
     def _leave(self):
         self.selected_for_move = []
-        self.main_window.client.leave_channel()
+        if self.main_window.client:
+            self.main_window.client.leave_channel()
         self.main_window.navigate_home()
 
     def _show_server_management(self):

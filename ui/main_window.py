@@ -527,6 +527,10 @@ class MainWindow(QMainWindow):
         self._backend_running = False
         if self.independent and self.client:
             self.client.stop()
+            self.client = None
+            if self._server_page is not None:
+                self._server_page.end_independent_session()
+            self._user_status_modes.clear()
             return
         try:
             if self.client:
@@ -584,7 +588,7 @@ class MainWindow(QMainWindow):
             self.navigate_home()
         elif name == "connection_lost":
             if self._reconnecting:
-                self._reconnect_in_flight = False
+                self._end_reconnect_attempt()
                 return
             entry = getattr(self.server_page, "current_server", None)
             if entry is not None:
@@ -713,6 +717,8 @@ class MainWindow(QMainWindow):
             self.server_page.on_user_left(event.get("user", {}))
             user = event.get("user", {})
             uid = user.get("user_id", 0)
+            if self.independent:
+                self.server_page.close_conversation(uid)
             self._seen_server_users.discard(uid)
             self._user_status_modes.pop(uid, None)
             if uid and uid != self.server_page.my_user_id:

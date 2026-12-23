@@ -21,6 +21,10 @@ class DMWindow(QWidget):
         self.target_user_id = target_user_id
         self.target_name = target_name
         self.messages = []
+        self.independent = getattr(server_page.main_window, "independent", False)
+        self.history_key = target_user_id
+        if self.independent:
+            self.history_key = self._conversation_key()
 
         self.setWindowTitle(f"DM — {target_name}")
         self.setAccessibleName(tr(self.server_page.main_window.settings_store,
@@ -98,19 +102,42 @@ class DMWindow(QWidget):
 
         layout.addLayout(input_row)
 
+    def _conversation_key(self):
+        # Numeric TeamTalk IDs are reused. Never guess who owns an old ID-only file.
+        import hashlib
+        import json
+        client = self.server_page.main_window.client
+        entry = self.server_page.current_server
+        local = client.my_account_info().get("username")
+        peer = (client.get_user(self.target_user_id) or {}).get("username")
+        if not entry or not local or not peer or local == peer:
+            return None
+        scope = [entry.host.casefold(), int(entry.tcp_port), bool(entry.encrypted), local, peer]
+        return "account-" + hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+
     def _send(self):
         text = self.msg_input.text().strip()
         if not text:
             return
         client = self.server_page.main_window.client
-        client.send_user_message(text, self.target_user_id)
-        self.server_page.chat_panel.append_log(
-            tr(self.server_page.main_window.settings_store, "Private message to {name}: {message}", name=self.target_name, message=text),
-            "msg",
-        )
+        if self.independent:
+            if (not client or not client.logged_in or not client.get_user(self.target_user_id)
+                    or self.server_page._dm_windows.get(self.target_user_id) is not self
+                    or self._conversation_key() != self.history_key):
+                self.server_page.main_window._announce("Recipient unavailable. Message not sent.")
+                return
+            if not client.send_user_message(text, self.target_user_id):
+                return
+        else:
+            client.send_user_message(text, self.target_user_id)
+            self.server_page.chat_panel.append_log(
+                tr(self.server_page.main_window.settings_store, "Private message to {name}: {message}", name=self.target_name, message=text),
+                "msg",
+            )
         self._append_message(tr(self.server_page.main_window.settings_store, "(Me)"), text, is_me=True)
         from backend.dm_store import append_dm
-        append_dm(self.target_user_id, tr(self.server_page.main_window.settings_store, "(Me)"), text, is_me=True)
+        if self.history_key is not None:
+            append_dm(self.history_key, tr(self.server_page.main_window.settings_store, "(Me)"), text, is_me=True)
         self.msg_input.clear()
 
     def _append_message(self, sender, message, is_me=False):
@@ -126,7 +153,9 @@ class DMWindow(QWidget):
 
     def _load_history(self):
         from backend.dm_store import load_dm
-        saved = load_dm(self.target_user_id)
+        if self.history_key is None:
+            return
+        saved = load_dm(self.history_key)
         for msg in saved:
             sender = msg.get("sender", "")
             message = msg.get("message", "")
@@ -138,4 +167,5 @@ class DMWindow(QWidget):
         display = tr(self.server_page.main_window.settings_store, "(Me)") if is_me else from_name
         self._append_message(display, message, is_me=is_me)
         from backend.dm_store import append_dm
-        append_dm(self.target_user_id, display, message, is_me=is_me)
+        if self.history_key is not None:
+            append_dm(self.history_key, display, message, is_me=is_me)

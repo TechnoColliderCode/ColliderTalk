@@ -28,6 +28,7 @@ struct Connection {
     socket: Box<dyn Transport + Send>,
     buffer: Vec<u8>,
     last_ping: Instant,
+    last_frame: Instant,
     interval: Duration,
 }
 
@@ -180,6 +181,7 @@ impl Connection {
             socket,
             buffer: Vec::new(),
             last_ping: Instant::now(),
+            last_frame: Instant::now(),
             interval: Duration::from_secs(20),
         };
         let start = Instant::now();
@@ -224,7 +226,12 @@ impl Connection {
                         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                     ) =>
                 {
-                    return Ok(Value::Null)
+                    // A successful TCP write alone cannot prove the peer is responsive.
+                    if self.last_frame.elapsed() >= (self.interval * 3).max(Duration::from_secs(6))
+                    {
+                        return Err("server stopped responding");
+                    }
+                    return Ok(Value::Null);
                 }
                 Err(_) => return Err("receive failed"),
             }
@@ -245,6 +252,7 @@ impl Connection {
                 .map_err(|_| "invalid UTF-8")?
                 .trim_end_matches(['\r', '\n']),
         )?;
+        self.last_frame = Instant::now();
         let fields = &event["fields"];
         let cid = fields["chanid"]
             .as_str()

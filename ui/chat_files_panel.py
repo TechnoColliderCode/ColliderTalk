@@ -500,7 +500,15 @@ class ChatFilesPanel(QWidget):
         if not text:
             return
         ch_id = self.server_page.current_channel_id
-        self.server_page.main_window.client.send_channel_message(text, ch_id)
+        client = self.server_page.main_window.client
+        if getattr(self.server_page.main_window, "independent", False):
+            if not client or not client.logged_in or not ch_id or ch_id != client.my_channel_id:
+                self.server_page.main_window._announce("Join a channel before sending. Draft kept.")
+                return
+            if not client.send_channel_message(text, ch_id):
+                return
+        else:
+            client.send_channel_message(text, ch_id)
         self.chat_input.clear()
 
     # ---- Global Messages (TeamTalk broadcast messages) ----

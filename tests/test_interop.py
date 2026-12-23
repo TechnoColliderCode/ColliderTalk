@@ -629,6 +629,33 @@ class Interop(unittest.TestCase):
         view = page.chat_panel.chat_display
         self.assertIs(self.app.focusWidget(), view)
         before = view.textCursor().position()
+        dm = "Direct " + "\u03bb" * 520
+        with patch("backend.dm_store.append_dm") as persist, patch("backend.dm_store.load_dm", return_value=[]) as history:
+            peer.send_user_message(dm, client.my_user_id)
+            until(lambda: peer.user_id in page._dm_windows)
+            win = page._dm_windows[peer.user_id]
+            self.assertEqual([m["message"] for m in win.messages], [dm])
+            self.assertIs(self.app.focusWidget(), view)
+            self.assertNotIn(dm, panel.log_display.toPlainText())
+            self.assertNotIn(dm, view.toPlainText())
+            # Same-account connections cannot be uniquely attributed.
+            persist.assert_not_called()
+            history.assert_not_called()
+            with patch.object(client, "get_user", return_value=dict(username="different")):
+                first = win._conversation_key()
+                with patch.object(entry, "tcp_port", self.port+1):
+                    self.assertNotEqual(first, win._conversation_key())
+            win.history.setFocus()
+            QTest.keyClick(win.history, Qt.Key_End, Qt.ControlModifier)
+            before_dm = win.history.textCursor().position()
+            QTest.keyClick(win.history, Qt.Key_Left)
+            self.assertEqual(before_dm-1, win.history.textCursor().position())
+            win.msg_input.setText("private reply")
+            QTest.keyClick(win.msg_input, Qt.Key_Return)
+            self.assertNotIn("private reply", panel.log_display.toPlainText())
+            self.assertEqual(self.wait(peer, "text_message")["message"], "private reply")
+            persist.assert_not_called()
+            page._on_dm(dict(from_user_id=peer.user_id, more=True, message="interrupted"))
         peer.send_channel_message("Welcome to the loopback room")
         until(lambda: "Welcome to the loopback room" in view.toPlainText())
         self.assertEqual(before, view.textCursor().position())
@@ -647,12 +674,26 @@ class Interop(unittest.TestCase):
         old = window.client
         self.stop_server()
         until(lambda: window._reconnecting)
+        self.assertFalse(page._dm_windows)
+        self.assertFalse(page._dm_parts)
+        self.assertFalse(page.voice_grid._tiles)
+        self.assertFalse(page.channel_sidebar.tree.topLevelItemCount())
+        self.assertFalse(page.is_admin)
+        panel.chat_input.setText("unsent draft")
+        QTest.keyClick(panel.chat_input, Qt.Key_Return)
+        self.assertEqual(panel.chat_input.text(), "unsent draft")
+        old.events.put(("text_message", {"message": dict(message="stale event", msg_type=2)}))
+        old._deliver()
         self.assertFalse(old.audio.enabled)
         self.assertIsNone(old.audio.source)
         self.server = subprocess.Popen(self.server.args, cwd=self.temp, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         until(lambda: window.client is not None and window.client.my_channel_id != 0)
         self.assertIsNot(window.client, old)
+        self.assertNotIn("stale event", view.toPlainText())
+        self.assertIn("Welcome to the loopback room", view.toPlainText())
+        self.assertEqual(panel.chat_input.text(), "unsent draft")
+        self.assertEqual(len(page.voice_grid._tiles), 1)
         self.assertFalse(window._reconnecting)
         self.assertFalse(window.client.audio.enabled)
         self.assertIsNone(window.client.audio.source)
@@ -854,6 +895,36 @@ class Interop(unittest.TestCase):
         client = self.enterContext(IndependentSession(DLL))
         with self.assertRaises(TransportError):
             client.connect("127.0.0.1", self.port, encrypted=True)
+
+    def test_silent_control_connection(self):
+        listener = self.enterContext(socket.socket())
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(3)
+        done = threading.Event()
+        def serve():
+            with listener.accept()[0] as conn:
+                conn.sendall(b"teamtalk userid=1 usertimeout=2\r\n")
+                conn.settimeout(3)
+                if conn.recv(32).startswith(b"ping"):
+                    time.sleep(0.2)
+                    conn.sendall(b"po")
+                    time.sleep(0.1)
+                    conn.sendall(b"ng\r\n")
+                done.wait(10)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(done.set)
+        client = self.enterContext(IndependentSession(DLL))
+        client.connect("127.0.0.1", listener.getsockname()[1], encrypted=False)
+        self.wait(client, "pong")
+        start = time.monotonic()
+        with self.assertRaisesRegex(TransportError, "stopped responding"):
+            while time.monotonic() - start < 8:
+                client.poll()
+        self.assertGreaterEqual(time.monotonic() - start, 5.9)
 
     def test_rejected_login(self):
         client = self.enterContext(IndependentSession(DLL))
