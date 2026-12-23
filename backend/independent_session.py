@@ -112,6 +112,16 @@ class IndependentSession:
     def send_media(self, kind, timestamp, body):
         self._request(op="send_media", kind=kind, timestamp=timestamp, body=list(body))
 
+    def desktop_input_packet(self, recipient, session, sequence, events=()):
+        """Encode directed records or their acknowledgement. Never apply OS input."""
+        import struct
+        if not 1 <= session <= 255 or not 0 <= sequence <= 255 or len(events) > 64:
+            raise ValueError("Invalid desktop input packet")
+        data = bytes((session, sequence)) + b"".join(struct.pack("<HHII", *e) for e in events)
+        self._request(op="send_media", kind=19 if events else 21, recipient=recipient,
+                      timestamp=int(time.monotonic()*1000) & 0xffffffff,
+                      body=list(struct.pack("<H", 4096 | len(data)) + data))
+
     def receive_packet(self):
         return self._request(op="receive_voice")
 

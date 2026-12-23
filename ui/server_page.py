@@ -183,9 +183,6 @@ class ServerPage(QWidget):
         self._splitter.setSizes([800, 320])
         layout.addWidget(self._splitter, 1)
         self.voice_grid.refresh()
-        if getattr(main_window, "independent", False):
-            self.control_bar.share_btn.setEnabled(False)
-            self.control_bar.share_btn.setAccessibleDescription("Unavailable in the independent preview")
 
         self.server_management_page = None
         self._dm_windows = {}
@@ -562,8 +559,11 @@ class ServerPage(QWidget):
                 # frames per second are drawn.  The old main-thread grab
                 # every 100 ms starved the desktop audio capture thread and
                 # made the shared sound cut out.
-                self._start_own_preview()
-                image = self._take_own_preview_image()
+                if getattr(self.main_window, "independent", False):
+                    image = self.main_window.client.media.desktop.preview
+                else:
+                    self._start_own_preview()
+                    image = self._take_own_preview_image()
                 if image is not None:
                     self._desktop_wait_key = -1
                     self.desktop_viewer.canvas.set_image(image)

@@ -24,16 +24,20 @@ pub fn parse(value: serde_json::Value) -> Option<Key> {
 
 pub fn wrap(packet: &[u8], key: &Key) -> Result<Vec<u8>> {
     if !(9..=1500).contains(&packet.len())
-        || !matches!(packet[0], 3 | 5 | 7 | 9 | 11 | 13 | 15 | 17)
+        || !matches!(packet[0], 3 | 5 | 7 | 9 | 11 | 13 | 15 | 17 | 147 | 149)
     {
         return Err("invalid media packet");
     }
-    let mut body = Zeroizing::new(packet[8..].to_vec());
+    let header = if packet[0] & 128 != 0 { 10 } else { 8 };
+    if packet.len() <= header {
+        return Err("missing media payload");
+    }
+    let mut body = Zeroizing::new(packet[header..].to_vec());
     let check = crc32fast::hash(&body) as u16;
     body.extend(check.to_le_bytes());
     let encrypted = cbc::Encryptor::<Aes256>::new((&**key).into(), &Default::default())
         .encrypt_padded_vec_mut::<Pkcs7>(&body);
-    let mut out = packet[..8].to_vec();
+    let mut out = packet[..header].to_vec();
     out[0] += 1;
     out.extend((0x1000 | encrypted.len() as u16).to_le_bytes());
     out.extend(encrypted);
@@ -41,22 +45,25 @@ pub fn wrap(packet: &[u8], key: &Key) -> Result<Vec<u8>> {
 }
 
 pub fn unwrap(packet: &[u8], key: &Key) -> Option<Vec<u8>> {
-    if !(26..=1536).contains(&packet.len())
-        || !matches!(packet[0], 4 | 6 | 8 | 10 | 12 | 14 | 16 | 18)
-        || u16::from_le_bytes([packet[8], packet[9]]) != (0x1000 | (packet.len() - 10) as u16)
+    let header = if packet.first()? & 128 != 0 { 10 } else { 8 };
+    let offset = header + 2;
+    if !(offset + 16..=1536).contains(&packet.len())
+        || !matches!(packet[0], 4 | 6 | 8 | 10 | 12 | 14 | 16 | 18 | 148 | 150)
+        || u16::from_le_bytes([packet[header], packet[header + 1]])
+            != (0x1000 | (packet.len() - offset) as u16)
     {
         return None;
     }
     let plain = Zeroizing::new(
         cbc::Decryptor::<Aes256>::new((&**key).into(), &Default::default())
-            .decrypt_padded_vec_mut::<Pkcs7>(&packet[10..])
+            .decrypt_padded_vec_mut::<Pkcs7>(&packet[offset..])
             .ok()?,
     );
     let (payload, check) = plain.split_at(plain.len().checked_sub(2)?);
     if check != (crc32fast::hash(payload) as u16).to_le_bytes() {
         return None;
     }
-    let mut out = packet[..8].to_vec();
+    let mut out = packet[..header].to_vec();
     out[0] -= 1;
     out.extend(payload);
     Some(out)

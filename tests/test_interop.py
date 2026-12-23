@@ -723,6 +723,36 @@ class Interop(unittest.TestCase):
         device.assert_not_called()
         window.navigate_home()
 
+    def test_desktop_input_routing_without_system_input(self):
+        from independent_desktop import encode, clock
+        from independent_video import fields
+        import numpy as np
+        import struct
+
+        owner, viewer = self.login("Owner"), self.login("Viewer")
+        owner.command("subscribe", userid=viewer.user_id, sublocal=128)
+        self.wait(owner, "end")
+        owner.send_media(11, clock(), encode(np.zeros((20, 51, 4), np.uint8), 6, None)[0])
+
+        def receive(client, kind):
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                packet = client.receive_packet()
+                if packet and packet.get("kind") == kind:
+                    return packet
+                time.sleep(.005)
+            self.fail(f"No desktop packet of type {kind}")
+
+        self.assertEqual(receive(viewer, 11)["user_id"], owner.user_id)
+        viewer.desktop_input_packet(owner.user_id, 6, 42, [(10, 5, 0xffffffff, 0)])
+        packet = receive(owner, 19)
+        self.assertEqual(packet["user_id"], viewer.user_id)
+        self.assertEqual(struct.unpack("<BBHHII", fields(packet["body"])[1]), (6, 42, 10, 5, 0xffffffff, 0))
+        owner.desktop_input_packet(viewer.user_id, 6, 42)
+        ack = receive(viewer, 21)
+        self.assertEqual(ack["user_id"], owner.user_id)
+        self.assertEqual(fields(ack["body"])[1], bytes([6, 42]))
+
     def test_synthetic_camera_and_media_file(self):
         from ui.main_window import MainWindow
         from store import ServerEntry
@@ -808,6 +838,28 @@ class Interop(unittest.TestCase):
         until(got_movie)
         self.assertTrue(client.stop_media_stream())
         self.assertFalse(client.current_media_stream())
+        from independent_desktop import Viewer, encode
+        screen = np.ascontiguousarray(frame[:40, :102])
+        for body in encode(screen, 4, None):
+            peer.send_media(11, 710, body)
+        until(lambda: client.desktop_sessions().get(peer.user_id, {}).get("seq", 0) >= 4)
+        self.assertEqual(client.take_desktop_frame(peer.user_id)["data"], screen.tobytes())
+        desktop = client.media.desktop
+        with patch.object(desktop, "capture", return_value=screen):
+            self.assertTrue(client.start_desktop_share())
+            viewer = Viewer()
+            def screen_received():
+                packet = peer.receive_packet()
+                if packet and packet.get("kind") == 11:
+                    ack = viewer.receive(packet["user_id"], packet["timestamp"], packet["body"])
+                    if ack:
+                        peer.send_media(13, 950, ack)
+                return viewer.seq == 4
+            until(screen_received)
+            self.assertEqual(viewer.surface.frame()["data"], screen.tobytes())
+            until(lambda: not desktop.pending)
+            client.stop_desktop_share()
+            self.assertFalse(client.is_desktop_sharing())
         until(lambda: not grid._tiles[1]._camera_on)
         self.assertIs(self.app.focusWidget(), grid._tiles[1])
 

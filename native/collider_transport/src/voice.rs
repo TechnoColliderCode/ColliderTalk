@@ -284,7 +284,7 @@ impl Voice {
     ) -> Result<Value> {
         let kind = req["kind"]
             .as_u64()
-            .filter(|n| matches!(n, 5 | 9 | 11 | 13 | 15 | 17))
+            .filter(|n| matches!(n, 5 | 9 | 11 | 13 | 15 | 17 | 19 | 21))
             .ok_or("unsupported media kind")? as u8;
         let timestamp = req["timestamp"]
             .as_u64()
@@ -295,6 +295,14 @@ impl Voice {
             .filter(|b| (3..=1250).contains(&b.len()))
             .ok_or("invalid packet size")?;
         let mut packet = header(kind, self.uid, channel, timestamp);
+        if matches!(kind, 19 | 21) {
+            let target = req["recipient"]
+                .as_u64()
+                .filter(|id| (1..=4095).contains(id))
+                .ok_or("invalid desktop recipient")? as u16;
+            packet[0] |= 0x80;
+            packet.extend(target.to_le_bytes());
+        }
         for byte in fields {
             packet.push(
                 byte.as_u64()
@@ -337,8 +345,14 @@ impl Voice {
         }
         let route = u32::from_le_bytes(packet[0..4].try_into().unwrap());
         let uid = ((route >> 8) & 4095) as u16;
-        if route >> 20 != u32::from(channel) || uid == 0 {
+        if route >> 20 != u32::from(channel) || (uid == 0 && packet[0] != 13) {
             return Ok(Value::Null);
+        }
+        if matches!(packet[0], 147 | 149) {
+            if n < 14 || u16::from_le_bytes([packet[8], packet[9]]) != self.uid {
+                return Ok(Value::Null);
+            }
+            return Ok(json!({"user_id":uid, "kind":packet[0]&127, "body":&packet[10..]}));
         }
         if matches!(packet[0], 5 | 9 | 11 | 13 | 15 | 17) {
             let time = u32::from_le_bytes(packet[4..8].try_into().unwrap());

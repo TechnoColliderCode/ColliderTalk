@@ -10,12 +10,14 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 
+from independent_desktop import Desktop
 from independent_video import Decoder, Encoder
 
 
 class Media:
     def __init__(self, client):
         self.client = client
+        self.desktop = Desktop(self)
         self.camera = self.player = None
         self.frames = {}
         self.decoders = {}
@@ -51,7 +53,12 @@ class Media:
             cid, token, kind, timestamp, parts = self.send.popleft()
             if cid != session.channel_id or token is None:
                 continue
-            if kind == 7:
+            if kind in (11, 13, 15):
+                for body in parts:
+                    if kind == 11 and not self.desktop.session:
+                        break
+                    session.send_media(kind, timestamp, body)
+            elif kind == 7:
                 if token is self.player:
                     session.send_media_audio(parts)
             else:
@@ -90,6 +97,7 @@ class Media:
             self.client.window.server_page.voice_grid.refresh()
 
     def forget(self, uid):
+        self.desktop.views.pop(uid, None)
         self.frames.pop(uid, None)
         for kind in (5, 9):
             self.decoders.pop((uid, kind), None)
@@ -97,7 +105,9 @@ class Media:
     def reset(self):
         self.stop_camera()
         self.stop_file()
+        self.desktop.stop()
         self.send.clear()
+        self.desktop.views.clear()
         self.frames.clear()
         self.decoders.clear()
 

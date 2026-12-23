@@ -687,7 +687,17 @@ class ControlBar(QWidget):
             except Exception:
                 joined = False
             audio_options = None
-            if joined and bool(mw.settings_store.get("share_desktop_audio", True)):
+            if joined and getattr(mw, "independent", False):
+                room = client.my_channel()
+                answer = QMessageBox.question(self, "Share primary screen",
+                    "Share everything visible on your primary screen with this channel? "
+                    "Screen audio and remote control are off.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No)
+                if answer != QMessageBox.StandardButton.Yes or client is not mw.client or room != client.my_channel():
+                    self.share_btn.setChecked(False)
+                    return
+            elif joined and bool(mw.settings_store.get("share_desktop_audio", True)):
                 from .desktop_audio_dialog import DesktopAudioShareDialog
                 dialog = DesktopAudioShareDialog(mw.settings_store, mw)
                 if dialog.exec() != QDialog.DialogCode.Accepted:

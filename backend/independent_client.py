@@ -295,9 +295,13 @@ class IndependentClient:
             return
         now = time.monotonic()
         self.media.expire(now)
+        self.media.desktop.tick(now)
         while self.incoming:
             cid, received, packet = self.incoming.popleft()
             uid = packet["user_id"]
+            if cid == self.my_channel_id and packet.get("kind") == 13 and not uid:
+                self.media.desktop.receive(packet)
+                continue
             if (not self.audio.active or cid != self.my_channel_id or now - received > 0.25
                     or self._users.get(uid, {}).get("channel_id") != cid):
                 continue
@@ -305,6 +309,10 @@ class IndependentClient:
                 if not self.window:
                     continue
                 mask = self.window.server_page.user_subscriptions(self._users[uid])
+                if packet.get("kind") in (11, 15):
+                    if mask & 64:
+                        self.media.desktop.receive(packet)
+                    continue
                 if not mask & (32 if packet.get("kind") == 5 else 256):
                     continue
                 if "kind" in packet:
@@ -633,6 +641,32 @@ class IndependentClient:
         self.apply_audio_settings(store)
         return self.audio.configure(store.get("input_device", input_device_id),
                                     store.get("output_device", output_device_id))
+
+    def start_desktop_share(self):
+        return self.media.desktop.start()
+
+    def stop_desktop_share(self):
+        self.media.desktop.stop()
+
+    def is_desktop_sharing(self):
+        return bool(self.media.desktop.session)
+
+    def desktop_sessions(self):
+        return {uid: dict(width=v.surface.width, height=v.surface.height, seq=v.seq)
+                for uid, v in self.media.desktop.views.items() if v.surface and v.seq}
+
+    def drop_desktop_session(self, uid):
+        self.media.desktop.views.pop(uid, None)
+
+    def prune_desktop_sessions(self):
+        for uid, view in list(self.media.desktop.views.items()):
+            if time.monotonic() - view.updated > 8:
+                self.drop_desktop_session(uid)
+
+    def take_desktop_frame(self, uid):
+        view = self.media.desktop.views.get(uid)
+        if view and view.surface:
+            return dict(view.surface.frame(), seq=view.seq)
 
     def get_video_capture_devices(self):
         return self.media.devices()
