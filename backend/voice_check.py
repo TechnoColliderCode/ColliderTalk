@@ -28,7 +28,8 @@ def run(app, window_type):
     window = window_type(independent=True)
     window.show()
     window.connect_to_server(ServerEntry(name="Local check", host="127.0.0.1",
-        tcp_port=port, udp_port=port, username="tester", password=password, channel="/Stereo/"))
+        tcp_port=port, udp_port=port, username="tester", password=password,
+        channel="" if os.environ.get("COLLIDER_CHECK_ROOT") == "1" else "/Stereo/"))
     started = time.monotonic()
     sent = 0
 
@@ -41,6 +42,9 @@ def run(app, window_type):
         if not client or not client.my_channel_id:
             return
         if sent == 0:
+            if client.audio.enabled or client.audio.source is not None:
+                app.exit(4)
+                return
             window.server_page.control_bar.mic_btn.click()
             if not client.audio.enabled or client.audio.deaf:
                 app.exit(3)

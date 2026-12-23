@@ -645,8 +645,13 @@ class MainWindow(QMainWindow):
                     channel_path = self._reconnect_channel_path or entry.channel or ""
                     if channel_path:
                         self.client.join_channel_by_path(channel_path, "")
-                elif entry.channel and self.settings_store.get("auto_join_channel", True):
-                    self.client.join_channel_by_path(entry.channel, "")
+                elif self.settings_store.get("auto_join_channel", True):
+                    path = entry.channel
+                    if self.independent and not path and not self.client.my_channel():
+                        # A server-only link has no path. Join the lobby muted.
+                        path = "/"
+                    if path:
+                        self.client.join_channel_by_path(path, "")
             try:
                 self._maybe_send_avatar(force=True)
             except Exception:

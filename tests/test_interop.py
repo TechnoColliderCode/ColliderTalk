@@ -10,7 +10,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt
@@ -39,6 +39,8 @@ class Interop(unittest.TestCase):
           <channel-diskquota>5000000</channel-diskquota></file-storage>
           <users><user><username>tester</username><password>{self.password}</password>
           <user-type>1</user-type><user-rights>12842503</user-rights></user>
+          <user><username>listener</username><password>{self.password}</password>
+          <user-type>1</user-type><user-rights>{12842503 & ~4096}</user-rights></user>
           <user><username>manager</username><password>{self.password}</password>
           <user-type>2</user-type><user-rights>12842503</user-rights></user></users>
         </teamtalk>""")
@@ -104,20 +106,57 @@ class Interop(unittest.TestCase):
         peer.join_channel(cid)
         self.wait(peer, "end")
         exe = DLL.parents[4] / "dist/ColliderTalk-Independent/ColliderTalk-Independent.exe"
-        env = dict(os.environ, COLLIDER_CHECK_PORT=str(self.port), COLLIDER_CHECK_PASSWORD=self.password)
-        command = [exe] if os.environ["COLLIDER_CHECK_EXE"] == "packaged" else [
-            sys.executable, DLL.parents[4] / "independent.py"]
-        child = subprocess.Popen([*command, "--loopback-voice-check"], env=env, cwd=self.temp,
-                                 creationflags=subprocess.CREATE_NO_WINDOW)
-        try:
-            self.assertEqual(child.wait(timeout=16), 0)
-            packets = [peer.receive_voice() for _ in range(12)]
-            audible = [p for p in packets if p and len(p["pcm"]) == 1920 and max(p["pcm"]) > 500]
-            self.assertGreaterEqual(len(audible), 3)
-        finally:
-            if child.poll() is None:
-                child.kill()
-                child.wait()
+        for lobby in (False, True):
+            if lobby:
+                peer.join_channel(peer.channels()[0]["channel_id"])
+                self.wait(peer, "joined")
+                self.wait(peer, "end")
+            env = dict(os.environ, COLLIDER_CHECK_PORT=str(self.port), COLLIDER_CHECK_PASSWORD=self.password)
+            env['COLLIDER_CHECK_ROOT'] = '1' if lobby else '0'
+            command = [exe] if os.environ["COLLIDER_CHECK_EXE"] == "packaged" else [
+                sys.executable, DLL.parents[4] / "independent.py"]
+            child = subprocess.Popen([*command, "--loopback-voice-check"], env=env, cwd=self.temp,
+                                     creationflags=subprocess.CREATE_NO_WINDOW)
+            try:
+                self.assertEqual(child.wait(timeout=16), 0)
+                packets = [peer.receive_voice() for _ in range(12)]
+                audible = [p for p in packets if p and len(p["pcm"]) == 1920 and max(p["pcm"]) > 500]
+                self.assertGreaterEqual(len(audible), 3)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+
+    def test_udp_and_permission_diagnostics(self):
+        from independent_client import IndependentClient
+        device = self.enterContext(patch("independent_audio._device"))
+        quiet = self.enterContext(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        quiet.bind(("127.0.0.1", 0))
+        for account, udp, reason in (("listener", self.port, "server account"),
+                                     ("tester", quiet.getsockname()[1], "UDP connection failed")):
+            events = []
+            client = IndependentClient(Mock(), events.append)
+            self.addCleanup(client.stop)
+            client.start_connect("127.0.0.1", self.port, udp)
+            client.do_login("Participant", account, self.password)
+            deadline = time.monotonic() + 6
+            while not client.logged_in and time.monotonic() < deadline:
+                QTest.qWait(10)
+            self.assertTrue(client.logged_in)
+            client.join_channel_by_path("/")
+            while not client.my_channel_id and time.monotonic() < deadline:
+                QTest.qWait(10)
+            self.assertTrue(client.my_channel_id)
+            self.assertFalse(client.audio.deaf)
+            events.clear()
+            self.assertFalse(client.set_mic_enabled(True))
+            client._deliver()
+            notices = [event["message"] for event in events if event["_name"] == "transport_notice"]
+            self.assertIn(reason, notices[-1])
+            self.assertNotIn("deafen", notices[-1].lower())
+            device.assert_not_called()
+            client.stop()
+            client._thread.join(1)
 
     def test_opus_frame_sizes(self):
         admin = self.enterContext(IndependentSession(DLL))
@@ -197,7 +236,7 @@ class Interop(unittest.TestCase):
         until(lambda: client.logged_in)
         client.begin_list_user_accounts()
         until(lambda: client._cmd_complete)
-        self.assertEqual({"manager", "tester"}, {u["username"] for u in client._user_accounts})
+        self.assertEqual({"manager", "tester", "listener"}, {u["username"] for u in client._user_accounts})
         self.assertTrue(all("password" not in u for u in client._user_accounts))
         client.begin_query_server_stats()
         until(lambda: client._cmd_complete)
@@ -230,6 +269,35 @@ class Interop(unittest.TestCase):
         client.doRemoveChannel(cid)
         until(lambda: len(client.channels()) == 1)
 
+    def test_no_auto_join_opt_out(self):
+        from ui.main_window import MainWindow
+        from store import ServerEntry
+        self.enterContext(patch("ui.speech.speak"))
+        self.enterContext(patch("sounds.play_event"))
+        self.enterContext(patch("independent_client.sound_devices", return_value=([], 0, 0)))
+        self.enterContext(patch("monitor.MonitorService.start_service"))
+        device = self.enterContext(patch("independent_audio._device"))
+        window = MainWindow(independent=True)
+        self.addCleanup(window.close)
+        self.addCleanup(window.settings_store.set, "auto_join_channel", True)
+        window.settings_store.set("auto_join_channel", False)
+        entry = ServerEntry(name="Loopback", host="127.0.0.1", tcp_port=self.port,
+                            udp_port=self.port, channel="", username="tester", password=self.password)
+        window.connect_to_server(entry)
+        client = window.client
+        deadline = time.monotonic() + 5
+        while not client.logged_in and time.monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertTrue(client.logged_in)
+        client.change_nickname("Still outside")
+        while client.get_user(client.my_user_id).get("nickname") != "Still outside" and time.monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertEqual(client.get_user(client.my_user_id)["nickname"], "Still outside")
+        self.assertEqual(client.my_channel_id, 0)
+        self.assertFalse(client.set_mic_enabled(True))
+        device.assert_not_called()
+        window.navigate_home()
+
     def test_window_connect_chat_and_leave(self):
         from ui.main_window import MainWindow
         from store import ServerEntry
@@ -245,7 +313,7 @@ class Interop(unittest.TestCase):
         self.addCleanup(window.close)
         window.show()
         entry = ServerEntry(name="Loopback", host="127.0.0.1", tcp_port=self.port,
-                            udp_port=self.port, channel="/", username="tester", password=self.password)
+                            udp_port=self.port, channel="", username="tester", password=self.password)
         window.connect_to_server(entry)
         page = window.server_page
 

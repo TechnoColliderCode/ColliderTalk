@@ -25,7 +25,7 @@ $env:COLLIDER_CHECK_EXE = 'packaged'
 python tests/run_independent.py
 ```
 
-The test creates a temporary 48 kHz stereo Opus room with 20 ms frames at 128 kbps. It launches the packaged executable with the loopback diagnostic flag. That mode uses a temporary profile, a fixed IPv4 loopback address, generated PCM and no playback devices. The test clicks the microphone button and a second independent peer checks decoded stereo samples. Leave the variable unset to skip this extra check.
+The test uses both a blank channel path that auto-joins the root room and an explicit 48 kHz stereo Opus room with 20 ms frames at 128 kbps. It launches the packaged executable with the loopback diagnostic flag. That mode uses a temporary profile, a fixed IPv4 loopback address, generated PCM and no playback devices. The test clicks the microphone button and a second independent peer checks decoded samples in both rooms. Leave the variable unset to skip this extra check.
 
 The microphone starts muted. Late channel metadata can enable the voice path without starting capture. If unmute fails, the chat log and accessibility announcement distinguish deafen, missing channel membership or metadata, unsupported codec, account or classroom restrictions, UDP failure and input-device errors. Encrypted voice is still unavailable. Do not disable server encryption to work around this limitation.
 
