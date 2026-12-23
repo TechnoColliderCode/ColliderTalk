@@ -190,6 +190,7 @@ class ChannelBannedUsersDialog(QDialog):
         self.store = server_page.main_window.settings_store
         self.client = server_page.main_window.client
         self._bans = []
+        self.independent = getattr(server_page.main_window, "independent", False)
         self._ticks = 0
         self.setWindowTitle(tr(self.store, "Channel Banned Users"))
         self.setMinimumSize(590, 380)
@@ -242,7 +243,10 @@ class ChannelBannedUsersDialog(QDialog):
 
     def _request_bans(self):
         try:
+            self.unban_btn.setEnabled(False)
             self.client.begin_list_bans(self.channel_id)
+            if self.independent:
+                self._query_id = self.client._query_id
             self._ticks = 0
             self._poll_timer.start()
         except Exception as e:
@@ -257,6 +261,15 @@ class ChannelBannedUsersDialog(QDialog):
         if not done and self._ticks < 50:
             return
         self._poll_timer.stop()
+        if self.independent and (not done or self.client is not self.server_page.main_window.client
+                                 or self.client._query_failed or self.client._query_id != self._query_id
+                                 or self.client._ban_scope != self.channel_id):
+            self._bans.clear()
+            self.table.setRowCount(0)
+            self.status_label.setText(tr(self.store, "Ban list unavailable. Reopen the dialog to refresh."))
+            self.status_label.setAccessibleName(self.status_label.text())
+            announce(self.status_label.text())
+            return
         self._bans = list(getattr(self.client, "_bans", []) or [])
         self._fill()
 
@@ -286,12 +299,24 @@ class ChannelBannedUsersDialog(QDialog):
             QMessageBox.information(self, tr(self.store, "Unban Selected"), msg)
             return
         ban = self._bans[row]
+        if self.independent:
+            if self.client is not self.server_page.main_window.client:
+                self.reject()
+                return
+            if self.client._ban_scope != self.channel_id or ban not in self.client._bans:
+                announce(tr(self.store, "Ban list changed. Select the entry again."))
+                self._request_bans()
+                return
         try:
             self.client.unban_banned_entry(ban)
         except Exception as e:
             QMessageBox.warning(self, tr(self.store, "Error"), str(e))
             return
         name = ban.get("username") or ban.get("nickname") or ban.get("ip_address") or "?"
+        if self.independent:
+            # Queue a fresh listing behind the unban. Keep the row until the server responds.
+            self._request_bans()
+            return
         self._bans.pop(row)
         self.table.removeRow(row)
         if self._bans:
@@ -491,6 +516,15 @@ class TransmissionControlDialog(QDialog):
         layout.addLayout(row)
 
     def _save(self):
+        if getattr(self.server_page.main_window, "independent", False):
+            current = self.client.get_user(self.user_id) or {}
+            if (self.client is not self.server_page.main_window.client
+                    or current.get("channel_id") != self.channel_id
+                    or current.get("username") != self.user.get("username")
+                    or "modify" not in self.server_page.moderation_actions(self.channel_id)):
+                announce(tr(self.store, "Participant or permissions changed. Reopen transmission control."))
+                self.reject()
+                return
         changed = 0
         try:
             for _label, bit in self.streams:

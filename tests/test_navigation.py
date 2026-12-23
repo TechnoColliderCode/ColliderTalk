@@ -63,6 +63,35 @@ class ServerNavigation(unittest.TestCase):
         self.assertFalse(page._dm_parts)
         self.assertTrue(page.accepts_message(dict(from_user_id=2, msg_type=2)))
 
+    def test_moderation_menu_uses_actual_rights(self):
+        from ui.user_actions import UserActions
+        from ui.accessibility import AccessibleMenu
+        page = self.page
+        main = page.main_window
+        main.independent = True
+        def options(mask, operator=False):
+            main.client.my_account_info = lambda: dict(user_type=1, user_rights=mask)
+            main.client.is_channel_operator = lambda cid: operator and cid == 1
+            menu = AccessibleMenu(page)
+            UserActions(page, self.users[1], page).build_menu(menu)
+            result = {a.text(): a.isEnabled() for a in menu.actions()}
+            kick = next(a.menu() for a in menu.actions() if a.text() == "Kick")
+            result.update({a.text(): a.isEnabled() for a in kick.actions()})
+            return result
+        temporary = options(4)
+        self.assertFalse(temporary["Select for Move"])
+        self.assertFalse(temporary["Transmission Control"])
+        self.assertFalse(temporary["Kick From Channel"])
+        self.assertEqual(page.moderation_actions(1), {"create"})
+        limited = options(32 | 128)
+        self.assertTrue(limited["Kick From Server"])
+        self.assertTrue(limited["Select for Move"])
+        self.assertFalse(limited["Kick and Ban From Server"])
+        operator = options(0, True)
+        self.assertTrue(operator["Kick From Channel"])
+        self.assertTrue(operator["Transmission Control"])
+        self.assertFalse(operator["Kick From Server"])
+
     def test_admin_confirmation_and_selected_ban(self):
         from unittest.mock import Mock, patch
         from PySide6.QtWidgets import QDialog, QLineEdit, QMessageBox
@@ -71,6 +100,7 @@ class ServerNavigation(unittest.TestCase):
         main = self.page.main_window
         main.independent = True
         client = main.client
+        client._ban_scope = 0
         client._bans = [dict(ip_address="127.0.0.1", username=name, ban_types=3, channel_path="")
                         for name in ("first", "second")]
         client.unban_banned_entry = Mock()

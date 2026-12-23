@@ -114,6 +114,8 @@ class ServerSettingsDialog(QDialog):
         client = self.server_page.main_window.client
         try:
             result = begin_fn()
+            if self.independent:
+                self._query_id = client._query_id
             _dbg(f"request issued, cmd result={result}")
             self._pending_fill = fill_fn
             self._poll_ticks = 0
@@ -136,6 +138,9 @@ class ServerSettingsDialog(QDialog):
         _dbg(f"poll finished ticks={self._poll_ticks} complete={done} "
              f"accounts={accounts} bans={bans}")
         self._poll_timer.stop()
+        if self.independent and (not done or not client or client._query_failed or client._query_id != self._query_id):
+            announce(tr(self.server_page.main_window.settings_store, "Server listing unavailable. Refresh to retry."))
+            return
         if fn:
             fn()
 
@@ -561,7 +566,7 @@ class ServerSettingsDialog(QDialog):
             client = self.server_page.main_window.client
             if self.independent:
                 ban = item.data(Qt.ItemDataRole.UserRole)
-                if not ban or ban not in client._bans:
+                if not ban or client._ban_scope != 0 or ban not in client._bans:
                     announce(tr(s, "Ban list changed. Refresh and select the entry again."))
                     self._refresh_bans()
                     return

@@ -45,7 +45,10 @@ class IndependentClient:
         self._account = {}
         self._server = {}
         self._cmd_complete = True
+        self._query_id = 0
+        self._query_failed = False
         self._user_accounts, self._bans, self._server_stats = [], [], {}
+        self._ban_scope = None
         self._udp = False
         self._voice_error = ""
         self._thread = None
@@ -117,7 +120,8 @@ class IndependentClient:
         accepted = False
         ready = False
         active = False
-        queries = set()
+        queries = {}
+        block = None
         confirmations = {}
         actions = {
             "newaccount": "User account created", "delaccount": "User account removed",
@@ -133,13 +137,16 @@ class IndependentClient:
                 except Empty:
                     break
                 try:
+                    if method == "query":
+                        token, command = args
+                        result = session.command(command, **kwargs)
+                        queries[result] = dict(token=token, command=command, rows=[], ok=False)
+                        continue
                     result = getattr(session, method)(*args, **kwargs)
                     if method == "command" and args[0] in actions:
                         # Keep only displayable details, never the original command or password.
                         label = kwargs.get("username") or kwargs.get("name") or ""
                         confirmations[result] = (actions[args[0]], label, args[0])
-                    if method == "command" and args[0] in ("listaccounts", "listbans", "querystats"):
-                        queries.add(result)
                     if method in ("send_file", "recv_file"):
                         self.events.put(("transfer_progress", dict(command_id=result, transferred=0,
                                          size=0, inbound=method == "recv_file")))
@@ -150,6 +157,8 @@ class IndependentClient:
                     elif method == "join_channel_by_path" and not result:
                         self.notice("Channel path was not found.")
                 except (OSError, TransportError, KeyError, ValueError) as exc:
+                    if method == "query":
+                        self.events.put(("query_done", dict(token=token, ok=False)))
                     self.notice(str(exc) if isinstance(exc, TransportError) else "Command failed.")
             if active:
                 try:
@@ -169,10 +178,19 @@ class IndependentClient:
             if not frame:
                 continue
             event, data = frame
-            if event == "end" and int(data["id"]) in queries:
-                queries.remove(int(data["id"]))
-                if not queries:
-                    self.events.put(("query_done", {}))
+            if event == "begin":
+                block = int(data["id"])
+            elif event == "end":
+                query = queries.pop(int(data["id"]), None)
+                if query is not None:
+                    self.events.put(("query_done", query))
+                block = None
+            elif block in queries:
+                query = queries[block]
+                if event in ("ok", "error"):
+                    query["ok"] = event == "ok"
+                elif event in ("useraccount", "userbanned", "stats"):
+                    query["rows"].append(data)
             if event in ("ok", "error", "end"):
                 action = confirmations.pop(data.get("command_id", int(data.get("id", -1))), None)
                 if action and event == "ok":
@@ -221,8 +239,6 @@ class IndependentClient:
                         self.events.put(("avatar_chunk", data))
                 elif data["msg_type"] in (1, 2, 3):
                     self.events.put(("text_message", {"message": data}))
-            elif event in ("useraccount", "userbanned", "stats"):
-                self.events.put((event, data))
             elif event in ("transfer_failed", "transfer_cancelled", "transfer_progress"):
                 self.events.put((event, data))
             elif event == "serverupdate":
@@ -271,13 +287,18 @@ class IndependentClient:
             self._receive_avatar(data)
             return
         elif name == "query_done":
+            if data["token"] != self._query_id:
+                return
             self._cmd_complete = True
-            return
-        elif name in ("useraccount", "userbanned"):
-            (self._user_accounts if name == "useraccount" else self._bans).append(data)
-            return
-        elif name == "stats":
-            self._server_stats = data
+            self._query_failed = not data["ok"]
+            if data["ok"]:
+                rows = data["rows"]
+                if data["command"] == "listaccounts":
+                    self._user_accounts = rows
+                elif data["command"] == "listbans":
+                    self._bans = rows
+                elif rows:
+                    self._server_stats = rows[0]
             return
         elif name == "properties":
             self._server = data
@@ -650,20 +671,23 @@ class IndependentClient:
             raise ValueError("Select a unique server ban.")
         return self.unban_banned_entry(matches[0])
 
+    def _query(self, command, **kwargs):
+        self._query_id += 1
+        self._cmd_complete = self._query_failed = False
+        return self._enqueue("query", self._query_id, command, **kwargs)
+
     def begin_list_bans(self, channel_id=0):
+        self._ban_scope = channel_id
         self._bans = []
-        self._cmd_complete = False
-        return self._command("listbans", index=0, count=1000, chanid=channel_id)
+        return self._query("listbans", index=0, count=1000, chanid=channel_id)
 
     def begin_list_user_accounts(self):
         self._user_accounts = []
-        self._cmd_complete = False
-        return self._command("listaccounts", index=0, count=1000)
+        return self._query("listaccounts", index=0, count=1000)
 
     def begin_query_server_stats(self):
         self._server_stats = {}
-        self._cmd_complete = False
-        return self._command("querystats")
+        return self._query("querystats")
 
     def create_user_account(self, username, password, user_type):
         return self._command("newaccount", username=username, password=password,

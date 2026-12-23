@@ -57,10 +57,13 @@ class UserActions:
             self.server_page
             and (self.server_page.is_admin or self.server_page.user_type == 2))
 
+        channel = self.user.get("channel_id", 0)
+        rights = self.server_page.moderation_actions(channel) if self.independent else set()
+
         # Always show the moderation structure on other people's profiles;
         # entries are greyed out when your account lacks the permission.
         if not self.is_me and uid:
-            can_select_move = True
+            can_select_move = not self.independent or "move" in rights
             sel_action = menu.addAction(tr(s, "Select for Move"))
             sel_action.setCheckable(True)
             sel_action.setChecked(bool(self.server_page.is_selected_for_move(uid)))
@@ -102,7 +105,7 @@ class UserActions:
                     lambda checked=False, b=bit, lbl=label: self._toggle_subscription(b, lbl))
 
             trans_action = menu.addAction(tr(s, "Transmission Control"))
-            trans_action.setEnabled(bool(uid))
+            trans_action.setEnabled(not self.independent or bool(channel and "modify" in rights))
             trans_action.triggered.connect(self._show_transmission_control)
 
         if not self.is_me:
@@ -115,9 +118,14 @@ class UserActions:
                 (kick_menu.addAction(tr(s, "Kick From Server")), self._kick_from_server),
                 (kick_menu.addAction(tr(s, "Kick and Ban From Server")), self._kick_and_ban_from_server),
             ]
-            for action, handler in actions:
-                action.setEnabled(can_moderate)
-                if can_moderate:
+            allowed = [can_moderate] * 4
+            if self.independent:
+                allowed = [bool(channel and "room_kick" in rights),
+                           bool(channel and {"room_kick", "room_ban"} <= rights),
+                           "kick" in rights, {"kick", "ban"} <= rights]
+            for (action, handler), enabled in zip(actions, allowed):
+                action.setEnabled(enabled)
+                if enabled:
                     action.triggered.connect(handler)
 
     def _show_user_info(self):

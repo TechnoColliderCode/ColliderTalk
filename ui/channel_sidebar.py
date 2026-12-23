@@ -340,7 +340,10 @@ class ChannelSidebar(QWidget):
 
     def refresh(self):
         current_id = self.server_page.current_channel_id
-        self.create_btn.setVisible(self.server_page.is_admin)
+        can_create = self.server_page.is_admin
+        if getattr(self.server_page.main_window, "independent", False):
+            can_create = "create" in self.server_page.moderation_actions()
+        self.create_btn.setVisible(can_create)
 
         client = self.server_page.main_window.client
         try:
@@ -688,8 +691,14 @@ class ChannelSidebar(QWidget):
         if not ch_id:
             return
 
-        can_modify = self._can_modify_channel(ch_id)
-        can_ban = self._can_ban_in_channel(ch_id)
+        can_move = True
+        if getattr(self.server_page.main_window, "independent", False):
+            actions = self.server_page.moderation_actions(ch_id)
+            can_create, can_modify = "create" in actions, "modify" in actions
+            can_move, can_ban = "move" in actions, "room_ban" in actions
+        else:
+            can_create = can_modify = self._can_modify_channel(ch_id)
+            can_ban = self._can_ban_in_channel(ch_id)
 
         menu = AccessibleMenu(self)
 
@@ -697,8 +706,8 @@ class ChannelSidebar(QWidget):
         join_action.triggered.connect(lambda: self._join(ch_id, item.data(0, _PASSWORD_ROLE)))
 
         new_action = menu.addAction(tr(s, "New Channel"))
-        new_action.setEnabled(can_modify)
-        if can_modify:
+        new_action.setEnabled(can_create)
+        if can_create:
             new_action.triggered.connect(lambda: self._create_subchannel(ch_id))
 
         props_action = menu.addAction(tr(s, "Channel Properties"))
@@ -713,7 +722,7 @@ class ChannelSidebar(QWidget):
 
         selected = list(getattr(self.server_page, "selected_for_move", []) or [])
         move_action = menu.addAction(tr(s, "Move Here"))
-        move_action.setEnabled(bool(selected))
+        move_action.setEnabled(can_move and bool(selected))
         move_action.triggered.connect(lambda: self._move_selected_here(ch_id))
 
         bans_action = menu.addAction(tr(s, "Channel Banned Users"))

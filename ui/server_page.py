@@ -707,6 +707,25 @@ class ServerPage(QWidget):
 
     # ---- Select for Move (TeamTalk-style user moving) ----
 
+    def moderation_actions(self, channel_id=0):
+        """Enable only actions covered by the account or this room's operator role."""
+        client = self.main_window.client
+        if not client:
+            return set()
+        account = client.my_account_info()
+        if account.get("user_type") == 2:
+            return {"create", "modify", "move", "kick", "ban", "room_kick", "room_ban"}
+        rights = account.get("user_rights", 0)
+        actions = {name for name, mask in (("create", 4 | 8), ("modify", 8),
+                   ("move", 128), ("kick", 32), ("ban", 64)) if rights & mask}
+        if "kick" in actions:
+            actions.add("room_kick")
+        if "ban" in actions:
+            actions.add("room_ban")
+        if channel_id and client.is_channel_operator(channel_id):
+            actions.update(("modify", "room_kick", "room_ban"))
+        return actions
+
     def toggle_select_for_move(self, user):
         uid = int(user.get("user_id", 0) or 0)
         if uid in self.selected_for_move:
