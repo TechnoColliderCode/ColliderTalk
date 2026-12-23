@@ -201,6 +201,32 @@ class Interop(unittest.TestCase):
             self.assertEqual(len(packet["pcm"]), samples * channels)
             self.assertGreater(max(packet["pcm"]), 200)
 
+    def test_ffmpeg_reference(self):
+        from codec_reference import reference_decode
+        sender = self.enterContext(IndependentSession(DLL))
+        sender.connect("127.0.0.1", self.port, encrypted=False)
+        sender.do_login("Manager", "manager", self.password)
+        self.wait(sender, "end")
+        root = sender.channels()[0]["channel_id"]
+        for i, codec in enumerate(([3,48000,2,2049,10,1,0,64000,1,0,960,2],
+                                   [1,1,6,2,0], [2,2,7,0,0,0,3,1])):
+            with self.subTest(codec=codec):
+                sender.command("makechannel", name=f"Reference{i}", parentid=root, type=1,
+                               audiocodec=codec, maxusers=3)
+                cid = int(self.wait(sender, "addchannel")["chanid"])
+                self.wait(sender, "end")
+                sender.join_channel(cid)
+                self.wait(sender, "joined")
+                self.wait(sender, "end")
+                n = next(c["voice_samples"] for c in sender.channels() if c["channel_id"] == cid)
+                tone = [int(9000 * math.sin(i * math.tau / 96)) for i in range(n)]
+                pcm = reference_decode(sender, codec, tone)
+                self.assertAlmostEqual(len(pcm), 12*n, delta=120)
+                self.assertGreater(max(pcm), 500)
+                pcm = pcm[2*n:]
+                crossings = ((pcm[:-1] < 0) & (pcm[1:] >= 0)).sum()
+                self.assertAlmostEqual(crossings * 48000 / len(pcm), 500, delta=35)
+
     def test_codec_matrix(self):
         sender = self.enterContext(IndependentSession(DLL))
         sender.connect("127.0.0.1", self.port, encrypted=False)

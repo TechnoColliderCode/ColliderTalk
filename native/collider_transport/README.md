@@ -48,7 +48,7 @@ The loopback server reported version 5.23.0.5209 and protocol 5.14. The test sui
 
 ### Experimental voice compatibility
 
-Loopback tests use a real server and two clients built from this repository. Each side sends a generated 500 Hz tone and checks duration, level and frequency after decoding. A server forwarding a packet does not prove another implementation will decode it.
+Loopback tests use a real server and two clients built from this repository. Each side sends a generated 500 Hz tone and checks duration, level and frequency after decoding. A separate [FFmpeg test](../../tests/codec_reference.py) captures synthetic UDP payloads on loopback, wraps the compressed audio in Ogg without transcoding, and decodes it with FFmpeg's native opus and speex decoders. It checks duration, level and frequency for two-frame stereo Opus, two-frame wideband Speex and three-frame ultra-wideband Speex VBR. This independently verifies compressed audio payloads. It does not verify the surrounding TeamTalk packet format with a third-party client.
 
 - Opus uses standard libopus packets, combining compatible encoded frames or encoding the full block when modes differ. The packet interval can be 10, 20, 40, 60, 80, 100 or 120 ms. Tests cover two, three and six frames in live loopback rooms.
 - Speex uses the Xiph codec with 20 ms frames, native rates of 8, 16 and 32 kHz, and resampling to and from 48 kHz. Both fixed and variable rates use a continuous bitstream per packet. Tests cover all three bands in each mode. The preview decodes Speex to mono.
