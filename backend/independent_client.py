@@ -139,7 +139,7 @@ class IndependentClient:
         known_accounts = set()
         actions = {
             "newaccount": "User account created", "delaccount": "User account removed",
-            "makechannel": "Channel created", "updatechannel": "Channel updated",
+            "join": "Channel joined", "makechannel": "Channel created", "updatechannel": "Channel updated",
             "removechannel": "Channel removed", "moveuser": "User moved",
             "op": "Channel operator status updated",
             "kick": "User kicked", "ban": "User banned", "unban": "Ban removed",
@@ -627,7 +627,12 @@ class IndependentClient:
             parent_id = next((cid for cid, room in self._channels.items() if not room["parent_id"]), 0)
             if not parent_id:
                 raise ValueError("Waiting for the server's root channel.")
-        return self._command("makechannel", name=name, parentid=parent_id, topic=topic,
+        if any(c["parent_id"] == parent_id and c["name"].casefold() == name.casefold()
+               for c in self._channels.values()):
+            raise ValueError("A channel with this name already exists here.")
+        # Temporary-only accounts must create and enter the room in a single request.
+        command = "makechannel" if permanent else "join"
+        return self._command(command, name=name, parentid=parent_id, topic=topic,
                              password=password, maxusers=max_users or 100, type=int(permanent),
                              audiocodec=json.loads(DEFAULT_OPUS))
 

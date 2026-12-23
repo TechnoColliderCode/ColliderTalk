@@ -705,10 +705,15 @@ class ChannelSidebar(QWidget):
         join_action = menu.addAction(tr(s, "Join Channel"))
         join_action.triggered.connect(lambda: self._join(ch_id, item.data(0, _PASSWORD_ROLE)))
 
-        new_action = menu.addAction(tr(s, "New Channel"))
+        independent = getattr(self.server_page.main_window, "independent", False)
+        new_action = menu.addAction("Create and Join Temporary Channel" if independent else tr(s, "New Channel"))
         new_action.setEnabled(can_create)
         if can_create:
             new_action.triggered.connect(lambda: self._create_subchannel(ch_id))
+
+        if independent and "modify" in self.server_page.moderation_actions():
+            permanent = menu.addAction("Create Permanent Channel")
+            permanent.triggered.connect(lambda: self._create_subchannel(ch_id, permanent=True))
 
         props_action = menu.addAction(tr(s, "Channel Properties"))
         props_action.setEnabled(can_modify)
@@ -716,8 +721,12 @@ class ChannelSidebar(QWidget):
             props_action.triggered.connect(lambda: self._show_channel_properties(ch_id))
 
         delete_action = menu.addAction(tr(s, "Delete Channel"))
-        delete_action.setEnabled(can_modify)
-        if can_modify:
+        can_delete = can_modify
+        if independent:
+            can_delete = ("modify" in self.server_page.moderation_actions() and
+                          bool(self.server_page.main_window.client.channel_details(ch_id).get("parent_id")))
+        delete_action.setEnabled(can_delete)
+        if can_delete:
             delete_action.triggered.connect(lambda: self._delete_channel(ch_id))
 
         selected = list(getattr(self.server_page, "selected_for_move", []) or [])
@@ -861,7 +870,7 @@ class ChannelSidebar(QWidget):
             announce(tr(self.server_page.main_window.settings_store, "Joined channel {name}", name=ch_name))
         self.refresh()
 
-    def _create_subchannel(self, parent_id):
+    def _create_subchannel(self, parent_id, permanent=False):
         s = self.server_page.main_window.settings_store
         parent_name = ""
         try:
@@ -879,7 +888,8 @@ class ChannelSidebar(QWidget):
         if ok and name.strip():
             client = self.server_page.main_window.client
             try:
-                result = client.create_channel(name.strip(), parent_id=int(parent_id))
+                options = {"permanent": True} if permanent else {}
+                result = client.create_channel(name.strip(), parent_id=int(parent_id), **options)
                 if not result:
                     QMessageBox.warning(self, tr(s, "New Channel"),
                                         tr(s, "Could not create the channel."))
@@ -912,7 +922,7 @@ class ChannelSidebar(QWidget):
         from PySide6.QtWidgets import QDialog, QVBoxLayout, QComboBox, QPushButton as QPushBtn
         parent_dlg = QDialog(self)
         parent_dlg.setWindowTitle(tr(self.server_page.main_window.settings_store, "Parent Channel"))
-        parent_dlg.setFixedSize(300, 100)
+        parent_dlg.setMinimumWidth(350)
         parent_dlg.setStyleSheet(f"background: {BG_SECONDARY}; color: {TEXT};")
         pdl = QVBoxLayout(parent_dlg)
         pdl.setContentsMargins(16, 16, 16, 16)
@@ -923,7 +933,15 @@ class ChannelSidebar(QWidget):
         combo.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Select the parent channel to create under"))
         combo.addItems(parent_names)
         pdl.addWidget(combo)
-        ok_btn = QPushBtn(tr(self.server_page.main_window.settings_store, "Create Channel"))
+        independent = getattr(self.server_page.main_window, "independent", False)
+        permanent = None
+        if independent and "modify" in self.server_page.moderation_actions():
+            from PySide6.QtWidgets import QCheckBox
+            permanent = QCheckBox("Permanent channel (stay in current room)")
+            pdl.addWidget(permanent)
+        ok_btn = QPushBtn("Create and Join" if independent else tr(store, "Create Channel"))
+        if permanent is not None:
+            permanent.toggled.connect(lambda checked: ok_btn.setText("Create" if checked else "Create and Join"))
         ok_btn.clicked.connect(parent_dlg.accept)
         pdl.addWidget(ok_btn)
 
@@ -932,7 +950,10 @@ class ChannelSidebar(QWidget):
 
         parent_id = parent_ids[combo.currentIndex()]
         try:
-            client.create_channel(name.strip(), parent_id=parent_id)
+            if client is not self.server_page.main_window.client:
+                return
+            options = {"permanent": True} if permanent and permanent.isChecked() else {}
+            client.create_channel(name.strip(), parent_id=parent_id, **options)
             self.refresh()
         except Exception as e:
             QMessageBox.warning(self, tr(self.server_page.main_window.settings_store, "Error"), str(e))

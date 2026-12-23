@@ -880,6 +880,17 @@ class Interop(unittest.TestCase):
         until(lambda: "Sent from the main window" in view.toPlainText())
         QTest.keyClick(window, Qt.Key_L, Qt.ControlModifier)
         self.assertIs(self.app.focusWidget(), page.channel_sidebar.tree)
+        root = client.my_channel_id
+        with patch("ui.channel_sidebar.QInputDialog.getText", return_value=("Temporary", True)):
+            page.channel_sidebar._create_subchannel(root)
+        until(lambda: client.my_channel_id not in (0, root) and client.is_channel_operator(client.my_channel_id))
+        temporary = client.my_channel_id
+        self.assertFalse(client.channel_details(temporary)["permanent"])
+        self.assertFalse(client.audio.enabled)
+        with self.assertRaises(ValueError):
+            client.create_channel("Temporary", parent_id=root)
+        client.join_channel(root)
+        until(lambda: client.my_channel_id == root and not client.channel_details(temporary))
         self.assertIsNotNone(window.settings_page)
         for control in (window.settings_page.agc_cb, window.settings_page.denoise_cb, window.settings_page.echo_cb):
             self.assertTrue(control.isEnabled())
