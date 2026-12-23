@@ -6,7 +6,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QAccessible
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -37,6 +37,21 @@ class ServerNavigation(unittest.TestCase):
         self.page.current_channel_id = 1
         self.page.voice_grid.refresh()
         self.app.processEvents()
+
+    def test_voice_grid_reference_colors(self):
+        from ui.style import MAIN_STYLESHEET
+
+        self.page.setStyleSheet(MAIN_STYLESHEET)
+        grid = self.page.voice_grid
+        self.page.chat_panel.chat_input.setFocus()
+        self.app.processEvents()
+        image = grid.grab().toImage()
+        scale = image.devicePixelRatio()
+        self.assertEqual(image.pixelColor(QPoint(10, 10) * scale).name(), "#0d0d0d")
+        self.assertEqual(len(grid._tiles), 2)
+        for tile in grid._tiles:
+            point = tile.mapTo(grid, QPoint(40, 40))
+            self.assertEqual(image.pixelColor(point * scale).name(), "#252525")
 
     def test_server_privileges_and_saved_preferences(self):
         from unittest.mock import Mock

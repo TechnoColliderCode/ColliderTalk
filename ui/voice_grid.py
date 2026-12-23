@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter
 
 from backend.teamtalk_values import STATUS_LABELS, STATUSMODE_AWAY, STATUSMODE_BUSY
 from .camera_panel import VideoView
-from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, RED, TEXT, TEXT_DIM, BORDER, YELLOW, FOCUS_BLUE, FOCUS_BLUE_GLOW
+from .style import DARK_BG, BG_SECONDARY, BG_TERTIARY, ACCENT, RED, TEXT, TEXT_DIM, BORDER, YELLOW, FOCUS_BLUE, FOCUS_BLUE_GLOW
 from .user_actions import UserActions
 from .i18n import tr
 
@@ -379,7 +379,7 @@ class VoiceGrid(QWidget):
     def __init__(self, server_page):
         super().__init__()
         self.server_page = server_page
-        self.setStyleSheet(f"background: {BG_SECONDARY};")
+        self.setStyleSheet(f"background: {DARK_BG};")
         # The accessible group directly owns its tiles. Neither the viewport
         # nor the group needs a Tab stop of its own.
         self.scroll = QGroupBox()
@@ -394,7 +394,7 @@ class VoiceGrid(QWidget):
         self.scroll_area.setWidget(self.scroll)
         self.scroll_area.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll_area.viewport().setStyleSheet(f"background-color: {BG_SECONDARY};")
+        self.scroll_area.viewport().setStyleSheet(f"background-color: {DARK_BG};")
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
