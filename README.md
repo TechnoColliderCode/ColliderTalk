@@ -66,6 +66,16 @@ The preview keeps completed chat and the current draft during automatic reconnec
 
 The Files tab handles one transfer at a time and shows progress. Press Space on **Cancel transfer** to stop it. Choose a new filename for downloads. The preview leaves existing files untouched. If an immediate upload retry fails with error 3009, wait for the server to close the cancelled transfer, then select **Retry upload** and choose the file again. The preview never retries automatically. Server quotas still apply. If a selected device disappears, choose a replacement in Sound settings. A stopped microphone stays muted until you unmute. Physical devices and live NVDA speech still need testing. See the [compatibility report and test instructions](native/collider_transport/README.md).
 
+### Manage a test server in the independent preview
+
+Open **Server Settings** from the server header. Administrators can use all sections. Accounts with delegated rights see **Server Properties**, **Banned Users**, or both. Use Tab between controls and Space to toggle the focused permission or log event.
+
+- **Server Properties** includes the multiline message of the day, login limits, timeout, outgoing bandwidth limits, automatic saving and server log events. Only edited settings are submitted. Wait for the server response. Use **Save Configuration** as an administrator to persist changes when automatic saving is off.
+- **User Accounts** has an **Edit Account** button. Check **Permissions and limits** before creating a user. Default accounts start with no rights selected. Grant voice and messaging rights explicitly as needed. Editing replaces the account settings, so re-enter the current password or set a new one. The preview discards passwords from account listings.
+- **Online Users** provides participant actions for users outside your current room. Use the participant menu to grant or remove operator status. If you have an operator password, open your own participant menu in the channel.
+- Use the channel menu to create and join a temporary room or create a permanent one if permitted. **Channel Properties** includes **Channel modes and limits**, codec presets and a separate operator password. Changing rooms mutes your microphone.
+- **Add Server Ban** and **Add Channel Ban** accept an offline username or an exact IP address. Check the scope in the confirmation before proceeding. A shared IP address may affect more than one person.
+
 ### Test the independent media bot
 
 In **Settings > Media Bot**, add a separate test account, select its saved server and connect. A blank channel joins the root. Choose **Play local audio** and select a file. The bot transmits over its own voice session. Muting your own microphone does not silence the bot. Use the bot's volume, Pause or Stop playback controls. Disconnecting the bot stops playback.
