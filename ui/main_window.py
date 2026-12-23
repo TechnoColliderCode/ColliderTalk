@@ -9,7 +9,7 @@ import queue
 import ctypes
 import subprocess
 
-from PySide6.QtWidgets import QMainWindow, QStackedWidget, QWidget, QVBoxLayout, QLabel
+from PySide6.QtWidgets import QMainWindow, QStackedWidget, QWidget, QVBoxLayout, QHBoxLayout, QLabel
 from PySide6.QtCore import Qt, Signal, QObject, QTimer
 from PySide6.QtGui import QShortcut, QKeySequence
 
@@ -99,7 +99,11 @@ class MainWindow(QMainWindow):
         self._backend_thread = None
 
         self.stack = QStackedWidget()
-        self.setCentralWidget(self.stack)
+        shell = QWidget()
+        self.setCentralWidget(shell)
+        layout = QHBoxLayout(shell)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
         # Start with the Home page only. The heavier Server and Settings
         # pages are created the first time the user opens them.
@@ -107,6 +111,9 @@ class MainWindow(QMainWindow):
         self._settings_page = None
         self.home_page = HomePage(self)
 
+        layout.addWidget(self.home_page.icon_bar)
+        layout.addWidget(self.stack, 1)
+        self.stack.currentChanged.connect(self.home_page._update_rail_styles)
         self.stack.addWidget(self.home_page)
 
         self.stack.setCurrentWidget(self.home_page)
@@ -144,6 +151,7 @@ class MainWindow(QMainWindow):
             from .server_page import ServerPage
             page = ServerPage(self)
             self._server_page = page
+            page.control_bar.mic_btn.toggled.connect(self.home_page._update_rail_styles)
             self.stack.addWidget(page)
         return self._server_page
 
@@ -871,6 +879,16 @@ class MainWindow(QMainWindow):
                 self._log_event(msg, "error")
 
     def connect_to_server(self, entry):
+        if self.client and self._server_page and self._server_page.current_server:
+            if self._server_page.current_server.id == entry.id:
+                self.home_page._return_to_call()
+                return
+            from PySide6.QtWidgets import QMessageBox
+            if QMessageBox.question(self, "Switch server", "Leave the current server and connect to this one?",
+                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                return
+            self.navigate_home()
         if self._reconnecting:
             self._stop_reconnect_state()
         self.start_backend()

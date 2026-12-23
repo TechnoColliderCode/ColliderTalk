@@ -291,7 +291,9 @@ class HomePage(QWidget):
         layout.setSpacing(0)
 
         # Far-left rail: app icon, Servers (top), DMs (bottom)
-        icon_bar = QFrame()
+        self.icon_bar = icon_bar = QFrame()
+        icon_bar.setAccessibleName("Navigation")
+        icon_bar.setParent(self)
         icon_bar.setFixedWidth(72)
         icon_bar.setStyleSheet(f"background: {BG_SECONDARY}; border-right: 1px solid {BORDER};")
         icon_layout = QVBoxLayout(icon_bar)
@@ -329,6 +331,12 @@ class HomePage(QWidget):
         self.servers_btn.clicked.connect(self._show_servers)
         icon_layout.addWidget(self.servers_btn, alignment=Qt.AlignmentFlag.AlignHCenter)
 
+        self.current_btn = QPushButton()
+        self.current_btn.setFixedSize(48, 48)
+        self.current_btn.installEventFilter(self)
+        self.current_btn.clicked.connect(self._return_to_call)
+        self.current_btn.hide()
+        icon_layout.addWidget(self.current_btn, alignment=Qt.AlignmentFlag.AlignHCenter)
         icon_layout.addStretch(1)
 
         self.dms_btn = QPushButton("D")
@@ -340,7 +348,6 @@ class HomePage(QWidget):
         self.dms_btn.clicked.connect(self._show_dms)
         icon_layout.addWidget(self.dms_btn, alignment=Qt.AlignmentFlag.AlignHCenter)
 
-        layout.addWidget(icon_bar)
 
         # Middle column: servers list or TTCom users list
         middle = QFrame()
@@ -683,11 +690,36 @@ class HomePage(QWidget):
             QPushButton:hover {{ background: {ACCENT}; color: #000; border-radius: 16px; }}
         """
 
-    def _update_rail_styles(self):
-        self.servers_btn.setStyleSheet(self._rail_button_style(self._view_mode == "servers"))
-        self.dms_btn.setStyleSheet(self._rail_button_style(self._view_mode == "dms"))
+    def _return_to_call(self):
+        window = self.main_window
+        if window.client:
+            window.stack.setCurrentWidget(window.server_page)
+            window.server_page.channel_sidebar.tree.setFocus()
+
+    def _update_rail_styles(self, *_):
+        window = self.main_window
+        page = window.stack.currentWidget()
+        self.icon_bar.setVisible(page is not window._settings_page)
+        server = window._server_page
+        active = bool(window.client and server and server.current_server)
+        self.current_btn.setVisible(active)
+        if active:
+            entry = server.current_server
+            name = entry.name or entry.host
+            mic = server.control_bar.mic_btn.isChecked()
+            label = "Return to " + name + (", microphone on" if mic else ", microphone muted")
+            self.current_btn.setAccessibleName(label)
+            self.current_btn.setToolTip(label)
+            self.current_btn.setText("Mic" if mic else name[:1].upper())
+        self.current_btn.setStyleSheet(self._rail_button_style(active and page is server))
+        self.servers_btn.setStyleSheet(self._rail_button_style(page is self and self._view_mode == "servers"))
+        self.dms_btn.setStyleSheet(self._rail_button_style(page is self and self._view_mode == "dms"))
+        for button in self.icon_bar.findChildren(QPushButton):
+            if ":focus" not in button.styleSheet():
+                button.setStyleSheet(button.styleSheet() + " QPushButton:focus { border: 3px solid #609fff; }")
 
     def _show_servers(self):
+        self.main_window.stack.setCurrentWidget(self)
         self._view_mode = "servers"
         self.mid_header.setText("  ColliderTalk")
         self.mid_stack.setCurrentWidget(self.server_list_page)
@@ -696,6 +728,7 @@ class HomePage(QWidget):
         self.refresh_servers()
 
     def _show_dms(self):
+        self.main_window.stack.setCurrentWidget(self)
         self._view_mode = "dms"
         self.mid_header.setText("  " + tr(self.main_window.settings_store, "TTCom Users"))
         self.mid_stack.setCurrentWidget(self.dm_list_page)

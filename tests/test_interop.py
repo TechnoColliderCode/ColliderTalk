@@ -753,6 +753,21 @@ class Interop(unittest.TestCase):
         self.assertTrue(window.client.audio.active)
         self.assertFalse(window.client.audio.enabled)
         self.assertIsNone(window.client.audio.source)
+        home = window.home_page
+        session = window.client
+        self.assertTrue(home.icon_bar.isVisible())
+        self.assertIn("Loopback", home.current_btn.accessibleName())
+        for button, mode in ((home.dms_btn, "dms"), (home.servers_btn, "servers")):
+            button.setFocus()
+            QTest.keyClick(button, Qt.Key_Return)
+            self.assertIs(window.stack.currentWidget(), home)
+            self.assertEqual(home._view_mode, mode)
+            self.assertIs(session, window.client)
+            QTest.keyClick(home.current_btn, Qt.Key_Space)
+            self.assertIs(window.stack.currentWidget(), page)
+            self.assertIs(self.app.focusWidget(), page.channel_sidebar.tree)
+        window.connect_to_server(entry)
+        self.assertIs(session, window.client)
         fake_format = SimpleNamespace(channelCount=lambda: 1)
         self.enterContext(patch("independent_audio._device", return_value=(None, fake_format)))
         self.enterContext(patch("independent_audio.QAudioSource"))

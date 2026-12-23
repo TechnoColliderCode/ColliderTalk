@@ -88,6 +88,8 @@ class SettingsPage(QWidget):
     def _go_back(self):
         if self._back_to == "server" and self.main_window.server_page.current_server:
             self.main_window.navigate_server()
+        elif self.main_window.client:
+            self.main_window.stack.setCurrentWidget(self.main_window.home_page)
         else:
             self.main_window.navigate_home()
 
