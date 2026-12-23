@@ -48,14 +48,15 @@ class Media:
 
     def flush(self, session):
         for _ in range(4):
-            if not self.send:
+            try:
+                cid, token, kind, timestamp, parts = self.send.popleft()
+            except IndexError:
                 break
-            cid, token, kind, timestamp, parts = self.send.popleft()
             if cid != session.channel_id or token is None:
                 continue
             if kind in (11, 13, 15):
                 for body in parts:
-                    if kind == 11 and not self.desktop.session:
+                    if kind == 11 and (not self.desktop.session or self.desktop.stamp != timestamp):
                         break
                     session.send_media(kind, timestamp, body)
             elif kind == 7:

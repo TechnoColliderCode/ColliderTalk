@@ -708,9 +708,16 @@ class HomePage(QWidget):
             name = entry.name or entry.host
             mic = server.control_bar.mic_btn.isChecked()
             label = "Return to " + name + (", microphone on" if mic else ", microphone muted")
+            sharing = server.control_bar.share_btn.isChecked()
+            camera = server.control_bar.camera_btn.isChecked()
+            if sharing:
+                label += ", screen sharing on"
+            if camera:
+                label += ", camera on"
             self.current_btn.setAccessibleName(label)
             self.current_btn.setToolTip(label)
-            self.current_btn.setText("Mic" if mic else name[:1].upper())
+            status = "Live" if sharing else "Cam" if camera else "Mic" if mic else name[:1].upper()
+            self.current_btn.setText(status)
         self.current_btn.setStyleSheet(self._rail_button_style(active and page is server))
         self.servers_btn.setStyleSheet(self._rail_button_style(page is self and self._view_mode == "servers"))
         self.dms_btn.setStyleSheet(self._rail_button_style(page is self and self._view_mode == "dms"))

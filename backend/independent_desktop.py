@@ -189,12 +189,12 @@ class Desktop:
                 self.next_send = now + .5
                 return
             self.previous = image
-            self.started = now
-        if now - self.started > 8:
+            self.last_progress = now
+        if now - self.last_progress > 8:
             self.stop()
             self.media.client.notice("Screen sharing stopped. The server did not acknowledge the update.")
             return
-        self.next_send = now + .15
+        self.next_send = now + .05
         self.media.send.append((self.media.client.my_channel_id, self, 11, self.stamp,
                                 list(self.pending.values())[:12]))
 
@@ -213,12 +213,15 @@ class Desktop:
                 sid, owner, sent = struct.unpack("<BHI", data[1])
                 if sid != self.session or owner != self.media.client.my_user_id or sent != self.stamp:
                     return
+                remaining = len(self.pending)
                 for i, in struct.iter_unpack("<H", data.get(2, b"")):
                     self.pending.pop(i, None)
                 for first, last in struct.iter_unpack("<HH", data.get(3, b"")):
                     for i in list(self.pending):
                         if first <= i <= last:
                             del self.pending[i]
+                if len(self.pending) < remaining:
+                    self.last_progress = time.monotonic()
                 if not self.pending:
                     self.next_send = time.monotonic() + .5
             elif kind == 15:

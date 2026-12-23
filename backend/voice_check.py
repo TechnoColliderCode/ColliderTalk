@@ -30,6 +30,23 @@ def run(app, window_type):
     independent_audio.QAudioSource = lambda *args: SimpleNamespace(
         stateChanged=SimpleNamespace(connect=lambda slot: None),
         start=lambda: reader, stop=lambda: None, deleteLater=lambda: None)
+    # Exercise the bundled codec libraries without opening a recording device.
+    from independent_video import Encoder, Decoder
+    from independent_desktop import encode, Viewer
+    import numpy as np
+    picture = np.zeros((240, 320, 4), dtype=np.uint8)
+    picture[:, :, 2] = 240
+    decoder = Decoder()
+    decoded = None
+    for part in Encoder(1).encode(picture):
+        decoded = decoder.feed(part)
+    if not decoded or decoded["width"] != 320:
+        return 10
+    viewer = Viewer()
+    for body in encode(picture[:20, :51], 1, None):
+        viewer.receive(1, 1, body)
+    if not viewer.surface or viewer.surface.frame()["data"] != picture[:20, :51].tobytes():
+        return 11
     window = window_type(independent=True)
     window.show()
     if os.environ.get("COLLIDER_CHECK_BOT") == "1":
@@ -82,6 +99,9 @@ def run(app, window_type):
         if sent == 0:
             if client.audio.enabled or client.audio.source is not None:
                 app.exit(4)
+                return
+            if not window.home_page.icon_bar.isVisible() or not window.home_page.current_btn.isVisible():
+                app.exit(12)
                 return
             client.audio.set_processing(dict(denoise=True, agc=True, echo_cancellation=True))
             window.server_page.control_bar.mic_btn.click()

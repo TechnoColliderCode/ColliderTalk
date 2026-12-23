@@ -151,7 +151,8 @@ class MainWindow(QMainWindow):
             from .server_page import ServerPage
             page = ServerPage(self)
             self._server_page = page
-            page.control_bar.mic_btn.toggled.connect(self.home_page._update_rail_styles)
+            for button in (page.control_bar.mic_btn, page.control_bar.camera_btn, page.control_bar.share_btn):
+                button.toggled.connect(self.home_page._update_rail_styles)
             self.stack.addWidget(page)
         return self._server_page
 

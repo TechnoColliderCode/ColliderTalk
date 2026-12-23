@@ -53,6 +53,36 @@ class ServerNavigation(unittest.TestCase):
             point = tile.mapTo(grid, QPoint(40, 40))
             self.assertEqual(image.pixelColor(point * scale).name(), "#252525")
 
+    def test_dense_screen_progress_and_timeout(self):
+        import numpy as np
+        from collections import deque
+        from unittest.mock import Mock, patch
+        from independent_desktop import Desktop, Viewer
+        client = Mock(my_channel_id=1, my_user_id=2)
+        media = SimpleNamespace(client=client, send=deque(), allowed=lambda *_: True)
+        sender = Desktop(media)
+        receiver = Viewer()
+        picture = np.random.default_rng(44).integers(0, 256, (340, 612, 4), dtype=np.uint8)
+        sender.capture = lambda: picture
+        self.assertTrue(sender.start())
+        for step in range(100):
+            now = 100 + step * .2
+            with patch("independent_desktop.time.monotonic", return_value=now):
+                sender.tick(now)
+                _, _, _, stamp, batch = media.send.popleft()
+                for packet in batch:
+                    ack = receiver.receive(2, stamp, packet)
+                    sender.receive(dict(user_id=0, kind=13, timestamp=0, body=ack))
+                if not sender.pending:
+                    break
+        self.assertFalse(sender.pending)
+        self.assertTrue(sender.session)
+        self.assertEqual(receiver.surface.frame()["data"], picture.tobytes())
+        sender.tick(now + 6)
+        sender.tick(now + 15)
+        self.assertFalse(sender.session)
+        client.notice.assert_called_once()
+
     def test_delegated_server_settings(self):
         from unittest.mock import Mock
         page = self.page

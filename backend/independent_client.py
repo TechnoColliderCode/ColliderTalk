@@ -295,7 +295,8 @@ class IndependentClient:
             return
         now = time.monotonic()
         self.media.expire(now)
-        self.media.desktop.tick(now)
+        if self.media.desktop.session:
+            self.media.desktop.tick(now)
         while self.incoming:
             cid, received, packet = self.incoming.popleft()
             uid = packet["user_id"]
@@ -518,6 +519,7 @@ class IndependentClient:
     def _reset_audio(self, samples):
         self.media.reset()
         self._mute()
+        self.incoming.clear()
         self._talking.clear()
         self.audio.joined(bool(samples), samples)
         if self.my_channel_id and not samples:
