@@ -143,6 +143,7 @@ class ServerNavigation(unittest.TestCase):
                         for name in ("first", "second")]
         client.unban_banned_entry = Mock()
         client.create_user_account = Mock()
+        client.get_user = lambda uid: self.users[1]
         client.kick_user = Mock()
         client.ban_user = Mock()
         client.create_channel = Mock(return_value=True)
@@ -173,6 +174,12 @@ class ServerNavigation(unittest.TestCase):
             client.ban_user.assert_called_once_with(2, 1)
             client.kick_user.assert_called_once_with(2, 1)
             info.assert_not_called()
+        stale = UserActions(self.page, self.users[1], dialog)
+        with patch.object(client, "get_user", return_value=dict(self.users[1], channel_id=2)), \
+                patch("ui.user_actions.announce"):
+            stale._kick_and_ban(True)
+        self.assertEqual(client.kick_user.call_count, 1)
+        self.assertEqual(client.ban_user.call_count, 1)
         with patch("ui.channel_sidebar.QInputDialog.getText", return_value=("Room", True)), \
                 patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
                 patch("ui.channel_sidebar.announce") as announce:

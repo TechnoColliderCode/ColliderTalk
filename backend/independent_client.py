@@ -155,7 +155,7 @@ class IndependentClient:
                     if method == "query":
                         token, command = args
                         result = session.command(command, **kwargs)
-                        queries[result] = dict(token=token, command=command, rows=[], ok=False)
+                        queries[result] = dict(token=token, command=command, rows=[], ok=False, page=kwargs)
                         continue
                     result = getattr(session, method)(*args, **kwargs)
                     if method == "command" and args[0] in actions:
@@ -201,6 +201,21 @@ class IndependentClient:
             elif event == "end":
                 query = queries.pop(int(data["id"]), None)
                 if query is not None:
+                    page = query["page"]
+                    if (query["ok"] and "count" in page and query["token"] == self._query_id
+                            and len(query["rows"]) == page["index"] + page["count"]):
+                        # Do not publish partial lists. Bound work if a server ignores the offset.
+                        query["ok"] = False
+                        page["index"] = len(query["rows"])
+                        if page["index"] < 100000:
+                            try:
+                                next_id = session.command(query["command"], **page)
+                            except TransportError:
+                                self.notice("Could not retrieve the next page.")
+                            else:
+                                queries[next_id] = query
+                                block = None
+                                continue
                     if query["command"] == "listaccounts" and query["ok"]:
                         known_accounts = {row["username"] for row in query["rows"]}
                     self.events.put(("query_done", query))

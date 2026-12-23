@@ -241,6 +241,14 @@ class ServerSettingsDialog(QDialog):
             QTableWidget::item:selected {{ background: {BG_TERTIARY}; color: {ACCENT}; }}
         """)
         layout.addWidget(self.online_table, 1)
+        if self.independent:
+            actions = QPushButton("Participant Actions")
+            actions.clicked.connect(self._online_actions)
+            self.online_table.itemActivated.connect(self._online_actions)
+            layout.addWidget(actions)
+            refresh = QPushButton("Refresh Online Users")
+            refresh.clicked.connect(self._refresh_online_users)
+            layout.addWidget(refresh)
         return w
 
     def _build_save_config(self):
@@ -507,6 +515,21 @@ class ServerSettingsDialog(QDialog):
             self.bans_table.blockSignals(False)
             self.bans_table.setUpdatesEnabled(True)
 
+    def _online_actions(self, *_):
+        from .user_actions import UserActions
+        item = self.online_table.item(self.online_table.currentRow(), 0)
+        if not item:
+            announce("Select a participant first.")
+            return
+        uid, username = item.data(Qt.ItemDataRole.UserRole)
+        user = self.server_page.main_window.client.get_user(uid)
+        if not user or user.get("username") != username:
+            announce("Participant left. Refreshing the list.")
+            self._refresh_online_users()
+            return
+        position = self.online_table.visualItemRect(item).center()
+        UserActions(self.server_page, user, self).exec_menu(self.online_table.viewport().mapToGlobal(position))
+
     def _refresh_online_users(self):
         try:
             users = self.server_page.main_window.client.server_users()
@@ -523,6 +546,7 @@ class ServerSettingsDialog(QDialog):
         self.online_table.setRowCount(len(users))
         for i, u in enumerate(users):
             self.online_table.setItem(i, 0, QTableWidgetItem(u.get("nickname", "")))
+            self.online_table.item(i, 0).setData(Qt.ItemDataRole.UserRole, (u.get("user_id"), u.get("username")))
             self.online_table.setItem(i, 1, QTableWidgetItem(u.get("username", "")))
             self.online_table.setItem(i, 2, QTableWidgetItem(channels.get(u.get("channel_id", 0), str(u.get("channel_id", "")))))
             self.online_table.setItem(i, 3, QTableWidgetItem(u.get("ip_address", "")))
@@ -640,6 +664,8 @@ class ServerSettingsDialog(QDialog):
                         return
                 elif any(row["username"].casefold() == username.casefold() for row in existing):
                     raise ValueError("That account already exists. Use Edit Account.")
+                if client is not self.server_page.main_window.client:
+                    return
                 extra = options.values()
             client.create_user_account(username, password, user_type, **extra)
         except Exception as e:
@@ -657,8 +683,10 @@ class ServerSettingsDialog(QDialog):
         if item is None:
             QMessageBox.information(self, tr(s, "Delete Account"), tr(s, "Select an account first."))
             return
+        client = self.server_page.main_window.client
         username = item.text()
-        if self.independent and item.data(Qt.ItemDataRole.UserRole) not in self.server_page.main_window.client._user_accounts:
+        account = item.data(Qt.ItemDataRole.UserRole)
+        if self.independent and account not in client._user_accounts:
             announce("Account list changed. Refresh and select the account again.")
             return
         reply = QMessageBox.question(
@@ -669,7 +697,10 @@ class ServerSettingsDialog(QDialog):
         if reply != QMessageBox.StandardButton.Yes:
             return
         try:
-            self.server_page.main_window.client.delete_user_account(username)
+            if self.independent and (client is not self.server_page.main_window.client or account not in client._user_accounts):
+                announce("The session or account changed. Reopen the account list.")
+                return
+            client.delete_user_account(username)
             if self.independent:
                 return
         except Exception as e:

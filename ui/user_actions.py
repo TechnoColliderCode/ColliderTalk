@@ -409,13 +409,26 @@ class UserActions:
             return self.server_page.main_window.client
         return None
 
+    def _moderation_target(self, channel_scope):
+        client = self._get_client()
+        if not self.independent:
+            return client
+        uid = self.user["user_id"]
+        current = client.get_user(uid) if client and client is self._session else None
+        if (not current or current.get("username") != self.user.get("username")
+                or (channel_scope and (not current.get("channel_id")
+                                       or current["channel_id"] != self.user.get("channel_id")))):
+            announce("Participant or channel changed. Reopen the participant menu.")
+            return None
+        return client
+
     def _kick_and_ban(self, channel_scope):
         from PySide6.QtWidgets import QMessageBox
         s = self.server_page.main_window.settings_store
         u = self.user
         name = u.get("nickname", "") or u.get("username", "Unknown")
         uid = u.get("user_id", 0)
-        client = self._get_client()
+        client = self._moderation_target(channel_scope)
         if client and uid:
             try:
                 if channel_scope:
@@ -442,7 +455,7 @@ class UserActions:
         u = self.user
         name = u.get("nickname", "") or u.get("username", "Unknown")
         uid = u.get("user_id", 0)
-        client = self._get_client()
+        client = self._moderation_target(True)
         if client and uid:
             ch_id = self._user_channel_id()
             client.kick_user(uid, ch_id)
@@ -456,7 +469,7 @@ class UserActions:
         u = self.user
         name = u.get("nickname", "") or u.get("username", "Unknown")
         uid = u.get("user_id", 0)
-        client = self._get_client()
+        client = self._moderation_target(False)
         if client and uid:
             client.kick_user_from_server(uid)
             if self.independent:

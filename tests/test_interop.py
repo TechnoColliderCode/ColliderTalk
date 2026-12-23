@@ -447,6 +447,11 @@ class Interop(unittest.TestCase):
         until(lambda: client._cmd_complete)
         self.assertEqual({"manager", "tester", "listener"}, {u["username"] for u in client._user_accounts})
         self.assertTrue(all("password" not in u for u in client._user_accounts))
+        for count in (1, 2):
+            client._query("listaccounts", index=0, count=count)
+            until(lambda: client._cmd_complete)
+            self.assertFalse(client._query_failed)
+            self.assertEqual({"tester", "listener", "manager"}, {u["username"] for u in client._user_accounts})
         client.create_user_account("temporary", secrets.token_hex(16), 1)
         until(lambda: any(e.get("message") == "User account created temporary" for e in events))
         client.delete_user_account("temporary")
@@ -596,6 +601,11 @@ class Interop(unittest.TestCase):
             dialog._delete_account()
             until(lambda: table.rowCount() == 3)
             announce.assert_any_call("User account removed temporary")
+        dialog.nav_list.setCurrentRow(2)
+        dialog.online_table.selectRow(0)
+        with patch("ui.user_actions.UserActions.exec_menu") as show:
+            dialog._online_actions()
+            show.assert_called_once()
         dialog.nav_list.setCurrentRow(3)
         dialog.info_motd.setPlainText("First line\nSecond line")
         dialog.limits["nUserTimeout"].setValue(73)
