@@ -73,6 +73,10 @@ The [bot runtime](../../backend/media_bot/independent_bot.py) connects a separat
 
 The background monitor follows the explicit encryption setting. Loopback certificate tests use an ephemeral test-only trust context to check success, a wrong hostname and an untrusted issuer. Neither the machine's certificate store nor the default verification policy is changed.
 
+## Offline visual checks
+
+[Frame conversion](../../backend/independent_frames.py) handles a complete VP8 keyframe and already ordered RGB32 zlib rectangles. The navigation test generates a two-color image in memory, checks orientation and rectangle updates in the Qt widgets, rejects bad data and verifies that chat retains keyboard focus. These helpers are source-only. Camera and screen controls remain disabled until the network packet layout, fragmentation, session negotiation and acknowledgments can be verified. The tests never read a camera or desktop.
+
 ## Requirements before switching the application
 
 The existing bindings declare 153 native function references. A replacement needs to cover the behavior actually used by the application and media bot. The experimental ABI cannot satisfy the existing ctypes bindings. Preserve the current UI and establish equivalent events for the Windows message loop, the worker queue and reconnect flow before switching providers.

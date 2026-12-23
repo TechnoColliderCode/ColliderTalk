@@ -38,6 +38,41 @@ class ServerNavigation(unittest.TestCase):
         self.page.voice_grid.refresh()
         self.app.processEvents()
 
+    def test_synthetic_video_and_desktop_keep_chat_focus(self):
+        import subprocess
+        import zlib
+        import imageio_ffmpeg
+        from backend.independent_frames import DesktopSurface, vp8_keyframe
+        self.users[0]["is_camera_on"] = True
+        self.page.voice_grid.refresh()
+        self.page.focus_chat_history()
+        view = self.page.chat_panel.chat_display
+        self.assertIs(self.app.focusWidget(), view)
+        red = bytes([0, 0, 255, 255])
+        blue = bytes([255, 0, 0, 255])
+        pixels = red * 1024 + blue * 1024
+        video = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "rawvideo",
+            "-pix_fmt", "bgra", "-s", "64x32", "-i", "pipe:0", "-frames:v", "1",
+            "-c:v", "libvpx", "-pix_fmt", "yuv420p", "-f", "ivf", "pipe:1"],
+            input=pixels, capture_output=True, timeout=5, check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        tile = self.page.voice_grid._tiles[0]
+        tile.set_video_frame(vp8_keyframe(video.stdout[44:]))
+        self.assertGreater(tile.video_view._image.pixelColor(10, 3).red(), 230)
+        self.assertGreater(tile.video_view._image.pixelColor(10, 27).blue(), 230)
+        surface = DesktopSurface(64, 32)
+        surface.update(0, 0, 64, 32, zlib.compress(pixels))
+        surface.update(5, 5, 3, 3, zlib.compress(blue*9))
+        for bad in (zlib.compress(red*10), zlib.compress(red*8), b"truncated"):
+            with self.assertRaises(ValueError):
+                surface.update(5, 5, 3, 3, bad)
+        self.assertEqual(surface.sequence, 2)
+        viewer = self.page.desktop_viewer
+        viewer.update_frame(surface.frame())
+        self.assertEqual(viewer.canvas._image.pixelColor(6, 6).blue(), 255)
+        self.assertEqual(viewer.canvas._image.pixelColor(9, 6).red(), 255)
+        self.assertIs(self.app.focusWidget(), view)
+
     def test_people_inside_group_before_controls_and_chat(self):
         sidebar = self.page.channel_sidebar
         sidebar.refresh()
