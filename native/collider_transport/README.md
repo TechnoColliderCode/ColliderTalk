@@ -46,6 +46,12 @@ The test uses both a blank channel path that auto-joins the root room and an exp
 
 The microphone starts muted. Late channel metadata can enable the voice path without starting capture. If unmute fails, the chat log and accessibility announcement distinguish deafen, missing channel membership or metadata, unsupported codec, account or classroom restrictions, UDP failure and input-device errors. Encrypted voice is still unavailable. Do not disable server encryption to work around this limitation.
 
+### Two-way codec check through the packaged window
+
+The opt-in executable suite also runs [an FFmpeg probe](../../tests/loopback_peer.py) against an isolated local server. The probe uses the independent control session for login and a separate Python UDP socket. FFmpeg encodes a generated 750 Hz mono signal. The preview checks the decoded samples in its playback queue. In the other direction, the preview sends a generated 500 Hz tone through the microphone button and simulated input. The probe wraps the returned Opus payloads in Ogg, decodes them with FFmpeg and measures the dominant frequency.
+
+The check requires an otherwise empty 48 kHz mono Opus root room with 40 ms packets. It checks the two-person roster, a private message exchange, microphone state before and after transmission, and a read-only statistics query for an administrator. It exits if it sees an unexpected participant. This tests server forwarding and codec interoperability using the project's understanding of packet framing. It does not establish compatibility with a separately developed TeamTalk client, physical audio or encrypted media.
+
 ## What was tested
 
 The loopback server reported version 5.23.0.5209 and protocol 5.14. The test suite exercises the DLL via its Python adapter. Results apply to this configuration.
@@ -71,6 +77,8 @@ The restart test saves the server name, message of the day, user limit and a per
 ### Reconnection and private messages
 
 Set `$env:COLLIDER_STRESS = '1'` before the suite for a 40-second mixed-traffic check. Two 20-second sessions exchange a total of 1,000 synthetic Opus packets and 100 channel messages with a restart between sessions. A loopback UDP relay drops one packet, delays another until after its successor and duplicates another in every 20 packets. Late and duplicate packets are discarded before decoding. The mixer inserts silence for short gaps. This check uses fresh logins. The separate window test exercises automatic reconnect.
+
+If TCP connects but the initial TeamTalk greeting times out, the preview retries once before sending any login. The retry keeps the original TLS setting. Certificate failures and rejected credentials do not trigger this retry.
 
 The transport checks for a silent connection after three keepalive intervals with a six-second minimum. A delayed fragmented reply resets the deadline. Closing a session clears incomplete messages, participants, DM windows, transfer controls and elevated UI state. The server restart test checks that completed chat and drafts survive automatic reconnection while the microphone stays off.
 

@@ -92,7 +92,17 @@ class IndependentClient:
         connected = False
         try:
             with IndependentSession(library_path()) as session:
-                session.connect(host, port, encrypted=encrypted)
+                try:
+                    session.connect(host, port, encrypted=encrypted)
+                except TransportError as exc:
+                    # The first socket is already closed and no login has been sent.
+                    # Never retry certificate failures, invalid greetings or authentication.
+                    if str(exc) != "server greeting timed out" or self.closed.is_set():
+                        raise
+                    self.notice("The server did not send its greeting. Retrying the connection once.")
+                    session.connect(host, port, encrypted=encrypted)
+                if self.closed.is_set():
+                    return
                 voice = False
                 reason = "Encrypted voice is unavailable in this preview." if encrypted else ""
                 if not encrypted:
@@ -113,7 +123,10 @@ class IndependentClient:
                 elif encrypted and "TLS" in str(exc):
                     self.events.put(("connect_crypt_error", {}))
                 else:
-                    self.events.put(("connect_failed", {}))
+                    failure = {}
+                    if str(exc) == "server greeting timed out":
+                        failure["message"] = "The server accepted the connection but did not send a TeamTalk greeting."
+                    self.events.put(("connect_failed", failure))
 
     def _loop(self, session, voice):
         login = None

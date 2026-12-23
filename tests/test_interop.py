@@ -138,6 +138,18 @@ class Interop(unittest.TestCase):
                     child.kill()
                     child.wait()
 
+    @unittest.skipUnless(os.getenv("COLLIDER_CHECK_EXE"), "Loopback voice diagnostic is opt-in")
+    def test_ffmpeg_voice_peer(self):
+        from loopback_peer import exercise
+        peer = self.enterContext(IndependentSession(DLL))
+        peer.connect("127.0.0.1", self.port, encrypted=False)
+        peer.do_login("Codec peer", "manager", self.password)
+        self.wait(peer, "end")
+        result = exercise(peer, self.port, "manager", self.password,
+                          packaged=os.environ["COLLIDER_CHECK_EXE"] == "packaged")
+        self.assertTrue(result["chat"])
+        self.assertEqual(result["sent"], 8)
+
     def test_udp_and_permission_diagnostics(self):
         from independent_client import IndependentClient
         device = self.enterContext(patch("independent_audio._device"))
@@ -1039,6 +1051,30 @@ class Interop(unittest.TestCase):
         client = self.enterContext(IndependentSession(DLL))
         with self.assertRaises(TransportError):
             client.connect("127.0.0.1", self.port, encrypted=True)
+
+    def test_greeting_retry_before_login_only(self):
+        from independent_client import IndependentClient
+        events = []
+        client = IndependentClient(None, events.append)
+        self.addCleanup(client.stop)
+        listener = self.enterContext(socket.socket())
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(2)
+        listener.settimeout(10)
+        port = listener.getsockname()[1]
+        client.start_connect("127.0.0.1", port, port)
+        with listener.accept()[0] as first:
+            first.settimeout(10)
+            self.assertEqual(first.recv(64), b"")
+        with listener.accept()[0] as second:
+            second.sendall(b"teamtalk userid=7 usertimeout=60\r\n")
+            deadline = time.monotonic() + 4
+            while not client.connected and time.monotonic() < deadline:
+                QTest.qWait(20)
+            self.assertTrue(client.connected)
+            self.assertFalse(client.logged_in)
+            self.assertTrue(any("Retrying" in e.get("message", "") for e in events))
+            client.stop()
 
     def test_silent_control_connection(self):
         listener = self.enterContext(socket.socket())

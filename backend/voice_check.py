@@ -17,6 +17,10 @@ from store import ServerEntry
 def run(app, window_type):
     port = int(os.environ["COLLIDER_CHECK_PORT"])
     password = os.environ.pop("COLLIDER_CHECK_PASSWORD")
+    peer_id = int(os.environ.get("COLLIDER_CHECK_PEER", 0))
+    username = os.environ.pop("COLLIDER_CHECK_USER", "tester")
+    if username != "tester" and not peer_id:
+        return 6
     sounds.play_event = ui.speech.speak = lambda *args, **kwargs: None
     monitor.MonitorService.start_service = lambda *args: None
     independent_client.sound_devices = lambda: ([], 0, 0)
@@ -30,20 +34,51 @@ def run(app, window_type):
     window.show()
     if os.environ.get("COLLIDER_CHECK_BOT") == "1":
         return bot_check(app, window, port, password)
+    if peer_id:
+        window.settings_store.set("display_name", "Collider synthetic check")
     window.connect_to_server(ServerEntry(name="Local check", host="127.0.0.1",
-        tcp_port=port, udp_port=port, username="tester", password=password,
+        tcp_port=port, udp_port=port, username=username, password=password,
         channel=os.environ.get("COLLIDER_CHECK_ROOM", "/Stereo/")))
     started = time.monotonic()
     sent = 0
+    received = False
+    replied = False
+    stats_requested = False
 
     def step():
-        nonlocal sent
+        nonlocal sent, received, replied, stats_requested
         client = window.client
-        if time.monotonic() - started > 8:
+        if time.monotonic() - started > (18 if peer_id else 12):
             app.exit(2)
             return
         if not client or not client.my_channel_id:
             return
+        if peer_id:
+            members = {u["user_id"] for u in client.channel_users(client.my_channel_id)}
+            expected = {peer_id, client.my_user_id}
+            if members - expected:
+                client.set_mic_enabled(False)
+                app.exit(7)
+                return
+            if members != expected:
+                if sent:
+                    client.set_mic_enabled(False)
+                    app.exit(8)
+                return
+            if sent == 0:
+                if len(window.server_page.voice_grid._tiles) != 2:
+                    return
+                if client.my_account_info().get("user_type") == 2:
+                    stats_requested = client.begin_query_server_stats()
+                client.send_user_message("Loopback ready", peer_id)
+            dm = window.server_page._dm_windows.get(peer_id)
+            if dm and not replied and any(m["message"] == "Loopback reply" for m in dm.messages):
+                replied = client.send_user_message("Loopback received", peer_id)
+            for block in client.audio.mixer.frames.get(peer_id, ()):
+                # The reference sender generates a 750 Hz tone.
+                crossings = ((block[:-1] < 0) & (block[1:] >= 0)).sum()
+                if max(block) > 500 and abs(crossings * 48000 / len(block) - 750) < 60:
+                    received = True
         if sent == 0:
             if client.audio.enabled or client.audio.source is not None:
                 app.exit(4)
@@ -65,6 +100,15 @@ def run(app, window_type):
         sent += 1
         if sent == 15:
             window.server_page.control_bar.mic_btn.click()
+            if client.audio.enabled or client.audio.source is not None:
+                app.exit(9)
+                return
+        if sent >= 15:
+            if peer_id and not (received and replied and dm and any(
+                    m["message"] == "Loopback confirmed" for m in dm.messages)):
+                return
+            if stats_requested and (not client._cmd_complete or not client._server_stats):
+                return
             app.exit(0)
 
     timer = QTimer(window)

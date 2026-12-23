@@ -41,6 +41,10 @@ def capture(client, samples):
 
 
 def reference_decode(client, codec, samples):
+    return decode_packets(codec, len(samples), list(capture(client, samples)))
+
+
+def decode_packets(codec, samples_per_packet, packets):
     if codec[0] == 3:
         name = "opus"
         rate = 48000
@@ -54,8 +58,8 @@ def reference_decode(client, codec, samples):
                            4, 1, -1, rate // 50, int(codec[0] == 2), codec[-2], 0, 0, 0)
         tags = bytes(8)
     ogg = page(head, 0, 0, 2) + page(tags, 1, 0, 0)
-    for i, payload in enumerate(capture(client, samples), 1):
-        ogg += page(payload, i+1, i * len(samples) * rate // 48000, 4 if i == 12 else 0)
+    for i, payload in enumerate(packets, 1):
+        ogg += page(payload, i+1, i * samples_per_packet * rate // 48000, 4 if i == len(packets) else 0)
     result = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-xerror",
         "-f", "ogg", "-c:a", name, "-i", "pipe:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"],
         input=ogg, capture_output=True, timeout=8, creationflags=subprocess.CREATE_NO_WINDOW)

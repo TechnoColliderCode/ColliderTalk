@@ -582,9 +582,11 @@ class MainWindow(QMainWindow):
             if self._reconnecting:
                 self._end_reconnect_attempt()
                 return
-            self._log_event(tr(self.settings_store, "Connection failed."), "error")
+            reason = event.get("message") if self.independent else None
+            self._log_event(reason or tr(self.settings_store, "Connection failed."), "error")
             from PySide6.QtWidgets import QMessageBox
-            QMessageBox.warning(self, tr(self.settings_store, "Connection Failed"), tr(self.settings_store, "Could not connect to server."))
+            QMessageBox.warning(self, tr(self.settings_store, "Connection Failed"),
+                                reason or tr(self.settings_store, "Could not connect to server."))
             self.navigate_home()
         elif name == "connection_lost":
             if self._reconnecting:
