@@ -673,6 +673,22 @@ class Interop(unittest.TestCase):
         with src.open("wb") as stream:
             for i in range(192):
                 stream.write(bytes([i]) * 65536)
+        relay.delay = 0.004
+        upload = client.send_file(src)
+        progress = self.wait(client, "transfer_progress")
+        if not progress["transferred"]:
+            progress = self.wait(client, "transfer_progress")
+        self.assertFalse(progress["inbound"])
+        self.assertTrue(0 < progress["transferred"] < src.stat().st_size)
+        client.cancel_transfer(upload)
+        self.wait(client, "transfer_cancelled")
+        relay.delay = 0
+        # Let the throttled relay forward the upload socket closure before reusing the name.
+        relay.workers[1].join(3)
+        self.assertFalse(relay.workers[1].is_alive())
+        client.change_nickname("Retry upload")
+        self.wait(client, "updateuser")
+        self.assertFalse(client.channel_files())
         client.send_file(src)
         self.wait(client, "file_complete")
         if not client.channel_files():
