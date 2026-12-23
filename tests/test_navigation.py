@@ -38,6 +38,37 @@ class ServerNavigation(unittest.TestCase):
         self.page.voice_grid.refresh()
         self.app.processEvents()
 
+    def test_private_history_scope_and_reused_ids(self):
+        import tempfile
+        from unittest.mock import patch
+        from backend import dm_store
+        from ui.dm_window import DMWindow
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(dm_store, "_DM_DIR", folder))
+        page = self.page
+        page.main_window.independent = True
+        page.current_server = SimpleNamespace(host="127.0.0.1", tcp_port=1234, encrypted=True)
+        client = page.main_window.client
+        client.my_account_info = lambda: {"username": "first"}
+        names = {2: "second", 3: "second"}
+        client.get_user = lambda uid: {"username": names[uid]}
+        def conversation(uid):
+            window = DMWindow(page, uid, "Guest")
+            self.addCleanup(window.close)
+            return window
+        dm_store.append_dm(2, "Legacy", "Unscoped text")
+        first = conversation(2)
+        self.assertEqual(first.messages, [])
+        first.receive_message(2, "Guest", "Scoped text")
+        self.assertEqual(conversation(3).history.toPlainText(), "Guest: Scoped text")
+        names[2] = "third"
+        self.assertEqual(conversation(2).messages, [])
+        with patch.object(client, "my_account_info", return_value={"username": "other"}):
+            self.assertEqual(conversation(3).messages, [])
+        page.current_server.tcp_port += 1
+        self.assertEqual(conversation(3).messages, [])
+        self.assertEqual(dm_store.load_dm(2)[0]["message"], "Unscoped text")
+
     def test_synthetic_video_and_desktop_keep_chat_focus(self):
         import subprocess
         import zlib

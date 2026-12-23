@@ -4,10 +4,12 @@ This experimental Windows DLL implements a subset of TeamTalk 5 using its own AP
 
 ## Build and verify
 
-From the repository root, use a 64-bit Rust MSVC toolchain, the C++ build tools, CMake and a Python 3.11+ environment with the project requirements installed. The Opus crate builds its codec dependency. The Speex bindings require libclang at build time. Install `libclang` in the active Python environment or point `LIBCLANG_PATH` at the directory containing libclang.dll. The PowerShell build script detects the Python package. See [codec notices](licenses) for Xiph Speex, speex-sys and the resampler. The optional server tests require a local TeamTalk server executable. For the TLS tests, put OpenSSL on PATH. They do not require a client SDK, microphone, speakers or saved login.
+From the repository root, use a 64-bit Rust MSVC toolchain, Visual Studio 2022 C++ build tools, CMake 3.24 or later and a Python 3.11+ environment with the project requirements installed. The Opus crate builds its codec dependency. The Speex bindings require libclang at build time. Install `libclang` in the active Python environment or point `LIBCLANG_PATH` at the directory containing libclang.dll. The PowerShell build script detects the Python package. See [codec notices](licenses) for Xiph Speex, speex-sys and the resampler. The optional server tests require a local TeamTalk server executable. For the TLS tests, put OpenSSL on PATH. They do not require a client SDK, microphone, speakers or saved login.
 
 ```powershell
 $env:LIBCLANG_PATH = python -c "import clang,pathlib; print(pathlib.Path(clang.__file__).parent/'native')"
+cmake -S native/audio_processing -B build/dsp -G "Visual Studio 17 2022" -A x64
+cmake --build build/dsp --config Release
 cargo build --manifest-path native/collider_transport/Cargo.toml --locked --release
 cargo test --manifest-path native/collider_transport/Cargo.toml --locked --release
 $env:COLLIDER_TEST_SERVER = 'C:\Program Files\TeamTalk5\tt5srv.exe'
@@ -36,15 +38,25 @@ The loopback server reported version 5.23.0.5209 and protocol 5.14. The test sui
 
 | Area | Verified | Still needed |
 | --- | --- | --- |
-| Sessions | Login, rejected login, joining by path, leaving, restart and reconnect with microphone off, roster, nickname and status | Long calls, multiple server versions, reconnection under packet loss |
-| Chat | Public and private multipart Unicode, private recipient isolation, admin broadcast and ordinary account refusal, quoted strings, opt-in avatar chunks kept out of chat | Persistent private history, interoperability with other clients |
+| Sessions | Login, rejected login, joining by path, leaving, restart and reconnect with microphone off, roster reset, draft retention, rejection of stale events, delayed split reply and silent peer detection, nickname and status | Long calls, multiple server versions, reconnection under packet loss |
+| Chat | Public and private multipart Unicode, private recipient isolation, account-scoped history and ID reuse, admin broadcast and ordinary account refusal, quoted strings, opt-in avatar chunks kept out of chat | Interoperability with other clients and real NVDA speech in private windows |
 | Voice | Synthesized tones over UDP, default 32 kbps VoIP and 48 kbps audio profiles, 10/20/40/60 ms at 48 kHz mono, 48 kHz stereo at 128 kbps, 8/12/16 kHz mono and 24 kHz stereo | Hardware latency and device changes, independent reference peers for multi-frame and Speex packets |
-| Local audio | Simulated microphone loss, refusal to switch to an unintended default, playback retries, voice activation, robot effect, left/right mute, volume, mixing, duplicate packets, gaps, WAV output and recording restriction | Microphone and speakers, noise reduction, automatic gain, echo cancellation, end-to-end screen recording |
-| Files | Upload, list, overwrite refusal, deletion, 12 MiB TLS transfer, mid-upload and mid-download cancellation, cleanup and byte-for-byte retry | One nonempty file at a time. Test above 2 GiB and over high-latency networks |
+| Local audio | Simulated microphone loss, refusal to switch to an unintended default, playback retries, voice activation, robot effect, left/right mute, volume, mixing, duplicate packets, gaps, WAV output and recording restriction, SpeexDSP on simulated noise, quiet tone and delayed echo | Physical microphone and speakers, measured real-room echo and latency, end-to-end screen recording |
+| Files | Upload, list, overwrite refusal, deletion, 12 MiB TLS transfer, mid-upload and mid-download cancellation, cleanup, explicit 3009 retry and byte-for-byte comparison | One nonempty file at a time. Test above 2 GiB and over high-latency networks |
 | Encryption | Login and file sockets through a trusted loopback TLS relay, rejection of plaintext, untrusted certificates and an untrusted replacement on download | Native encrypted TeamTalk server. Encrypted voice is unavailable |
-| Administration | Create and delete accounts, reject login after removal, deny restricted actions, list accounts without passwords, query statistics, create, edit and delete rooms, move, restrict, unrestrict, ban, unban and kick a participant, change subscriptions | Full permissions matrix, persistent configuration changes and account lifecycle through the UI |
+| Administration | Create and delete accounts, reject login after removal, deny restricted actions, list accounts without passwords, query statistics, create, edit and delete rooms, move, restrict, unrestrict, ban, unban and kick a participant, change subscriptions, confirmed account create/delete events, password protection changes, server settings update and save acknowledgement | Full permissions matrix, persistence after restarting the server and end-to-end admin dialogs |
 | Accessibility | File progress value, Space to cancel and return focus, live local messages, chat caret and selection stability, keyboard navigation, accessible parent of participant tiles and focus order | Actual NVDA speech, braille, live call announcements and sustained use on Windows |
 | Other features | Existing three-column Qt window retained | Camera, screen sharing, desktop audio, dedicated media streams and the bot's online sources |
+
+### Reconnection and private messages
+
+The transport checks for a silent connection after three keepalive intervals with a six-second minimum. A delayed fragmented reply resets the deadline. Closing a session clears incomplete messages, participants, DM windows, transfer controls and elevated UI state. The server restart test checks that completed chat and drafts survive automatic reconnection while the microphone stays off.
+
+Private history uses the existing local JSON store with a key derived from host, TCP port, encryption mode and both account names. The key scopes the filename. It does not encrypt the contents. Account names can be shared or reassigned, so only use private accounts you trust. The preview skips unscoped legacy histories and avoids writing DM text to the exportable event log.
+
+### Speech processing
+
+The [CMake build](../audio_processing/CMakeLists.txt) verifies the SHA-256 of the [Xiph SpeexDSP 1.2.1 release](https://downloads.xiph.org/releases/speex/speexdsp-1.2.1.tar.gz) and builds a separate DLL. Capture uses 10 ms mono blocks at 48 kHz. The echo reference uses audio accepted for playback. Muting or changing rooms releases processing state. The synthetic test checks that steady noise and a delayed copy of the playback reference each fall below half their original RMS level, and a quiet tone gains at least 20 percent. This does not measure real device delay or speech quality.
 
 ### Experimental voice compatibility
 
@@ -66,12 +78,12 @@ A separate one-time comparison used a stock SDK peer with a virtual output devic
 - Send commands using typed fields. Keep polling for command results and asynchronous events. Command submission alone does not mean the server accepted a request. A null poll result indicates that no complete event was available.
 - The network worker queues plain records. A Qt timer delivers them on the GUI thread. UI controls, messages and accessibility events use the same main window as the regular application.
 - The transport validates the room profile before opening the audio path. Qt captures and plays PCM16 blocks at the room interval. The mixer rejects duplicate and old packets and inserts silence for short gaps. Blocks cross the DLL boundary as JSON, so sustained CPU and latency measurements are still needed.
-- File registration runs on the control connection. A separate worker exchanges bytes with the same peer. Downloads require a new local path. Uploads read 16 KiB blocks. Downloads use at most 64 KiB per read and publish a temporary file in the destination directory only after receiving the declared length and syncing it. Cancelling interrupts the transfer socket and leaves the control connection available. A slow relay can still be forwarding bytes when cancellation returns. Reusing an upload name before the server sees socket closure can produce error 3009. Retry after the server releases the file.
+- File registration runs on the control connection. A separate worker exchanges bytes with the same peer. Downloads require a new local path. Uploads read 16 KiB blocks. Downloads use at most 64 KiB per read and publish a temporary file in the destination directory only after receiving the declared length and syncing it. Cancelling interrupts the transfer socket and leaves the control connection available. A slow relay can still be forwarding bytes when cancellation returns. Reusing an upload name before the server sees socket closure can produce error 3009. The Retry upload control requires a fresh file selection after the server releases the file. The client refuses names already present in the channel listing.
 - To verify a packaged build, run `tests/smoke_independent.ps1` from PowerShell with the build environment active. It checks the packaged DLL hash, native imports and Python archive before starting the preview offscreen with a temporary profile. It does not install software or launch the regular client.
 
 ## Independent media bot
 
-The [bot runtime](../../backend/media_bot/independent_bot.py) connects a separate account, joins a configured room, and checks transmission rights. The [playback adapter](../../backend/media_bot/voice_playback.py) mixes the FFmpeg player's stereo PCM to mono and sends paced voice packets. The packaged test plays a generated WAV file on loopback. Tests cover a zero-volume start, a live volume change, authorized playback commands and rejection of a user whose nickname matches an authorized account. File selection remains local. This path does not implement TeamTalk's separate media stream protocol.
+The [bot runtime](../../backend/media_bot/independent_bot.py) connects a separate account, joins a configured room, and checks transmission rights. The [playback adapter](../../backend/media_bot/voice_playback.py) mixes the FFmpeg player's stereo PCM to mono and sends paced voice packets. The packaged test plays a generated WAV file on loopback. Tests cover a zero-volume start, a live volume change, pause, resume, seek, playback rate, local volume limits, preserved zero volume and rejection of a user whose nickname matches an authorized account. File selection remains local. This path does not implement TeamTalk's separate media stream protocol.
 
 The [TLS test relay](../../tests/tls_relay.py) terminates TLS on 127.0.0.1 and forwards plaintext over loopback to a temporary TeamTalk server. Only the test session explicitly trusts the generated certificate. Both control and file sockets use that session's certificate policy. Replacing the certificate with an untrusted one prevents download while the existing control session remains usable. The preview uses system trust by default.
 
