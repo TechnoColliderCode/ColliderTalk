@@ -353,6 +353,11 @@ class ServerSettingsDialog(QDialog):
         """)
         layout.addWidget(self.bans_table, 1)
 
+        if self.independent:
+            from .admin_fields import request_ban
+            add_ban = QPushButton("Add Server Ban")
+            add_ban.clicked.connect(lambda: request_ban(self, self.server_page))
+            layout.addWidget(add_ban, alignment=Qt.AlignmentFlag.AlignLeft)
         unban_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Unban Selected"))
         unban_btn.setAccessibleName(tr(self.server_page.main_window.settings_store, "Unban Selected User"))
         unban_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Remove the selected user from the ban list"))

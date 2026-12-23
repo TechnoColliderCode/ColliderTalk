@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QGridLayout, QLabel, QLineEdit,
     QPushButton, QMessageBox, QTableWidget, QTableWidgetItem, QHeaderView,
-    QAbstractItemView, QCheckBox, QComboBox, QSpinBox, QGroupBox,
+    QAbstractItemView, QCheckBox, QComboBox, QSpinBox, QGroupBox, QTabWidget, QWidget,
 )
 from PySide6.QtWidgets import QApplication
 
@@ -129,7 +129,22 @@ class ChannelPropertiesDialog(QDialog):
         self.permanent_cb.setAccessibleDescription(
             tr(self.store, "Keep the channel after everyone leaves it"))
         form.addRow("", self.permanent_cb)
-        layout.addLayout(form)
+        self.independent = getattr(server_page.main_window, "independent", False)
+        if self.independent:
+            from .admin_fields import scrollable
+            self.initial = details
+            self.root = not details.get("parent_id")
+            self.name_edit.setReadOnly(self.root)
+            self.permanent_cb.setEnabled(not self.root)
+            tabs = QTabWidget()
+            general = QWidget()
+            general.setLayout(form)
+            tabs.addTab(general, "General")
+            tabs.addTab(scrollable(self._advanced(details)), "Channel modes and limits")
+            layout.addWidget(tabs)
+            self.resize(570, 545)
+        else:
+            layout.addLayout(form)
 
         row = QHBoxLayout()
         row.addStretch(1)
@@ -146,13 +161,76 @@ class ChannelPropertiesDialog(QDialog):
         row.addWidget(self.save_btn)
         layout.addLayout(row)
 
+    def _advanced(self, details):
+        from .admin_fields import FlagList
+        panel = QWidget()
+        form = QFormLayout(panel)
+        self.modes = FlagList("Channel modes", (
+            "Single transmitter", "Classroom", "Operator receive only", "Disable voice activation",
+            "Disable recording", "Hidden channel"), details.get("channel_type", 0) >> 1)
+        form.addRow("Channel modes", self.modes)
+        self.op_password = QLineEdit()
+        self.op_password.setAccessibleName("New operator password, leave blank to keep")
+        self.op_password.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow("New operator password", self.op_password)
+        self.clear_op = QCheckBox("Remove operator password")
+        self.clear_op.toggled.connect(self.op_password.setDisabled)
+        form.addRow(self.clear_op)
+        self.codec = QComboBox()
+        self.codec.setAccessibleName("Channel audio codec")
+        self.codec.addItem("Keep current " + str(details.get("audiocodec", "")))
+        for label, profile in (
+            ("Opus mono 32 kbps, 40 ms", [3,48000,1,2048,10,1,0,32000,1,0,1920,1]),
+            ("Opus stereo 128 kbps, 20 ms", [3,48000,2,2049,10,1,0,128000,1,0,960,1]),
+            ("Speex wideband, 40 ms", [1,1,6,2,0]),
+            ("Speex VBR ultra-wideband, 60 ms", [2,2,7,0,0,0,3,1]),
+        ):
+            self.codec.addItem(label, profile)
+        form.addRow("Audio codec", self.codec)
+        self.extra = {}
+        for key, name, default in (("voicetot", "Voice time limit (ms)", 0),
+                                   ("mediafiletot", "Media time limit (ms)", 0),
+                                   ("switchdelay", "Transmitter switch delay (ms)", 500),
+                                   ("userdata", "Channel user data", 0)):
+            field = QSpinBox()
+            field.setAccessibleName(name)
+            field.setRange(-2147483648 if key == "userdata" else 0, 2147483647)
+            field.setValue(details.get(key, default))
+            self.extra[key] = (field, field.value())
+            form.addRow(name, field)
+        self.quota = QLineEdit(str(details.get("disk_quota", 0)))
+        self.quota.setAccessibleName("Disk quota in bytes")
+        form.addRow("Disk quota (bytes)", self.quota)
+        return panel
+
+    def _advanced_values(self):
+        if self.client is not self.server_page.main_window.client:
+            raise ValueError("Session changed. Reopen channel properties.")
+        changes = {k: field.value() for k, (field, old) in self.extra.items() if field.value() != old}
+        modes = self.modes.value() << 1
+        mask = (self.initial.get("channel_type", 0) ^ modes) & 0x7e
+        if mask:
+            changes.update(modes=modes, mode_mask=mask)
+        if "switchdelay" in changes and not modes & 2:
+            raise ValueError("Switch delay requires single transmitter mode.")
+        if self.codec.currentIndex():
+            changes["audiocodec"] = self.codec.currentData()
+        if self.clear_op.isChecked() or self.op_password.text():
+            changes["oppassword"] = "" if self.clear_op.isChecked() else self.op_password.text()
+        quota = int(self.quota.text())
+        if not 0 <= quota < 2 ** 63:
+            raise ValueError("Invalid disk quota.")
+        if quota != self.initial.get("disk_quota", 0):
+            changes["diskquota"] = quota
+        return changes
+
     def _toggle_password_visibility(self, checked):
         mode = QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
         self.password_edit.setEchoMode(mode)
 
     def _save(self):
         name = self.name_edit.text().strip()
-        if not name:
+        if not name and not (self.independent and self.root):
             QMessageBox.warning(self, tr(self.store, "Channel Properties"),
                                 tr(self.store, "Channel name is required."))
             return
@@ -167,6 +245,15 @@ class ChannelPropertiesDialog(QDialog):
         elif self.password_edit.text():
             fields["password"] = self.password_edit.text()
         try:
+            if self.independent:
+                fields = {k: v for k, v in fields.items() if v != self.initial.get(k)}
+                if self.root:
+                    fields.pop("name", None)
+                    fields.pop("permanent", None)
+                fields.update(self._advanced_values())
+                if not fields:
+                    self.reject()
+                    return
             result = self.client.update_channel(self.channel_id, fields)
         except Exception as e:
             QMessageBox.warning(self, tr(self.store, "Error"), str(e))
@@ -224,6 +311,10 @@ class ChannelBannedUsersDialog(QDialog):
         layout.addWidget(self.table, 1)
 
         row = QHBoxLayout()
+        if self.independent:
+            add_ban = QPushButton("Add Channel Ban")
+            add_ban.clicked.connect(self._add_ban)
+            row.addWidget(add_ban)
         self.unban_btn = _button(tr(self.store, "Unban Selected"), tr(self.store, "Unban Selected"),
                                  self, danger=True)
         self.unban_btn.setEnabled(False)
@@ -240,6 +331,11 @@ class ChannelBannedUsersDialog(QDialog):
         self._poll_timer.timeout.connect(self._poll)
         self.finished.connect(self._poll_timer.stop)
         self._request_bans()
+
+    def _add_ban(self):
+        from .admin_fields import request_ban
+        if self.client is self.server_page.main_window.client and request_ban(self, self.server_page, self.channel_id):
+            self._request_bans()
 
     def _request_bans(self):
         try:

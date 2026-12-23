@@ -335,7 +335,9 @@ class IndependentSession:
                 if key in fields:
                     channel[key] = fields[key]
             for key, alias in (("type", "channel_type"), ("maxusers", "max_users"),
-                               ("diskquota", "disk_quota")):
+                               ("diskquota", "disk_quota"), ("voicetot", "voicetot"),
+                               ("mediafiletot", "mediafiletot"), ("userdata", "userdata"),
+                               ("switchdelay", "switchdelay")):
                 if key in fields:
                     channel[alias] = int(fields[key])
             if "audiocodec" in fields:

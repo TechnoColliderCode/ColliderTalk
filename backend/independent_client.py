@@ -141,6 +141,7 @@ class IndependentClient:
             "newaccount": "User account created", "delaccount": "User account removed",
             "makechannel": "Channel created", "updatechannel": "Channel updated",
             "removechannel": "Channel removed", "moveuser": "User moved",
+            "op": "Channel operator status updated",
             "kick": "User kicked", "ban": "User banned", "unban": "Ban removed",
             "updateserver": "Server settings updated", "saveconfig": "Server configuration saved",
         }
@@ -635,12 +636,27 @@ class IndependentClient:
         params = {k: fields[k] for k in ("name", "topic", "password") if k in fields}
         if "max_users" in fields:
             params["maxusers"] = fields["max_users"]
+        for key in ("oppassword", "diskquota", "voicetot", "mediafiletot", "switchdelay", "userdata", "audiocodec"):
+            if key in fields:
+                params[key] = fields[key]
+        if "mode_mask" in fields:
+            mask = fields["mode_mask"] & 0x7e
+            params["type"] = (details["channel_type"] & ~mask) | (fields["modes"] & mask)
         if "permanent" in fields:
-            params["type"] = (details["channel_type"] & ~1) | int(fields["permanent"])
+            params["type"] = (params.get("type", details["channel_type"]) & ~1) | int(fields["permanent"])
         return self._command("updatechannel", chanid=channel_id, **params)
 
     def doRemoveChannel(self, channel_id):
         return self._command("removechannel", chanid=channel_id)
+
+    def set_channel_operator(self, channel_id, user_id, enabled, password=""):
+        user = self.get_user(user_id)
+        if not channel_id or not user or user["channel_id"] != channel_id:
+            raise ValueError("The participant is no longer in that channel.")
+        params = dict(chanid=channel_id, userid=user_id, opstatus=int(enabled))
+        if password:
+            params["oppassword"] = password
+        return self._command("op", **params)
 
     def is_channel_operator(self, channel_id):
         return self.my_user_id in self.channel_details(channel_id).get("operators", ())
@@ -679,6 +695,24 @@ class IndependentClient:
 
     def ban_user_from_server(self, user_id):
         return self._command("ban", userid=user_id)
+
+    def add_ban(self, *, username="", ip_address="", channel_id=0):
+        from ipaddress import ip_address as parse_ip
+        username, ip_address = username.strip(), ip_address.strip()
+        if not (username or ip_address):
+            raise ValueError("Enter a username or an IP address.")
+        params = {}
+        if ip_address:
+            params["ipaddr"] = str(parse_ip(ip_address))
+        if username:
+            params["username"] = username
+        if channel_id:
+            path = self.channel_path(channel_id)
+            if not path:
+                raise ValueError("The channel is no longer available.")
+            params["channel"] = path
+        kind = (1 if channel_id else 0) | (2 if ip_address else 0) | (4 if username else 0)
+        return self._command("ban", type=kind, **params)
 
     def unban_banned_entry(self, ban):
         return self._command("unban", ipaddr=ban["ip_address"], username=ban["username"],

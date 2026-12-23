@@ -24,6 +24,7 @@ class UserActions:
     def __init__(self, server_page, user, parent, on_change=None):
         self.server_page = server_page
         self.independent = getattr(getattr(server_page, "main_window", None), "independent", False)
+        self._session = server_page.main_window.client if self.independent else None
         self.user = dict(user or {})
         self.parent = parent
         self._on_change = on_change
@@ -59,6 +60,16 @@ class UserActions:
 
         channel = self.user.get("channel_id", 0)
         rights = self.server_page.moderation_actions(channel) if self.independent else set()
+
+        if self.independent and uid and channel and ("operator" in rights or self.is_me):
+            operators = self._session.channel_details(channel).get("operators", ())
+            enable = uid not in operators
+            needs_password = "operator" not in rights
+            label = "Grant channel operator" if enable else "Remove channel operator"
+            if needs_password:
+                label += " with password"
+            action = menu.addAction(label)
+            action.triggered.connect(lambda: self._operator(enable, needs_password))
 
         # Always show the moderation structure on other people's profiles;
         # entries are greyed out when your account lacks the permission.
@@ -127,6 +138,25 @@ class UserActions:
                 action.setEnabled(enabled)
                 if enabled:
                     action.triggered.connect(handler)
+
+    def _operator(self, enable, needs_password):
+        from PySide6.QtWidgets import QInputDialog, QLineEdit
+        password = ""
+        if needs_password:
+            password, ok = QInputDialog.getText(self.parent, "Channel operator", "Operator password",
+                                                QLineEdit.EchoMode.Password)
+            if not ok or not password:
+                return
+        client = self._session
+        uid = self.user["user_id"]
+        current = client.get_user(uid) if client is self._get_client() else None
+        if not current or current.get("username") != self.user.get("username"):
+            announce("Participant changed. Reopen the participant menu.")
+            return
+        try:
+            client.set_channel_operator(self.user["channel_id"], uid, enable, password)
+        except ValueError as exc:
+            announce(str(exc))
 
     def _show_user_info(self):
         from PySide6.QtWidgets import QMessageBox

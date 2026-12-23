@@ -468,6 +468,18 @@ class Interop(unittest.TestCase):
         until(lambda: client._cmd_complete)
         self.assertGreaterEqual(client._server_stats["users_peak"], 2)
         self.assertTrue({"video_rx", "files_tx", "desktop_rx", "media_tx", "uptime_ms"} <= client._server_stats.keys())
+        with self.assertRaises(ValueError):
+            client.add_ban(channel_id=999, username="absent")
+        with self.assertRaises(ValueError):
+            client.add_ban(ip_address="bad address")
+        client.add_ban(ip_address="192.0.2.111")
+        client.begin_list_bans()
+        until(lambda: client._cmd_complete)
+        self.assertEqual(client._bans[0]["ip_address"], "192.0.2.111")
+        client.unban_banned_entry(client._bans[0])
+        client.begin_list_bans()
+        until(lambda: client._cmd_complete)
+        self.assertFalse(client._bans)
         client.unsubscribe_user(peer.user_id, 16)
         until(lambda: not client.get_user(peer.user_id)["local_subscriptions"] & 16)
         client.subscribe_user(peer.user_id, 16)
@@ -604,12 +616,34 @@ class Interop(unittest.TestCase):
         props = ChannelPropertiesDialog(page, page, cid)
         props.show()
         props.topic_edit.setText("Test updates")
+        props.modes.item(0).setCheckState(Qt.CheckState.Checked)
+        props.extra["switchdelay"][0].setValue(650)
+        props.extra["voicetot"][0].setValue(12000)
+        props.extra["mediafiletot"][0].setValue(13000)
+        props.quota.setText("7654321")
+        props.codec.setCurrentIndex(2)
+        props.op_password.setText(self.password)
         QTest.keyClick(props.save_btn, Qt.Key_Space)
         until(lambda: client.channel_details(cid).get("topic") == "Test updates")
+        room = client.channel_details(cid)
+        for key, value in dict(channel_type=3, switchdelay=650, disk_quota=7654321,
+                               voicetot=12000, mediafiletot=13000).items():
+            self.assertEqual(room[key], value)
+        self.assertIn("128000", room["audiocodec"])
         page.toggle_select_for_move(client.get_user(peer.user_id))
         page.channel_sidebar._move_selected_here(cid)
         until(lambda: client.get_user(peer.user_id)["channel_id"] == cid)
         participant = client.get_user(peer.user_id)
+        from ui.accessibility import AccessibleMenu
+        for label, enabled in (("Grant channel operator", True), ("Remove channel operator", False)):
+            menu = AccessibleMenu(page)
+            UserActions(page, participant, page).build_menu(menu)
+            next(a for a in menu.actions() if a.text() == label).trigger()
+            until(lambda: (peer.user_id in client.channel_details(cid)["operators"]) == enabled)
+        peer.command("op", userid=peer.user_id, chanid=cid, opstatus=1, oppassword=self.password)
+        until(lambda: peer.user_id in client.channel_details(cid)["operators"])
+        client.set_channel_operator(cid, peer.user_id, False)
+        until(lambda: peer.user_id not in client.channel_details(cid)["operators"])
         for allowed in (False, True):
             control = TransmissionControlDialog(page, page, participant)
             control.show()
@@ -633,6 +667,16 @@ class Interop(unittest.TestCase):
         self.assertFalse(bans.unban_btn.isEnabled())
         until(lambda: bans.table.rowCount() == 0)
         self.assertEqual(client._bans, [])
+        from PySide6.QtWidgets import QInputDialog
+        with patch.object(QInputDialog, "getItem", return_value=("Username", True)), \
+                patch.object(QInputDialog, "getText", return_value=("absent", True)), \
+                patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            bans._add_ban()
+        until(lambda: bans.table.rowCount() == 1)
+        self.assertEqual(client._bans[0]["username"], "absent")
+        self.assertEqual(client._bans[0]["ban_types"], 5)
+        bans._unban_selected()
+        until(lambda: bans.table.rowCount() == 0)
         bans.close()
         with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
             page.channel_sidebar._delete_channel(cid)

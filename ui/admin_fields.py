@@ -109,3 +109,31 @@ class AccountOptions(QWidget):
         if len(channels) > 16:
             raise ValueError("Select at most 16 automatic operator channels.")
         return dict(options, user_rights=self.rights.value(), cmdflood=[count, interval], opchannels=channels)
+
+def request_ban(parent, page, channel_id=0):
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+    client = page.main_window.client
+    scope = client.channel_path(channel_id) if channel_id else "entire server"
+    if not scope:
+        return False
+    title = f"Add ban ({scope})"
+    mode, ok = QInputDialog.getItem(parent, title, "Ban by", ["Username", "IP address"], 0, False)
+    if not ok:
+        return False
+    value, ok = QInputDialog.getText(parent, title, mode)
+    if not ok or not value.strip():
+        return False
+    answer = QMessageBox.question(parent, title, f"Ban {mode.lower()} {value.strip()} from {scope}?",
+                                  QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                  QMessageBox.StandardButton.No)
+    if answer != QMessageBox.StandardButton.Yes or client is not page.main_window.client:
+        return False
+    if channel_id and client.channel_path(channel_id) != scope:
+        QMessageBox.warning(parent, title, "Channel changed. Reopen the ban list.")
+        return False
+    try:
+        key = "username" if mode == "Username" else "ip_address"
+        return client.add_ban(channel_id=channel_id, **{key: value})
+    except ValueError as exc:
+        QMessageBox.warning(parent, title, str(exc))
+        return False

@@ -716,10 +716,10 @@ class ServerPage(QWidget):
             return set()
         account = client.my_account_info()
         if account.get("user_type") == 2:
-            return {"create", "modify", "move", "kick", "ban", "room_kick", "room_ban"}
+            return {"create", "modify", "move", "kick", "ban", "operator", "room_kick", "room_ban"}
         rights = account.get("user_rights", 0)
         actions = {name for name, mask in (("create", 4 | 8), ("modify", 8),
-                   ("move", 128), ("kick", 32), ("ban", 64)) if rights & mask}
+                   ("operator", 256), ("move", 128), ("kick", 32), ("ban", 64)) if rights & mask}
         if "kick" in actions:
             actions.add("room_kick")
         if "ban" in actions:
