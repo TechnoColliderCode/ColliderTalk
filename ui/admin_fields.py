@@ -1,6 +1,7 @@
 """Accessible controls for the independent server settings dialogs."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QListWidget, QListWidgetItem, QScrollArea
+from PySide6.QtWidgets import (QListWidget, QListWidgetItem, QScrollArea, QWidget,
+                               QFormLayout, QLineEdit, QSpinBox)
 
 
 # Bit order follows UserRight and ServerLogEvent in the TeamTalk API.
@@ -61,3 +62,50 @@ def scrollable(widget):
     area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     area.setWidget(widget)
     return area
+
+class AccountOptions(QWidget):
+    def __init__(self, account, client):
+        super().__init__()
+        form = QFormLayout(self)
+        self.rights = FlagList("Account permissions", RIGHTS, account.get("user_rights", 0))
+        form.addRow("Permissions", self.rights)
+        self.inputs = {}
+        for key, label in (("note", "Account note"), ("initchan", "Initial channel path")):
+            field = QLineEdit(account.get(key, ""))
+            field.setAccessibleName(label)
+            form.addRow(label, field)
+            self.inputs[key] = field
+        limits = account.get("cmdflood") or (0, 0)
+        for key, label, value in (
+            ("userdata", "User data", account.get("userdata", 0)),
+            ("audiocodeclimit", "Codec limit (bits/s)", account.get("audiocodeclimit", 0)),
+            ("commands", "Maximum commands", limits[0]),
+            ("interval", "Command interval (ms)", limits[1]),
+        ):
+            field = QSpinBox()
+            field.setRange(-2147483648 if key == "userdata" else 0, 2147483647)
+            field.setAccessibleName(label)
+            field.setValue(value)
+            form.addRow(label, field)
+            self.inputs[key] = field
+        selected = account.get("opchannels", ())
+        rooms = {room["channel_id"]: client.channel_path(room["channel_id"])
+                 for room in client.channels() if room.get("permanent")}
+        for cid in selected:
+            rooms.setdefault(cid, f"Channel {cid} (unavailable)")
+        self.ids = list(rooms)
+        self.rooms = FlagList("Automatic operator channels", rooms.values(),
+                              sum(1 << i for i, cid in enumerate(self.ids) if cid in selected))
+        form.addRow("Automatic operator", self.rooms)
+
+    def values(self):
+        options = {k: field.text() if isinstance(field, QLineEdit) else field.value()
+                   for k, field in self.inputs.items()}
+        count, interval = options.pop("commands"), options.pop("interval")
+        if bool(count) != bool(interval):
+            raise ValueError("Set both command limits or leave both at zero.")
+        mask = self.rooms.value()
+        channels = [cid for i, cid in enumerate(self.ids) if mask & (1 << i)]
+        if len(channels) > 16:
+            raise ValueError("Select at most 16 automatic operator channels.")
+        return dict(options, user_rights=self.rights.value(), cmdflood=[count, interval], opchannels=channels)

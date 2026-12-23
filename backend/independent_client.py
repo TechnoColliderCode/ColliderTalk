@@ -136,6 +136,7 @@ class IndependentClient:
         queries = {}
         block = None
         confirmations = {}
+        known_accounts = set()
         actions = {
             "newaccount": "User account created", "delaccount": "User account removed",
             "makechannel": "Channel created", "updatechannel": "Channel updated",
@@ -159,7 +160,10 @@ class IndependentClient:
                     if method == "command" and args[0] in actions:
                         # Keep only displayable details, never the original command or password.
                         label = kwargs.get("username") or kwargs.get("name") or ""
-                        confirmations[result] = (actions[args[0]], label, args[0])
+                        description = actions[args[0]]
+                        if args[0] == "newaccount" and kwargs.get("username") in known_accounts:
+                            description = "User account updated"
+                        confirmations[result] = (description, label, args[0])
                     if method in ("send_file", "recv_file"):
                         self.events.put(("transfer_progress", dict(command_id=result, transferred=0,
                                          size=0, inbound=method == "recv_file")))
@@ -196,6 +200,8 @@ class IndependentClient:
             elif event == "end":
                 query = queries.pop(int(data["id"]), None)
                 if query is not None:
+                    if query["command"] == "listaccounts" and query["ok"]:
+                        known_accounts = {row["username"] for row in query["rows"]}
                     self.events.put(("query_done", query))
                 block = None
             elif block in queries:
@@ -702,9 +708,11 @@ class IndependentClient:
         self._server_stats = {}
         return self._query("querystats")
 
-    def create_user_account(self, username, password, user_type):
+    def create_user_account(self, username, password, user_type, user_rights=0, **options):
+        if options.keys() - {"note", "initchan", "userdata", "audiocodeclimit", "cmdflood", "opchannels"}:
+            raise ValueError("Unknown account option.")
         return self._command("newaccount", username=username, password=password,
-                             usertype=user_type, userrights=0)
+                             usertype=user_type, userrights=user_rights, **options)
 
     def delete_user_account(self, username):
         return self._command("delaccount", username=username)

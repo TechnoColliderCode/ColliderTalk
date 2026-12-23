@@ -4,11 +4,11 @@ from PySide6.QtWidgets import (
     QWidget, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QStackedWidget, QListWidget, QListWidgetItem, QTableWidget,
     QTableWidgetItem, QHeaderView, QAbstractItemView, QLineEdit,
-    QComboBox, QMessageBox, QFormLayout, QGroupBox, QInputDialog, QCheckBox, QSpinBox, QPlainTextEdit
+    QComboBox, QMessageBox, QFormLayout, QGroupBox, QInputDialog, QCheckBox, QSpinBox, QPlainTextEdit, QTabWidget
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .admin_fields import FlagList, LIMITS, LOG_EVENTS, scrollable
+from .admin_fields import AccountOptions, FlagList, LIMITS, LOG_EVENTS, scrollable
 from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, TEXT, TEXT_DIM, BORDER, RED
 from .i18n import tr
 from .accessibility import announce
@@ -309,6 +309,15 @@ class ServerSettingsDialog(QDialog):
         add_btn.setStyleSheet(f"background: {ACCENT}; color: #000; font-weight: bold; padding: 6px 14px; border-radius: 6px;")
         add_btn.clicked.connect(self._add_account)
         btn_row.addWidget(add_btn)
+        if self.independent:
+            self.add_account_btn = add_btn
+            add_btn.setEnabled(False)
+            edit = QPushButton("Edit Account")
+            edit.clicked.connect(self._edit_account)
+            btn_row.addWidget(edit)
+            reload_accounts = QPushButton("Refresh Accounts")
+            reload_accounts.clicked.connect(self._refresh_accounts)
+            btn_row.addWidget(reload_accounts)
         delete_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Delete Account"))
         delete_btn.setAccessibleName(tr(self.server_page.main_window.settings_store, "Delete User Account"))
         delete_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Delete the selected user account"))
@@ -442,11 +451,15 @@ class ServerSettingsDialog(QDialog):
 
     def _refresh_accounts(self):
         client = self.server_page.main_window.client
+        if self.independent:
+            self.add_account_btn.setEnabled(False)
         self._request_and_fill(client.begin_list_user_accounts,
                                lambda: self._fill_accounts(list(getattr(client, "_user_accounts", []))))
 
     def _fill_accounts(self, accounts):
         s = self.server_page.main_window.settings_store
+        if self.independent:
+            self.add_account_btn.setEnabled(True)
         try:
             self.accounts_table.setUpdatesEnabled(False)
             self.accounts_table.blockSignals(True)
@@ -456,6 +469,7 @@ class ServerSettingsDialog(QDialog):
             for i, acc in enumerate(accounts):
                 utype_str = type_names.get(acc.get("user_type", 1), tr(s, "Unknown"))
                 self.accounts_table.setItem(i, 0, QTableWidgetItem(acc.get("username", "")))
+                self.accounts_table.item(i, 0).setData(Qt.ItemDataRole.UserRole, acc)
                 self.accounts_table.setItem(i, 1, QTableWidgetItem(utype_str))
                 self.accounts_table.setItem(i, 2, QTableWidgetItem(str(acc.get("user_rights", 0))))
                 self.accounts_table.setItem(i, 3, QTableWidgetItem(acc.get("note", "")))
@@ -514,22 +528,42 @@ class ServerSettingsDialog(QDialog):
         self._request_and_fill(client.begin_query_server_stats,
                                lambda: self.update_stats(dict(getattr(client, "_server_stats", {}))))
 
-    def _add_account(self):
+    def _edit_account(self):
+        item = self.accounts_table.item(self.accounts_table.currentRow(), 0)
+        if not item:
+            announce("Select an account first.")
+            return
+        self._add_account(account=item.data(Qt.ItemDataRole.UserRole))
+
+    def _add_account(self, checked=False, *, account=None):
+        client = self.server_page.main_window.client
         s = self.server_page.main_window.settings_store
         dlg = QDialog(self)
-        dlg.setWindowTitle(tr(s, "Create Account"))
+        dlg.finished.connect(dlg.deleteLater)
+        dlg.setWindowTitle(tr(s, "Edit Account" if account else "Create Account"))
         dlg.setMinimumWidth(380)
-        form = QFormLayout(dlg)
+        if self.independent:
+            dlg.resize(550, 490)
+            outer = QVBoxLayout(dlg)
+            tabs = QTabWidget()
+            outer.addWidget(tabs)
+            general = QWidget()
+            tabs.addTab(general, "Account")
+            form = QFormLayout(general)
+        else:
+            form = QFormLayout(dlg)
         form.setContentsMargins(24, 24, 24, 24)
         form.setSpacing(12)
 
         username_edit = QLineEdit()
+        username_edit.setObjectName("accountUsername")
         username_edit.setAccessibleName(tr(s, "Username"))
         username_edit.setAccessibleDescription(tr(s, "The username for the new account"))
         username_edit.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; border: 1px solid #333; border-radius: 6px; padding: 6px 10px;")
         form.addRow(tr(s, "Username:"), username_edit)
 
         password_edit = QLineEdit()
+        password_edit.setObjectName("accountPassword")
         password_edit.setEchoMode(QLineEdit.EchoMode.Password)
         password_edit.setAccessibleName(tr(s, "Password"))
         password_edit.setAccessibleDescription(tr(s, "The password for the new account"))
@@ -542,33 +576,67 @@ class ServerSettingsDialog(QDialog):
         type_combo.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; border: 1px solid #333; border-radius: 6px; padding: 6px 10px;")
         type_combo.addItems([tr(s, "Default"), tr(s, "Admin"), tr(s, "Disable")])
         form.addRow(tr(s, "User Type:"), type_combo)
+        if self.independent:
+            options = AccountOptions(account or {}, client)
+            tabs.addTab(scrollable(options), "Permissions and limits")
+            if account:
+                username_edit.setText(account["username"])
+                username_edit.setReadOnly(True)
+                type_combo.setCurrentIndex([1, 2, 0].index(account["user_type"]))
+                password_edit.setAccessibleName("Re-enter or replace password")
+                note = QLabel("Enter the existing password to keep it, or enter a new password. "
+                              "Passwords are never filled from the account list.")
+                note.setWordWrap(True)
+                form.addRow(note)
 
         btn_row = QHBoxLayout()
         cancel_btn = QPushButton(tr(s, "Cancel"))
         cancel_btn.setAccessibleName(tr(s, "Cancel"))
         cancel_btn.clicked.connect(dlg.reject)
         btn_row.addWidget(cancel_btn)
-        create_btn = QPushButton(tr(s, "Create"))
-        create_btn.setAccessibleName(tr(s, "Create Account"))
+        create_btn = QPushButton(tr(s, "Save Changes" if account else "Create"))
+        create_btn.setAccessibleName(dlg.windowTitle())
         create_btn.setStyleSheet(f"background: {ACCENT}; color: #000; font-weight: bold; padding: 8px 16px; border-radius: 6px;")
         create_btn.clicked.connect(dlg.accept)
         btn_row.addWidget(create_btn)
-        form.addRow(btn_row)
+        if self.independent:
+            outer.addLayout(btn_row)
+        else:
+            form.addRow(btn_row)
 
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
 
-        username = username_edit.text().strip()
+        username = account["username"] if account else username_edit.text().strip()
         password = password_edit.text()
+        password_edit.clear()
         type_idx = type_combo.currentIndex()
-        if not username:
+        if not username and not account:
             QMessageBox.information(self, tr(s, "Create Account"), tr(s, "Username is required."))
             return
 
         user_type = [1, 2, 0][type_idx]  # Default=1, Admin=2, Disable=0
         try:
-            self.server_page.main_window.client.create_user_account(
-                username.strip(), password, user_type)
+            extra = {}
+            if self.independent:
+                if client is not self.server_page.main_window.client:
+                    return
+                existing = getattr(client, "_user_accounts", [])
+                if not account and not self.add_account_btn.isEnabled():
+                    raise ValueError("Refresh the account list before adding an account.")
+                if account:
+                    if account not in existing:
+                        raise ValueError("The account list changed. Refresh and select the account again.")
+                    if not password:
+                        raise ValueError("Re-enter or replace the password to edit this account.")
+                    if QMessageBox.question(self, "Edit Account", f"Replace the settings and password for {username}?",
+                                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                            QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                        return
+                elif any(row["username"].casefold() == username.casefold() for row in existing):
+                    raise ValueError("That account already exists. Use Edit Account.")
+                extra = options.values()
+            client.create_user_account(username, password, user_type, **extra)
         except Exception as e:
             QMessageBox.warning(self, tr(s, "Error"), str(e))
             return
@@ -585,6 +653,9 @@ class ServerSettingsDialog(QDialog):
             QMessageBox.information(self, tr(s, "Delete Account"), tr(s, "Select an account first."))
             return
         username = item.text()
+        if self.independent and item.data(Qt.ItemDataRole.UserRole) not in self.server_page.main_window.client._user_accounts:
+            announce("Account list changed. Refresh and select the account again.")
+            return
         reply = QMessageBox.question(
             self, tr(s, "Delete Account"),
             tr(s, "Delete account \"{name}\"?", name=username),

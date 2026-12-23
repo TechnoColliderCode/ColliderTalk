@@ -158,12 +158,15 @@ class ServerNavigation(unittest.TestCase):
             dialog._unban_selected()
             refresh.assert_called_once()
             self.assertEqual(client.unban_banned_entry.call_count, 1)
+        dialog._fill_accounts([])
         def submit(form):
-            form.findChildren(QLineEdit)[0].setText("newuser")
+            form.findChild(QLineEdit, "accountUsername").setText("newuser")
             return QDialog.DialogCode.Accepted
         with patch.object(QDialog, "exec", submit), patch("ui.server_management.announce") as announce:
             dialog._add_account()
-            client.create_user_account.assert_called_once_with("newuser", "", 1)
+            client.create_user_account.assert_called_once()
+            self.assertEqual(client.create_user_account.call_args.args, ("newuser", "", 1))
+            self.assertEqual(client.create_user_account.call_args.kwargs["user_rights"], 0)
             announce.assert_not_called()
         with patch.object(QMessageBox, "information") as info:
             UserActions(self.page, self.users[1], dialog)._kick_and_ban(True)

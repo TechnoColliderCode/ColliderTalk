@@ -544,8 +544,23 @@ class Interop(unittest.TestCase):
         until(lambda: table.rowCount() == 3)
 
         def submit(form):
-            username, password = form.findChildren(QLineEdit)
-            username.setText("temporary")
+            username = form.findChild(QLineEdit, "accountUsername")
+            password = form.findChild(QLineEdit, "accountPassword")
+            from ui.admin_fields import AccountOptions
+            opts = form.findChild(AccountOptions)
+            if not username.isReadOnly():
+                username.setText("temporary")
+                opts.rights.item(12).setCheckState(Qt.CheckState.Checked)
+                opts.inputs["note"].setText("Tester")
+                opts.inputs["initchan"].setText("/")
+                opts.inputs["audiocodeclimit"].setValue(48000)
+                opts.inputs["commands"].setValue(10)
+                opts.inputs["interval"].setValue(1200)
+                opts.rooms.item(0).setCheckState(Qt.CheckState.Checked)
+            else:
+                self.assertFalse(password.text())
+                self.assertEqual(opts.rights.value(), 4096)
+                opts.rights.item(22).setCheckState(Qt.CheckState.Checked)
             password.setText(secrets.token_hex(16))
             return QDialog.DialogCode.Accepted
 
@@ -557,6 +572,15 @@ class Interop(unittest.TestCase):
         table.selectRow(row)
         with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
                 patch.object(window, "_announce") as announce:
+            with patch.object(QDialog, "exec", submit):
+                dialog._edit_account()
+            until(lambda: table.item(row, 2).text() == str(4096 | (1 << 22)))
+            announce.assert_any_call("User account updated temporary")
+            saved = next(u for u in client._user_accounts if u["username"] == "temporary")
+            for k, v in dict(audiocodeclimit=48000, initchan="/", note="Tester",
+                             cmdflood=(10, 1200), opchannels=(1,)).items():
+                self.assertEqual(saved[k], v)
+            table.selectRow(row)
             dialog._delete_account()
             until(lambda: table.rowCount() == 3)
             announce.assert_any_call("User account removed temporary")

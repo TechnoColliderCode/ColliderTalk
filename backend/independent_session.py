@@ -272,8 +272,14 @@ class IndependentSession:
                 if key in fields:
                     self.server[alias] = fields[key] if alias.startswith("sz") else int(fields[key])
         elif event == "useraccount":
-            return event, dict(username=fields.get("username", ""), note=fields.get("note", ""),
-                               user_type=int(fields["usertype"]), user_rights=int(fields["userrights"]))
+            # Server replies can contain passwords. Only project non-secret fields.
+            account = dict(username=fields.get("username", ""), note=fields.get("note", ""),
+                           user_type=int(fields["usertype"]), user_rights=int(fields["userrights"]),
+                           initchan=fields.get("initchan", ""), userdata=int(fields.get("userdata", 0)),
+                           audiocodeclimit=int(fields.get("audiocodeclimit", 0)))
+            for key, default in (("opchannels", "[]"), ("cmdflood", "[0,0]")):
+                account[key] = tuple(int(i) for i in fields.get(key, default).strip("[]").split(",") if i.strip())
+            return event, account
         elif event == "userbanned":
             return event, dict(username=fields.get("username", ""), nickname=fields.get("nickname", ""),
                                ip_address=fields.get("ipaddr", ""), channel_path=fields.get("channel", ""),
