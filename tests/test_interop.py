@@ -640,6 +640,47 @@ class Interop(unittest.TestCase):
         context.load_cert_chain(self.temp / "temp.crt", self.temp / "temp.key")
         return context
 
+    def test_authenticated_control_and_file_tls(self):
+        from tls_relay import Relay
+        context = self.local_tls_server()
+        ca = (self.temp / "temp.crt").read_text()
+        relay = Relay(context, self.port)
+        self.addCleanup(relay.close)
+        client = self.enterContext(IndependentSession(DLL))
+        client.connect("127.0.0.1", relay.port, encrypted=True, ca_pem=ca)
+        with self.assertRaisesRegex(TransportError, "encrypted voice unsupported"):
+            client.open_voice(self.port)
+        client.do_login("Secure", "tester", self.password)
+        self.wait(client, "end")
+        client.join_channel_by_path("/")
+        self.wait(client, "joined")
+        self.wait(client, "end")
+        src = self.temp / "secure.bin"
+        src.write_bytes(bytes(range(256)) * 1024)
+        client.send_file(src)
+        self.wait(client, "file_complete")
+        if not client.channel_files():
+            self.wait(client, "addfile")
+        fid = client.channel_files()[0]["file_id"]
+        dst = self.temp / "copy.bin"
+        client.recv_file(fid, dst)
+        self.wait(client, "file_complete")
+        self.assertEqual(src.read_bytes(), dst.read_bytes())
+        self.assertEqual(relay.established, 3)
+        # Rotate only the relay's certificate. Reject a new file connection
+        # and keep using the already authenticated control connection.
+        relay.context = self.local_tls_server()
+        rejected = self.temp / "untrusted.bin"
+        client.recv_file(fid, rejected)
+        self.wait(client, "transfer_failed")
+        self.assertFalse(rejected.exists())
+        client.change_nickname("Still connected")
+        self.wait(client, "updateuser")
+        relay.context = context
+        other = self.enterContext(IndependentSession(DLL))
+        with self.assertRaisesRegex(TransportError, "TLS connection failed"):
+            other.connect("127.0.0.1", relay.port, encrypted=True)
+
     def test_monitor_tls(self):
         from monitor_client import TTClient
         context = self.local_tls_server()

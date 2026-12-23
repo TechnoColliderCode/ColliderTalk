@@ -23,7 +23,7 @@ fn frame(socket: &mut BufReader<Box<dyn Transport>>) -> Result<Value> {
 
 pub fn transfer(
     peer: SocketAddr,
-    tls_host: Option<&str>,
+    tls: Option<&(String, TlsConnector)>,
     req: &Value,
     cancelled: &AtomicBool,
 ) -> Result<Value> {
@@ -46,10 +46,9 @@ pub fn transfer(
         .map_err(|_| "file timeout failed")?;
     tcp.set_write_timeout(Some(timeout))
         .map_err(|_| "file timeout failed")?;
-    let stream: Box<dyn Transport> = match tls_host {
-        Some(host) => Box::new(
-            TlsConnector::new()
-                .map_err(|_| "file TLS initialization failed")?
+    let stream: Box<dyn Transport> = match tls {
+        Some((host, connector)) => Box::new(
+            connector
                 .connect(host, tcp)
                 .map_err(|_| "file TLS connection failed")?,
         ),

@@ -21,7 +21,7 @@ impl<T: Read + Write> Transport for T {}
 
 struct Connection {
     peer: std::net::SocketAddr,
-    tls_host: Option<String>,
+    tls: Option<(String, TlsConnector)>,
     transfers: Option<mpsc::Receiver<Result<Value>>>,
     cancelled: Arc<AtomicBool>,
     voice: Option<voice::Voice>,
@@ -139,10 +139,27 @@ impl Connection {
             .map_err(|_| "timeout setup failed")?;
         let peer = tcp.peer_addr().map_err(|_| "no remote address")?;
         let poll = Some(Duration::from_millis(6));
-        let socket: Box<dyn Transport + Send> = if tls {
-            let stream = TlsConnector::new()
-                .map_err(|_| "TLS initialization failed")?
-                .connect(host, tcp)
+        let tls = if tls {
+            let mut builder = TlsConnector::builder();
+            if let Some(pem) = req.get("ca_pem") {
+                let cert =
+                    native_tls::Certificate::from_pem(pem.as_str().ok_or("invalid CA")?.as_bytes())
+                        .map_err(|_| "invalid CA certificate")?;
+                builder.add_root_certificate(cert);
+            }
+            Some((
+                host.to_owned(),
+                builder.build().map_err(|_| "TLS initialization failed")?,
+            ))
+        } else {
+            if req.get("ca_pem").is_some() {
+                return Err("private CA requires TLS");
+            }
+            None
+        };
+        let socket: Box<dyn Transport + Send> = if let Some((hostname, connector)) = &tls {
+            let stream = connector
+                .connect(hostname, tcp)
                 .map_err(|_| "TLS connection failed")?;
             stream
                 .get_ref()
@@ -156,7 +173,7 @@ impl Connection {
         };
         let mut conn = Self {
             peer,
-            tls_host: tls.then(|| host.to_owned()),
+            tls,
             transfers: None,
             cancelled: Arc::new(AtomicBool::new(false)),
             voice: None,
@@ -268,7 +285,7 @@ impl Connection {
 
     fn audio(&mut self, req: &Value) -> Result<Value> {
         if req["op"] == "open_voice" {
-            if self.tls_host.is_some() {
+            if self.tls.is_some() {
                 return Err("encrypted voice unsupported");
             }
             let mut peer = self.peer;
@@ -321,13 +338,13 @@ impl Session {
                     return Err("file transfer in progress");
                 }
                 let peer = conn.peer;
-                let host = conn.tls_host.clone();
+                let tls = conn.tls.clone();
                 let cancelled = conn.cancelled.clone();
                 let (send, receive) = mpsc::channel();
                 std::thread::Builder::new()
                     .name("file transfer".into())
                     .spawn(move || {
-                        let _ = send.send(files::transfer(peer, host.as_deref(), &req, &cancelled));
+                        let _ = send.send(files::transfer(peer, tls.as_ref(), &req, &cancelled));
                     })
                     .map_err(|_| "file worker unavailable")?;
                 conn.transfers = Some(receive);

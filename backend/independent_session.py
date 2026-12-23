@@ -72,8 +72,14 @@ class IndependentSession:
             raise TransportError(response["error"])
         return response["result"]
 
-    def connect(self, host, port, *, encrypted):
-        hello = self._request(op="connect", host=host, port=port, tls=encrypted)
+    def connect(self, host, port, *, encrypted, ca_pem=None):
+        """An explicit local CA is scoped to this session and its file sockets."""
+        options = {}
+        if ca_pem is not None:
+            if not encrypted:
+                raise TransportError("A private CA requires TLS")
+            options["ca_pem"] = ca_pem
+        hello = self._request(op="connect", host=host, port=port, tls=encrypted, **options)
         self.user_id = int(hello["fields"]["userid"])
         return hello["fields"]
 
