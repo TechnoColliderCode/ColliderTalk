@@ -8,6 +8,9 @@ $release = Join-Path $root 'native\collider_transport\target\release\collider_tr
 if ((Get-FileHash $library).Hash -ne (Get-FileHash $release).Hash) {
     throw 'Packaged transport differs from the local release build.'
 }
+if ((Get-FileHash "$dist/_internal/collider_dsp.dll").Hash -ne (Get-FileHash "$root/build/dsp/Release/collider_dsp.dll").Hash) {
+    throw 'Packaged speech processor differs from the local release build.'
+}
 if (Get-ChildItem -LiteralPath $dist -Recurse -File -Filter 'TeamTalk5*') {
     throw 'Vendor files found. Refusing to start.'
 }

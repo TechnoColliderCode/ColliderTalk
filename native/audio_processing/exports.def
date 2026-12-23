@@ -1,0 +1,9 @@
+EXPORTS
+speex_preprocess_state_init
+speex_preprocess_state_destroy
+speex_preprocess_ctl
+speex_preprocess_run
+speex_echo_state_init
+speex_echo_state_destroy
+speex_echo_ctl
+speex_echo_cancellation

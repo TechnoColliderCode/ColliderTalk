@@ -8,6 +8,7 @@ from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QAudioSource, QMediaDevices
 
 from voice_changer import VoiceChanger
+from independent_dsp import Processor
 
 RATE = 48000
 SAMPLES = 1920
@@ -104,11 +105,31 @@ class Audio(QObject):
         self.enabled = self.active = self.deaf = self.activation = False
         self.threshold, self.gain = 0.05, 1.0
         self.capture = bytearray()
+        self.processor = None
+        self.processing = (False, False, False)
         self.retry_at = 0.0
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.setInterval(SAMPLES * 1000 // RATE)
         self.timer.timeout.connect(self.play)
+
+    def set_processing(self, settings):
+        options = tuple(bool(settings.get(k, old)) for k, old in zip(
+            ("denoise", "agc", "echo_cancellation"), self.processing))
+        if options != self.processing:
+            self.processing = options
+            if self.source:
+                self._reset_processor()
+
+    def _reset_processor(self):
+        if self.processor:
+            self.processor.close()
+            self.processor = None
+        if self.source and any(self.processing):
+            try:
+                self.processor = Processor(*self.processing)
+            except (OSError, RuntimeError, AttributeError):
+                self.notice("Speech processing unavailable. Using unprocessed microphone audio.")
 
     def configure(self, input_id, output_id):
         self.input_id, self.output_id = input_id, output_id
@@ -121,6 +142,8 @@ class Audio(QObject):
         self._stop_output()
 
     def _stop_output(self):
+        if self.processor:
+            self.processor.references.clear()
         sink, self.sink = self.sink, None
         self.writer = None
         if sink:
@@ -172,6 +195,7 @@ class Audio(QObject):
                 self.reader = None
                 source.stop()
                 source.deleteLater()
+            self._reset_processor()
             self.capture.clear()
             return True
         if self.source:
@@ -183,6 +207,7 @@ class Audio(QObject):
             self.reader = self.source.start()
             if not self.reader:
                 raise RuntimeError("Unable to open microphone")
+            self._reset_processor()
             self.source.stateChanged.connect(self._state_changed)
             self.reader.readyRead.connect(self.read_input)
             return True
@@ -206,6 +231,8 @@ class Audio(QObject):
             data = bytes(self.capture[:count])
             del self.capture[:count]
             samples = np.frombuffer(data, dtype="<i2").reshape(-1, self.channels).mean(axis=1) * self.gain
+            if self.processor:
+                samples = self.processor.process(samples)
             if self.activation and np.max(np.abs(samples)) < self.threshold * 32768:
                 continue
             processed = self.changer.process_bytes(pcm16(samples), RATE, 1)
@@ -232,11 +259,14 @@ class Audio(QObject):
                 if not self.writer:
                     raise RuntimeError("Unable to open speakers")
                 self.sink.stateChanged.connect(self._state_changed)
-            data = pcm16(stereo if self.sink.format().channelCount() == 2 else stereo.mean(axis=1))
+            channels = self.sink.format().channelCount()
+            data = pcm16(stereo if channels == 2 else stereo.mean(axis=1))
             if self.sink.bytesFree() >= len(data):
                 written = self.writer.write(data)
                 if written != len(data):
                     raise RuntimeError("Audio output write failed")
+                if self.processor:
+                    self.processor.playback(data, channels)
                 self.retry_at = 0.0
         except RuntimeError as exc:
             self._output_failure(str(exc))

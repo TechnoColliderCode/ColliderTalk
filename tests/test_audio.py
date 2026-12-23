@@ -84,6 +84,31 @@ class SyntheticAudio(unittest.TestCase):
         self.assertEqual(mixer.mix()[0].tolist(), [20000, 20000])
         self.assertFalse(mixer.mix().any())
 
+    def test_synthetic_speech_processing(self):
+        from independent_dsp import Processor
+        rng = np.random.default_rng(42)
+        for mode in ("denoise", "agc", "echo"):
+            with self.subTest(mode=mode):
+                processor = Processor(mode == "denoise", mode == "agc", mode == "echo")
+                self.addCleanup(processor.close)
+                raw, result = [], []
+                previous = np.zeros(480)
+                for _ in range(400):
+                    samples = rng.normal(0, 1000, 480).astype(np.int16)
+                    if mode == "agc":
+                        samples = (600*np.sin(np.arange(480)*np.pi/48)).astype(np.int16)
+                    elif mode == "echo":
+                        processor.playback(np.repeat(samples, 2).tobytes(), 2)
+                        samples, previous = previous, samples * .55
+                    result.append(processor.process(samples))
+                    raw.append(samples)
+                ratio = np.std(result[-80:]) / np.std(raw[-80:])
+                if mode == "agc":
+                    self.assertGreater(ratio, 1.2)
+                    self.assertLess(ratio, 8)
+                else:
+                    self.assertLess(ratio, .5)
+
     def test_device_removal_and_recovery(self):
         from independent_audio import _device
         from PySide6.QtCore import QObject, Signal

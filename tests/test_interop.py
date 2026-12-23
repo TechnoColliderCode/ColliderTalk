@@ -668,10 +668,14 @@ class Interop(unittest.TestCase):
         QTest.keyClick(window, Qt.Key_L, Qt.ControlModifier)
         self.assertIs(self.app.focusWidget(), page.channel_sidebar.tree)
         self.assertIsNotNone(window.settings_page)
+        for control in (window.settings_page.agc_cb, window.settings_page.denoise_cb, window.settings_page.echo_cb):
+            self.assertTrue(control.isEnabled())
+            control.setChecked(True)
         with patch("PySide6.QtWidgets.QMessageBox.information"):
             window.settings_page._apply_sound_settings()
         self.assertTrue(window.client.set_mic_enabled(True))
         old = window.client
+        self.assertIsNotNone(old.audio.processor)
         self.stop_server()
         until(lambda: window._reconnecting)
         self.assertFalse(page._dm_windows)
@@ -686,6 +690,7 @@ class Interop(unittest.TestCase):
         old._deliver()
         self.assertFalse(old.audio.enabled)
         self.assertIsNone(old.audio.source)
+        self.assertIsNone(old.audio.processor)
         self.server = subprocess.Popen(self.server.args, cwd=self.temp, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         until(lambda: window.client is not None and window.client.my_channel_id != 0)
@@ -748,9 +753,29 @@ class Interop(unittest.TestCase):
         self.assertFalse(relay.workers[1].is_alive())
         client.change_nickname("Retry upload")
         self.wait(client, "updateuser")
-        self.assertFalse(client.channel_files())
-        client.send_file(src)
-        self.wait(client, "file_complete")
+        # The server may process socket close after the control connection's
+        # next command. Simulate another manual selection only on confirmed 3009.
+        for attempt in range(4):
+            self.assertFalse(client.channel_files())
+            command = client.send_file(src)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                frame = client.poll()
+                if frame and frame[0] in ("file_complete", "transfer_failed", "error"):
+                    break
+            else:
+                self.fail("No acknowledgement for upload retry")
+            event, result = frame
+            self.assertEqual(result["command_id"], command)
+            if event == "file_complete":
+                break
+            self.assertEqual(event, "transfer_failed")
+            self.assertTrue(result.get("retry_upload"), result.get("reason"))
+            self.assertIn("3009", result["reason"])
+            self.wait(client, "end")
+            time.sleep(.25 * (attempt + 1))
+        else:
+            self.fail("Server never released cancelled upload")
         if not client.channel_files():
             self.wait(client, "addfile")
         fid = client.channel_files()[0]["file_id"]

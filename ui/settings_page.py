@@ -623,10 +623,9 @@ class SettingsPage(QWidget):
         self.desktop_audio_volume_slider.setRange(0, 100)
         self.desktop_audio_volume_slider.setValue(max(0, min(100, int(self.main_window.settings_store.get("desktop_audio_volume", 100) or 100))))
         if getattr(self.main_window, "independent", False):
-            for option in (self.echo_cb, self.agc_cb, self.denoise_cb, self.share_desktop_audio_cb):
-                option.setChecked(False)
-                option.setEnabled(False)
-                option.setAccessibleDescription("Unavailable in the independent preview")
+            self.share_desktop_audio_cb.setChecked(False)
+            self.share_desktop_audio_cb.setEnabled(False)
+            self.share_desktop_audio_cb.setAccessibleDescription("Unavailable in the independent preview")
             self.desktop_audio_volume_slider.setEnabled(False)
         da_row.addWidget(self.desktop_audio_volume_slider, 1)
         self.desktop_audio_volume_value = QLabel(f"{self.desktop_audio_volume_slider.value()}%")
@@ -768,8 +767,9 @@ class SettingsPage(QWidget):
         self.main_window.settings_store.set("voice_activation", self.voice_activation_enabled_cb.isChecked())
         self.main_window.settings_store.set("voice_activation_level", self.voice_activation_slider.value() / 100.0)
         self.main_window.settings_store.set("voice_effect", self.voice_effect_combo.currentData())
-        self.main_window.settings_store.set("share_desktop_audio", self.share_desktop_audio_cb.isChecked())
-        self.main_window.settings_store.set("desktop_audio_volume", self.desktop_audio_volume_slider.value())
+        if not getattr(self.main_window, "independent", False):
+            self.main_window.settings_store.set("share_desktop_audio", self.share_desktop_audio_cb.isChecked())
+            self.main_window.settings_store.set("desktop_audio_volume", self.desktop_audio_volume_slider.value())
 
         client = self.main_window.client
         if client:

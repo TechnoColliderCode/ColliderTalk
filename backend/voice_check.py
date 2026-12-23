@@ -48,7 +48,11 @@ def run(app, window_type):
             if client.audio.enabled or client.audio.source is not None:
                 app.exit(4)
                 return
+            client.audio.set_processing(dict(denoise=True, agc=True, echo_cancellation=True))
             window.server_page.control_bar.mic_btn.click()
+            if not client.audio.processor:
+                app.exit(5)
+                return
             if not client.audio.enabled or client.audio.deaf:
                 app.exit(3)
                 return

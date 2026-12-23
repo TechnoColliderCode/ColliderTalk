@@ -513,6 +513,7 @@ class IndependentClient:
         self.audio.threshold = float(level_float)
 
     def apply_audio_settings(self, settings):
+        self.audio.set_processing(settings)
         self.audio.gain = float(settings.get("input_gain", 1.0))
         self.audio.mixer.volume = max(0, min(100, float(settings.get("output_volume", 100)))) / 100
 
