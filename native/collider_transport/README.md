@@ -12,7 +12,7 @@ This experimental Windows DLL implements a subset of TeamTalk 5 using its own AP
 
 ## What remains unavailable or unverified
 
-- Encrypted voice, camera video, desktop sharing and control, desktop audio and the dedicated media-stream protocol need verified packet formats and interoperable peers. The preview does not fall back to unencrypted voice on a TLS connection.
+- Encrypted voice has synthetic coverage only. A native TeamTalk Pro server and reference peer are required. Other encrypted media, independent video and screen peers, desktop audio and real OS control remain unverified or unavailable.
 - The bot uses a separate voice connection for locally selected audio. Encrypted bot sessions, remote file selection, online sources, radio, downloads, queues and the full legacy command set are unavailable.
 - Live NVDA speech and braille, real microphones and speakers, echo under hardware latency, a native encrypted TeamTalk server, third-party multi-frame and Speex interoperability, and long calls on varied networks still need testing. A passing local check cannot establish compatibility with a particular remote server.
 
@@ -44,7 +44,7 @@ python tests/run_independent.py
 
 The test uses both a blank channel path that auto-joins the root room and an explicit 48 kHz stereo Opus room with 20 ms frames at 128 kbps. It launches the packaged executable with the loopback diagnostic flag. That mode uses a temporary profile, a fixed IPv4 loopback address, generated PCM and no playback devices. The test clicks the microphone button, checks that the speech processor starts and has a second independent peer check decoded samples. The same executable test repeats in multi-frame Opus, fixed-rate Speex and Speex VBR rooms. Leave the variable unset to skip this extra check.
 
-The microphone starts muted. Late channel metadata can enable the voice path without starting capture. If unmute fails, the chat log and accessibility announcement distinguish deafen, missing channel membership or metadata, unsupported codec, account or classroom restrictions, UDP failure and input-device errors. Encrypted voice is still unavailable. Do not disable server encryption to work around this limitation.
+The microphone starts muted. Late channel metadata can enable the voice path without starting capture. If unmute fails, the chat log and accessibility announcement distinguish deafen, missing channel membership or metadata, unsupported codec, account or classroom restrictions, UDP failure and input-device errors. A TLS connection needs a channel key for media. Do not disable server encryption to work around this limitation.
 
 ### Two-way codec check through the packaged window
 
@@ -63,10 +63,11 @@ The loopback server reported version 5.23.0.5209 and protocol 5.14. The test sui
 | Voice | Synthesized tones over UDP, default 32 kbps VoIP and 48 kbps audio profiles, 10/20/40/60 ms at 48 kHz mono, 48 kHz stereo at 128 kbps, 8/12/16 kHz mono and 24 kHz stereo | Hardware latency and device changes, independent reference peers for multi-frame and Speex packets |
 | Local audio | Simulated microphone loss, refusal to switch to an unintended default, playback retries, voice activation, robot effect, left/right mute, volume, mixing, duplicate packets, gaps, WAV output and recording restriction, SpeexDSP on simulated noise, quiet tone and delayed echo | Physical microphone and speakers, measured real-room echo and latency, end-to-end screen recording |
 | Files | Upload, list, overwrite refusal, deletion, 16 MiB TLS transfer with concurrent chat and simulated delay, mid-upload and mid-download cancellation, cleanup, explicit 3009 retry and byte-for-byte comparison | One nonempty file at a time. Test above 2 GiB and on real high-latency networks |
-| Encryption | Login and file sockets through a trusted loopback TLS relay, rejection of plaintext, untrusted certificates and an untrusted replacement on download | Native encrypted TeamTalk server. Encrypted voice is unavailable |
+| Encryption | Verified control and file TLS through a loopback relay, rejected invalid trust, synthetic TLS channel key and encrypted UDP tone, refusal without a valid key | Native TeamTalk Pro server and external reference peer |
 | Administration | Create, edit and delete accounts, preserve selected rights and limits, reject login after removal, deny restricted actions, list accounts without passwords, query statistics, create, edit and delete rooms, move, restrict, unrestrict, ban, unban and kick a participant, change subscriptions, account dialog with confirmed create/delete events, protected channel changes, server settings saved across restart, saved mutes for users already online, scoped operator and account menus | Other server versions, concurrent administrators, real NVDA speech and live operator roles |
 | Accessibility | File progress value, Space to cancel and return focus, live local messages, chat caret and selection stability, keyboard navigation, accessible parent of participant tiles and focus order | Actual NVDA speech, braille, live call announcements and sustained use on Windows |
-| Other features | Existing three-column Qt window retained | Camera, screen sharing, desktop audio, dedicated media streams and the bot's online sources |
+| Video and media | VP8 tiles, reordered fragments, dedicated WAV audio and MP4 video on the local server, independent media mute | Hardware camera, large frames, loss and sustained playback with a reference client |
+| Desktop | Generated RGB32 blocks, fragments, acknowledgement and byte comparison in both directions, directed input record and acknowledgement | Other pixel formats, duplicate block references, real capture, desktop audio and remote OS control |
 
 ### Administration
 
@@ -108,9 +109,9 @@ Loopback tests use a real server and two clients built from this repository. Eac
 
 - Opus uses standard libopus packets, combining compatible encoded frames or encoding the full block when modes differ. The packet interval can be 10, 20, 40, 60, 80, 100 or 120 ms. Tests cover two, three and six frames in live loopback rooms.
 - Speex uses the Xiph codec with 20 ms frames, native rates of 8, 16 and 32 kHz, and resampling to and from 48 kHz. Both fixed and variable rates use a continuous bitstream per packet. Tests cover all three bands in each mode. The preview decodes Speex to mono.
-- The independent packetization choices need a documented TeamTalk wire format or a separate authorized reference peer for verification. There is no verified encrypted media implementation. When TLS is requested, the client validates certificates and does not open a cleartext voice socket.
+- TLS uses the existing certificate policy. The native transport consumes the per-channel key without including it in application events. Without a valid key the client declines media. A synthetic TLS endpoint echoed a generated encrypted voice datagram and the client decoded the tone. This tests the same implementation on both ends. The legacy media checksum is not cryptographic authentication.
 
-The [TTCom traffic guide](https://dlee.org/teamtalk/ttcom/) describes the separation of text commands and binary media. I found no validated packet specification there for authenticated encrypted media, video, desktop sharing or dedicated streaming. Offline frame tests do not establish network compatibility.
+Protocol references include BearWare's published [packet field definitions](https://github.com/BearWare/TeamTalk5/blob/master/Library/TeamTalkLib/teamtalk/PacketLayout.h), [media envelope](https://github.com/BearWare/TeamTalk5/blob/master/Library/TeamTalkLib/teamtalk/PacketLayout.inl) and [server events](https://github.com/BearWare/TeamTalk5/blob/master/Library/TeamTalkLib/teamtalk/server/ServerUser.cpp). The independent build uses RustCrypto and PyAV. It does not compile the vendor sources. Review terms and dependencies, including FFmpeg, before any distribution.
 
 A separate one-time comparison used a stock SDK peer with a virtual output device. The independent side decoded seven audio frames and the stock side returned 46,080 samples from the independent sender. The automated tests deliberately use two independent peers instead, because running the vendor client can display trial dialogs.
 
@@ -135,7 +136,9 @@ The background monitor follows the explicit encryption setting. Loopback certifi
 
 ## Offline visual checks
 
-[Frame conversion](../../backend/independent_frames.py) handles a complete VP8 keyframe and already ordered RGB32 zlib rectangles. The navigation test generates a two-color image in memory, checks orientation and rectangle updates in the Qt widgets, rejects bad data and verifies that chat retains keyboard focus. These helpers are source-only. Camera and screen controls remain disabled until the network packet layout, fragmentation, session negotiation and acknowledgments can be verified. The tests never read a camera or desktop.
+The frozen diagnostic runs generated VP8 and desktop frames through the bundled codecs and checks that the connected navigation bar is visible. Source tests also run [video](../../backend/independent_video.py), [media](../../backend/independent_media.py) and [desktop updates](../../backend/independent_desktop.py) through a disposable local TeamTalk 5.23 server. Synthetic camera frames, a WAV tone, MP4 video and RGB32 blocks are generated in memory or temporary files. The keyboard test opens Servers and DMs in a call and returns to the same connection with focus on the channel list.
+
+The preview targets 320 by 240 video at up to ten frames per second. Screen sharing uses the primary screen scaled to fit 612 by 340, with a confirmation prompt. Both paths currently require a supported audio room. A synthetic pointer packet and acknowledgement reached the intended peers after an explicit input subscription. The UI never applies incoming input to Windows. Remote control still needs a permission UI, reliable session-bound input, revocation and an authorized two-device test. No test captures a physical screen, camera or microphone.
 
 ## Requirements before switching the application
 

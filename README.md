@@ -62,7 +62,11 @@ In Sound settings, you can enable echo cancellation, automatic gain control and 
 
 The preview keeps completed chat and the current draft during automatic reconnection. Direct messages open without moving keyboard focus. Saved private history is local, in plain text, scoped to the server and the two account names. Anonymous conversations and messages between connections using the same account stay in memory only. Earlier files identified only by numeric user ID are left untouched and are no longer loaded by the preview.
 
-**Keep the regular client for features the preview lacks.** Encrypted voice, camera, screen sharing, desktop audio and the dedicated media stream protocol are unavailable.
+**Servers and DMs stay visible during a call.** Switch views without leaving the channel. Use the current server button between them to return to the channel list. The microphone, camera and shared screen can remain live while browsing. Check the button's accessible name for their state. Choosing a different server asks before leaving the call.
+
+**New media controls are experimental.** The Camera button uses the chosen Qt camera. Share Screen asks for confirmation before broadcasting the primary screen. Screen audio and remote control are off. The Files panel's Stream Media button sends a local audio or video file separately from voice. Muting the microphone does not stop a file stream. Use Stop Stream to end it. Keep the regular client available for desktop control and desktop audio.
+
+Encrypted voice has only passed a synthetic TLS and UDP test. An encrypted TeamTalk Pro server and a separate reference client are still needed. The preview keeps voice disabled when the server supplies no usable channel key. Do not turn off encryption to work around a failed connection.
 
 The Files tab handles one transfer at a time and shows progress. Press Space on **Cancel transfer** to stop it. Choose a new filename for downloads. The preview leaves existing files untouched. If an immediate upload retry fails with error 3009, wait for the server to close the cancelled transfer, then select **Retry upload** and choose the file again. The preview never retries automatically. Server quotas still apply. If a selected device disappears, choose a replacement in Sound settings. A stopped microphone stays muted until you unmute. Physical devices and live NVDA speech still need testing. See the [compatibility report and test instructions](native/collider_transport/README.md).
 
@@ -80,7 +84,7 @@ Open **Server Settings** from the server header. Administrators can use all sect
 
 In **Settings > Media Bot**, add a separate test account, select its saved server and connect. A blank channel joins the root. Choose **Play local audio** and select a file. The bot transmits over its own voice session. Muting your own microphone does not silence the bot. Use the bot's volume, Pause or Stop playback controls. Disconnecting the bot stops playback.
 
-Room members can send `help`, `status` or `t` for playback position. For remote control, list exact TeamTalk account names in **Bot Admins**, separated by commas. From the same room, admins can send `pause`, `resume`, `x` (toggle pause), `stop` or `s`. Try `j 60` to jump to a minute, `ff 10` or `rw 10` to seek, `e 1.25` for playback speed, and `v 25` for volume. Remote changes cannot raise volume above the local setting. A blank list keeps control local. Remote file paths, online sources, downloads and the regular client's other bot commands are unavailable. Encrypted bot connections are declined because encrypted voice is unavailable.
+Room members can send `help`, `status` or `t` for playback position. For remote control, list exact TeamTalk account names in **Bot Admins**, separated by commas. From the same room, admins can send `pause`, `resume`, `x` (toggle pause), `stop` or `s`. Try `j 60` to jump to a minute, `ff 10` or `rw 10` to seek, `e 1.25` for playback speed, and `v 25` for volume. Remote changes cannot raise volume above the local setting. A blank list keeps control local. Remote file paths, online sources, downloads and the regular client's other bot commands are unavailable. The separate bot still declines encrypted connections.
 
 ### Build the preview
 
