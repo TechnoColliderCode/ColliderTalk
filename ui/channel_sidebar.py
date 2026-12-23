@@ -1,6 +1,6 @@
 """Channel sidebar: the channel tree, with the people in each channel.
 
-This is the one place that shows who is on the server. It is a standard
+This tree shows everyone on the server, grouped by channel. It is a standard
 tree control, so screen readers read it natively. Refreshes update the
 existing rows in place whenever the shape of the tree is unchanged (for
 example when someone starts or stops talking), so the keyboard position
@@ -227,7 +227,7 @@ class ChannelSidebar(QWidget):
         self.tree.setRootIsDecorated(True)
         self.tree.setExpandsOnDoubleClick(True)
         self.tree.setItemsExpandable(True)
-        self.tree.setAccessibleName(tr(self.server_page.main_window.settings_store, "Channel List"))
+        self.tree.setAccessibleName(tr(self.server_page.main_window.settings_store, "Channels and people"))
         self.tree.setAccessibleDescription(tr(
             self.server_page.main_window.settings_store,
             "Channel list. Use Up and Down arrow keys to move. Press Right to open a subchannel and Left to close it. Press Enter on a channel to join it, or on a person to open a direct message. Press the Menu key or Shift+F10 to open options for the selected channel or person."))

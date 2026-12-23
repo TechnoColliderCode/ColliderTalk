@@ -18,7 +18,7 @@ from .i18n import tr
 from .accessibility import announce
 
 import config
-from teamtalk_client import volume_debug_log
+from volume_log import volume_debug_log
 
 
 def _dbg(msg):

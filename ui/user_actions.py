@@ -1,10 +1,4 @@
-"""Actions for one person on the server: the menu shown in the channel list.
-
-Opened with the Menu key, Shift+F10 or a right-click on a person in the
-channel tree. Holds everything that used to live on the voice-grid tiles:
-select for move, user information, message, volume, mute, subscriptions,
-transmission control and kicking.
-"""
+"""Shared participant actions for the channel tree and voice grid."""
 
 import math
 
@@ -14,8 +8,9 @@ from .style import BG_SECONDARY, ACCENT, TEXT
 from .accessibility import announce, AccessibleMenu
 from .i18n import tr
 
-from backend.teamtalk_client import (SOUND_VOLUME_MAX, SOUND_VOLUME_DEFAULT,
-                                     SUBSCRIPTION_ITEMS, volume_debug_log)
+from backend.teamtalk_values import (SOUND_VOLUME_MAX, SOUND_VOLUME_DEFAULT,
+                                     SUBSCRIPTION_ITEMS)
+from backend.volume_log import volume_debug_log
 
 
 class UserActions:

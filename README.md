@@ -1,2 +1,78 @@
 # ColliderTalk
-A Better TeamTalk5 client
+A TeamTalk5 client inspired by Discord's interface, while keeping things easy to use.
+
+## Install or upgrade on Windows
+
+Run `ColliderTalk-Setup.exe` from a trusted build. Close ColliderTalk before upgrading. Setup installs for the current user under `%LOCALAPPDATA%\Programs\ColliderTalk` by default. Keep the launcher and its `_internal` folder together.
+
+If you used the old single-file installer, choose the default folder to replace the old launcher in place. Setup removes shortcuts made by the old script when their target and description match. Choose **Create a desktop icon** if you want a desktop shortcut. The Start menu folder includes an uninstall shortcut.
+
+To remove the program, open **Settings > Apps > Installed apps**, find **ColliderTalk** and choose **Uninstall**. Personal files in `%APPDATA%\ColliderTalk` stay on your computer. That folder can include saved servers, credentials, messages and recordings. Keep it private and back it up before deleting anything.
+
+## Connect and navigate
+
+The server view has a channel sidebar on the left, a voice grid and call controls in the middle, and chat and files on the right. Screen sharing appears above the voice grid.
+
+Choose **Add Server** on the home page, enter the host, ports and login details from your server administrator, then save and choose **Connect**.
+
+| Default keys | Action |
+| --- | --- |
+| Ctrl+L | Focus the tree of channels and people. |
+| Up and Down | Move between visible channels and people in the tree. |
+| Right and Left | Expand or collapse a channel. |
+| Enter | Join the selected channel or open a direct message with a person. |
+| Shift+F10 or Menu | Open actions for the selected channel or person. |
+| Tab and Shift+Tab | Move between controls, including each person in the voice grid before chat. |
+| Arrow keys in the grid | Move to the neighboring person in that direction. |
+| Enter, Space or Shift+F10 in the grid | Open actions for the focused person. |
+| Ctrl+H | Show and focus chat history on the server page. |
+| Ctrl+M | Toggle microphone transmission. |
+| Ctrl+Shift+M | Toggle local playback mute. |
+
+In chat history, Left and Right move by character, Ctrl+Left and Ctrl+Right move by word, and Up and Down move by displayed line. Use Ctrl+Home or Ctrl+End for the beginning or end. Hold Shift to select text and press Ctrl+C to copy. Incoming messages preserve your reading position while history has focus.
+
+Change the shortcuts in **Settings > Shortcuts**. If an existing shortcut already uses Ctrl+H, assign a free key to **Focus Chat History**.
+
+## Run from source
+
+Use Windows and a Python installation matching the architecture of your TeamTalk SDK. Place the compatible, licensed `TeamTalk5.dll` in `backend` beside `TeamTalk5.py`. The SDK library and license key are not in Git. Use a registration issued to you for this project. Set both `TT_REG_NAME` and `TT_REG_KEY` before launching, or store the registration name and key on separate lines in `%APPDATA%\ColliderTalk\bearware.key` (UTF-8 plain text). Keep that file private. A complete environment pair takes precedence. Restart after changes and check **Settings > About** for the SDK version and registration result. The app does not display the credentials. Without a valid registration, the SDK can display trial warnings. See [BearWare licensing page](https://bearware.dk/?page_id=316).
+
+For optional NVDA speech and braille notifications, place the matching NV Access Controller Client at `backend\nvdaControllerClient.dll`. Without it the app uses Qt accessibility announcements where available. Keyboard navigation works independently of this DLL.
+
+Run these commands in PowerShell from the repository root.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python main.py
+```
+
+The entry point is `main.py`. The Qt screens, keyboard handling and speech helpers live in `ui`. The TeamTalk bindings, client, storage, audio and media services live in `backend`.
+
+## Independent transport experiment
+
+The [experimental Rust DLL and compatibility report](native/collider_transport/README.md) cover SDK-free text, file and Opus voice tests against a local TeamTalk server. The experiment is separate from the application and installer. It is not a replacement for the full client yet.
+
+## Test accessibility
+
+Run `python tests/run_independent.py` with the Python dependencies installed. The keyboard tests use a simulated server and Qt's accessibility interface without loading the TeamTalk client DLL. The optional interoperability tests use a real local server as described in the compatibility report.
+
+For a manual NVDA check, join a channel with two people. Press Ctrl+L, expand the channel, and check that Down announces each person. Tab through the server header and into the Voice Channel Grid. Verify each tile is announced within the group, arrow keys move between tiles, and Tab from the last tile reaches the microphone before chat. Press Ctrl+H with several messages present. Check character and line reading, select some text, and have someone send a message. Verify that NVDA continues reading at the same position and that Ctrl+C copies the selection.
+
+## Build the Windows installer
+
+Install Inno Setup 6 and use the activated environment above.
+
+```powershell
+python -m pip install "pyinstaller>=6.3"
+.\build_installer.ps1
+```
+
+Use `-TeamTalkDll` to specify a different SDK DLL path or `-Iscc` for a custom Inno Setup compiler path. PyInstaller builds the application folder in `dist\ColliderTalk`. Inno Setup compiles `installer\ColliderTalk.iss` into `dist_installer\ColliderTalk-Setup.exe` and the build script writes an adjacent SHA-256 checksum. The installed folder still includes Python, Qt, TeamTalk, media tools and sound assets, so the launcher's size alone does not represent disk usage.
+
+## Before distributing a build
+
+PySide6 is Qt for Python. Depending on the modules and license chosen, an application can use LGPLv3-covered libraries without adopting the GPL for its own code. Review the actual packaged modules and plugins for GPL-only components. For LGPL distribution, include the applicable notices and license texts, provide corresponding library source or a compliant offer, and allow users to replace and debug modified libraries. Separate DLLs help with replacement. The build script does not complete these obligations for you.
+
+See [Qt for Python licenses](https://doc.qt.io/qtforpython-6/licenses.html) and [Qt's LGPL obligations](https://www.qt.io/development/open-source-lgpl-obligations). Check the BearWare SDK agreement, FFmpeg build, NVDA Controller Client, sound assets and other dependencies separately. The project maintainers still need to specify a license for ColliderTalk itself.

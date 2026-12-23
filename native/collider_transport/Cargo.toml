@@ -1,0 +1,16 @@
+[package]
+name = "collider_transport"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+native-tls = "0.2"
+opus = "0.4"
+serde_json = "1"
+
+[profile.release]
+strip = true

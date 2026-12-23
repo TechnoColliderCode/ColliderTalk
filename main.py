@@ -2,7 +2,6 @@
 
 import sys
 import os
-import ctypes
 
 if getattr(sys, 'frozen', False):
     APP_DIR = sys._MEIPASS
@@ -19,28 +18,22 @@ else:
 os.chdir(APP_DIR if not getattr(sys, 'frozen', False) else os.path.dirname(sys.executable))
 sys.path.insert(0, os.path.join(APP_DIR, "backend"))
 
-from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QMessageBox
 from ui.style import MAIN_STYLESHEET
-from ui.main_window import MainWindow
-
-from backend.config import TEAMTALK_REG_NAME, TEAMTALK_REG_KEY
+import config
+import TeamTalk5
 
 
 def main():
-    # Apply the BearWare SDK license *before* any TeamTalk instance is created.
-    # Without this the bundled DLL runs in 30-day trial mode.
-    if TEAMTALK_REG_NAME and TEAMTALK_REG_KEY:
-        try:
-            from TeamTalk5 import setLicense
-            setLicense(TEAMTALK_REG_NAME, TEAMTALK_REG_KEY)
-        except Exception as exc:
-            print(f"[License] Failed to set TeamTalk SDK license: {exc}")
+    registration = config.register_sdk(TeamTalk5)
+    from ui.main_window import MainWindow
 
     app = QApplication(sys.argv)
     app.setStyleSheet(MAIN_STYLESHEET)
     app.setApplicationName("ColliderTalk")
-    app.setApplicationVersion("1.0.0")
+    app.setApplicationVersion(config.APP_VERSION)
+    if registration is False:
+        QMessageBox.warning(None, "TeamTalk SDK registration", config.SDK_STATUS)
     window = MainWindow()
     window.show()
     sys.exit(app.exec())

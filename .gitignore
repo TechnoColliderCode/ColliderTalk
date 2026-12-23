@@ -37,3 +37,6 @@ tt5srv.xml
 Thumbs.db
 Desktop.ini
 .DS_Store
+dist_installer/
+.venv/
+/native/collider_transport/target/

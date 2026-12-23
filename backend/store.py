@@ -3,7 +3,10 @@ import os
 import uuid
 import xml.etree.ElementTree as ET
 
-import config
+if __package__:
+    from . import config
+else:
+    import config
 
 
 def _load(path, default):
@@ -301,6 +304,7 @@ DEFAULTS = {
         "toggle_deafen": "Ctrl+Shift+M",
         "open_dm": "Ctrl+P",
         "focus_channels": "Ctrl+L",
+        "focus_history": "Ctrl+H",
         "escape": "Escape",
         "open_sound_schemes": "",
         "change_nickname": "F5",
@@ -337,13 +341,10 @@ class SettingsStore:
             except Exception:
                 pass
         shortcuts = loaded.get("shortcuts")
-        if isinstance(shortcuts, dict) and "focus_channels" not in shortcuts:
-            shortcuts["focus_channels"] = DEFAULTS["shortcuts"]["focus_channels"]
-            loaded["shortcuts"] = shortcuts
-            try:
-                _save(self.path, loaded)
-            except Exception:
-                pass
+        if isinstance(shortcuts, dict):
+            for action in ("focus_channels", "focus_history"):
+                key = DEFAULTS["shortcuts"][action]
+                shortcuts.setdefault(action, "" if key in shortcuts.values() else key)
         self._data = {**DEFAULTS, **loaded}
 
     def get(self, key, default=None):

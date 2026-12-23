@@ -8,17 +8,9 @@ APP_VERSION = "1.2.0"
 # The DLL is located next to TeamTalk5.py, in the working directory, or in the
 # project parent directory (TeamTalk5.py adds all of those to the DLL search path).
 
-# BearWare TeamTalk5 SDK license – must be set before the DLL is initialised
-# (i.e. before any TeamTalk / Client instance is created).
-# Obtain a key by emailing contact@bearware.dk (free for open-source projects).
-# The key can be provided in two ways, highest priority first:
-#   1. environment variables TT_REG_NAME / TT_REG_KEY
-#   2. the key file written by Settings > About > SDK License (LICENSE_FILE)
-# With neither set, the SDK runs in its 30-day trial mode, which eventually
-# expires and blocks logging in.
-
-TEAMTALK_REG_NAME = os.environ.get("TT_REG_NAME", "")
-TEAMTALK_REG_KEY  = os.environ.get("TT_REG_KEY", "")
+# Supply a complete BearWare registration pair through the environment
+# or a per-user key file. Never include registration data in the build.
+SDK_STATUS = "SDK registration has not been checked."
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IS_WINDOWS = sys.platform == "win32"
@@ -53,9 +45,9 @@ def read_license_file(path=None):
     """
     path = path or LICENSE_FILE
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:
             lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
-    except OSError:
+    except (OSError, UnicodeError):
         return "", ""
     if not lines:
         return "", ""
@@ -88,25 +80,24 @@ def clear_license(path=None):
         pass
 
 
-def apply_stored_license():
-    """Load the key file if the environment did not provide a license.
-
-    Returns True when a stored license was applied. Must run before any
-    TeamTalk client is created.
-    """
-    global TEAMTALK_REG_NAME, TEAMTALK_REG_KEY
-    if TEAMTALK_REG_NAME and TEAMTALK_REG_KEY:
-        return True
-    name, key = read_license_file()
-    if name and key:
-        TEAMTALK_REG_NAME = name
-        TEAMTALK_REG_KEY = key
-        return True
-    return False
-
-
-def has_license():
-    return bool(TEAMTALK_REG_NAME and TEAMTALK_REG_KEY)
-
-
-apply_stored_license()
+def register_sdk(sdk):
+    """Run once before creating any client. Never log credentials or SDK errors."""
+    global SDK_STATUS
+    version = sdk.getVersion()
+    name = os.environ.get("TT_REG_NAME", "").strip()
+    key = os.environ.get("TT_REG_KEY", "").strip()
+    source = "environment"
+    if not (name and key):
+        name, key = read_license_file()
+        source = "local key file"
+    if not (name and key):
+        SDK_STATUS = f"TeamTalk SDK {version}. No complete registration found."
+        return None
+    try:
+        accepted = bool(sdk.setLicense(name, key))
+    except Exception:
+        SDK_STATUS = f"TeamTalk SDK {version}. Could not apply registration from the {source}."
+        return False
+    result = "accepted" if accepted else "rejected"
+    SDK_STATUS = f"TeamTalk SDK {version}. Registration from the {source} was {result}."
+    return accepted

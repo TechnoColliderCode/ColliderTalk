@@ -1,7 +1,7 @@
 """TeamTalk5 client wrapper for ColliderTalk.
 
 Wraps the official BearWare TeamTalk5 Python bindings in a thread-safe,
-event-driven facade for the tkinter UI.
+event-driven facade for the Qt UI.
 
 The poll loop runs on a background thread. SDK events are pushed onto a
 thread-safe queue as plain dicts; the UI drains them from the main thread.
@@ -71,6 +71,8 @@ from TeamTalk5 import (
     _ReleaseUserAudioBlock,
 )
 
+from teamtalk_values import STATUSMODE_AVAILABLE, STATUS_LABELS, SOUND_VOLUME_MAX
+from volume_log import volume_debug_log
 from voice_changer import VoiceChanger, normalize_effect
 from desktop_audio import DesktopAudioCapture, LivePcmStream, debug_log, reset_debug_log
 
@@ -81,65 +83,6 @@ WEBM_VPX_DL_REALTIME = 1
 USERSTATE_VIDEOCAPTURE = 0x00000010
 USERSTATE_DESKTOP = 0x00000008
 
-# StatusMode flags (not exposed by the official bindings; from TeamTalk SDK)
-STATUSMODE_AVAILABLE = 0
-STATUSMODE_AWAY = 1
-STATUSMODE_BUSY = 2
-STATUSMODE_QUESTION = 4
-STATUSMODE_VOICE = 8
-STATUSMODE_MIC_MUTED = 16
-STATUSMODE_MEDIAFILE_AUDIO = 32
-STATUSMODE_MEDIAFILE_VIDEO = 64
-STATUSMODE_VIDEOCAPTURE = 128
-STATUSMODE_DESKTOP = 256
-STATUSMODE_STREAM_MEDIAFILE = 512
-STATUSMODE_FEMALE = 1024
-STATUSMODE_MALE = 2048
-STATUSMODE_NO_IMAUDIO = 4096
-STATUSMODE_FOURSOME = 8192
-STATUSMODE_MEETING = 16384
-STATUSMODE_CLASSROOM = 32768
-STATUSMODE_AGENT = 65536
-STATUSMODE_MAPMAKER = 131072
-
-# Subscription flags (from the TeamTalk SDK's Subscription enum). Controls
-# which messages/streams are received from each remote user.
-SUBSCRIBE_NONE = 0x00000000
-SUBSCRIBE_USER_MSG = 0x00000001
-SUBSCRIBE_CHANNEL_MSG = 0x00000002
-SUBSCRIBE_BROADCAST_MSG = 0x00000004
-SUBSCRIBE_CUSTOM_MSG = 0x00000008
-SUBSCRIBE_VOICE = 0x00000010
-SUBSCRIBE_VIDEOCAPTURE = 0x00000020
-SUBSCRIBE_DESKTOP = 0x00000040
-SUBSCRIBE_DESKTOPINPUT = 0x00000080
-SUBSCRIBE_MEDIAFILE = 0x00000100
-SUBSCRIBE_ALL = (SUBSCRIBE_USER_MSG | SUBSCRIBE_CHANNEL_MSG | SUBSCRIBE_BROADCAST_MSG
-                 | SUBSCRIBE_CUSTOM_MSG | SUBSCRIBE_VOICE | SUBSCRIBE_VIDEOCAPTURE
-                 | SUBSCRIBE_DESKTOP | SUBSCRIBE_DESKTOPINPUT | SUBSCRIBE_MEDIAFILE)
-
-# Menu order for the Subscriptions submenu (matches the official client).
-SUBSCRIPTION_ITEMS = [
-    ("user_msg", SUBSCRIBE_USER_MSG, "User Messages"),
-    ("channel_msg", SUBSCRIBE_CHANNEL_MSG, "Channel Messages"),
-    ("broadcast_msg", SUBSCRIBE_BROADCAST_MSG, "Broadcast Messages"),
-    ("voice", SUBSCRIBE_VOICE, "Voice"),
-    ("video", SUBSCRIBE_VIDEOCAPTURE, "Video Webcam"),
-    ("desktop", SUBSCRIBE_DESKTOP, "Desktop Streams"),
-    ("media", SUBSCRIBE_MEDIAFILE, "Media Files"),
-]
-
-STATUS_LABELS = {
-    STATUSMODE_AWAY: "Away",
-    STATUSMODE_BUSY: "Busy",
-    STATUSMODE_QUESTION: "Question",
-    STATUSMODE_MEETING: "Meeting",
-    STATUSMODE_CLASSROOM: "Classroom",
-    STATUSMODE_AGENT: "Agent",
-    STATUSMODE_MAPMAKER: "Map maker",
-    STATUSMODE_FOURSOME: "Foursome",
-}
-
 STREAMTYPE_VOICE = 0x00000001
 STREAMTYPE_MEDIAFILE_AUDIO = 0x00000004
 MUXED_STREAM_TYPES = STREAMTYPE_VOICE | STREAMTYPE_MEDIAFILE_AUDIO
@@ -149,8 +92,6 @@ DESKTOPPROTOCOL_ZLIB_1 = 1
 DESKTOP_BITMAP_FORMAT = 2  # BMP_RGB16_555 (faster than RGB24)
 
 SOUND_GAIN_DEFAULT = 1000  # maps 0..1 float gain -> 0..1000 SDK level
-SOUND_VOLUME_MAX = 32000    # SDK hard maximum (+32x gain)
-SOUND_VOLUME_DEFAULT = 1000  # SDK "normal" level (1.0x, permille gain scale)
 USERSTATE_MEDIAFILE_AUDIO = 0x00000020
 
 
@@ -332,20 +273,6 @@ def status_label(mode):
     if mode == STATUSMODE_AVAILABLE:
         return "Available"
     return STATUS_LABELS.get(mode, "")
-
-
-def volume_debug_log(msg):
-    """Temporary diagnostics: append volume events to a temp-file log.
-
-    Never raises - logging failures must not affect the app.
-    """
-    try:
-        path = os.path.join(os.environ.get("TEMP", os.getcwd()),
-                            "collider_volume_debug.log")
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(time.strftime("[%Y-%m-%d %H:%M:%S] ") + str(msg) + "\n")
-    except Exception:
-        pass
 
 
 class Client(TeamTalk):

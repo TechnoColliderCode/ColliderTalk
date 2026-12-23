@@ -1,5 +1,4 @@
 #define MyAppName "ColliderTalk"
-#define MyAppVersion "1.0.0"
 #define MyAppPublisher "Techno Collider/Blazy Enterprises"
 #define MyAppExeName "ColliderTalk.exe"
 
@@ -8,13 +7,10 @@ AppId={{1D5278A6-BB8B-4F1B-9F30-443C9B6B69A4}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-AppPublisherURL=https://example.invalid/
-AppSupportURL=https://example.invalid/
-AppUpdatesURL=https://example.invalid/
-DefaultDirName={autopf}\ColliderTalk
+DefaultDirName={localappdata}\Programs\ColliderTalk
 DefaultGroupName=ColliderTalk
 AllowNoIcons=yes
-OutputDir=dist_installer
+OutputDir=..\dist_installer
 OutputBaseFilename=ColliderTalk-Setup
 Compression=lzma
 SolidCompression=yes
@@ -33,7 +29,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Create a desktop icon"; GroupDescription: "Additional icons:"; Flags: unchecked
 
 [Files]
-Source: "dist\ColliderTalk\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\ColliderTalk\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\ColliderTalk"; Filename: "{app}\{#MyAppExeName}"
@@ -42,3 +38,28 @@ Name: "{autodesktop}\ColliderTalk"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch ColliderTalk"; Flags: nowait postinstall skipifsilent
+
+[InstallDelete]
+Type: files; Name: "{userprograms}\ColliderTalk.lnk"; Check: IsLegacyShortcut('{userprograms}')
+Type: files; Name: "{userdesktop}\ColliderTalk.lnk"; Check: IsLegacyShortcut('{userdesktop}')
+
+[Code]
+function IsLegacyShortcut(Folder: String): Boolean;
+var
+  Shell, Link: Variant;
+  Path, Target: String;
+begin
+  Result := False;
+  Path := ExpandConstant(Folder + '\ColliderTalk.lnk');
+  Target := ExpandConstant('{localappdata}\Programs\ColliderTalk\{#MyAppExeName}');
+  if not FileExists(Path) or (CompareText(ExpandConstant('{app}\{#MyAppExeName}'), Target) <> 0) then
+    Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(Path);
+    Result := (CompareText(Link.TargetPath, Target) = 0) and
+              (Link.Description = 'ColliderTalk by {#MyAppPublisher}');
+  except
+    Log('Could not check legacy shortcut ' + Path);
+  end;
+end;

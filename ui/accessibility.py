@@ -258,21 +258,22 @@ def make_text_view_navigable(view, name=None, description=None):
 def append_line_keep_caret(view, html):
     """Append a line to a read-only view without moving the reader's caret.
 
-    If the caret was at the very end (the user is following along) it stays
-    at the end; otherwise it stays exactly where the user left it.
+    Follow new messages only while the reader is outside the view and
+    has left the caret at the end. Keep selections and scroll position.
     """
     from PySide6.QtGui import QTextCursor
     cursor = view.textCursor()
-    at_end = cursor.atEnd() and not cursor.hasSelection()
+    follow = not view.hasFocus() and cursor.atEnd() and not cursor.hasSelection()
     bar = view.verticalScrollBar()
-    at_bottom = bar.value() >= bar.maximum() - 4
+    scroll = bar.value()
+    at_bottom = scroll >= bar.maximum() - 4
     saved = (cursor.anchor(), cursor.position())
     end = QTextCursor(view.document())
     end.movePosition(QTextCursor.MoveOperation.End)
     if not view.document().isEmpty():
         end.insertBlock()
     end.insertHtml(html)
-    if at_end:
+    if follow:
         cursor.movePosition(QTextCursor.MoveOperation.End)
         view.setTextCursor(cursor)
     else:
@@ -280,5 +281,4 @@ def append_line_keep_caret(view, html):
         restore.setPosition(saved[0])
         restore.setPosition(saved[1], QTextCursor.MoveMode.KeepAnchor)
         view.setTextCursor(restore)
-    if at_bottom:
-        bar.setValue(bar.maximum())
+    bar.setValue(bar.maximum() if follow and at_bottom else scroll)

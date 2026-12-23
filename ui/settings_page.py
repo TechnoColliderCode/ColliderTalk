@@ -435,6 +435,7 @@ class SettingsPage(QWidget):
             ("toggle_deafen", "Toggle Deafen"),
             ("open_dm", "Open Direct Message"),
             ("focus_channels", "Focus Channel List"),
+            ("focus_history", "Focus Chat History"),
             ("escape", "Close or Back"),
             ("open_sound_schemes", "Open Sound Schemes"),
             ("change_nickname", "Open Change Nickname"),
@@ -449,6 +450,7 @@ class SettingsPage(QWidget):
             edit.setText(str((self.main_window.settings_store.get("shortcuts", {}) or {}).get(action_key, "") or ""))
             edit.setPlaceholderText("Ctrl+Shift+Key")
             edit.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; border: 1px solid #333; border-radius: 6px; padding: 8px 12px;")
+            label.setBuddy(edit)
             shortcuts_grid.addWidget(label, row, 0)
             shortcuts_grid.addWidget(edit, row, 1)
             self.shortcut_labels[action_key] = label
@@ -497,7 +499,7 @@ class SettingsPage(QWidget):
         about_title = QLabel("ColliderTalk")
         about_title.setStyleSheet(f"font-size: 22px; font-weight: bold; color: {ACCENT};")
         about_layout.addWidget(about_title)
-        about_ver = QLabel("Version 1.0.0")
+        about_ver = QLabel(f"Version {config.APP_VERSION}")
         about_ver.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px; margin-bottom: 12px;")
         about_layout.addWidget(about_ver)
         about_desc = QLabel(
@@ -509,6 +511,12 @@ class SettingsPage(QWidget):
         about_desc.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
         about_layout.addWidget(about_desc)
 
+        sdk_status = QLabel(config.SDK_STATUS)
+        sdk_status.setWordWrap(True)
+        sdk_status.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByKeyboard |
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        about_layout.addWidget(sdk_status)
         about_layout.addStretch()
         self._add_nav_item("About", about_widget)
 
@@ -951,6 +959,7 @@ class SettingsPage(QWidget):
                     "toggle_deafen": "Toggle Deafen",
                     "open_dm": "Open Direct Message",
                     "focus_channels": "Focus Channel List",
+                    "focus_history": "Focus Chat History",
                     "escape": "Close or Back",
                     "open_sound_schemes": "Open Sound Schemes",
                     "change_nickname": "Open Change Nickname",
