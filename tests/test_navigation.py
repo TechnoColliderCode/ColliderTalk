@@ -130,6 +130,50 @@ class ServerNavigation(unittest.TestCase):
         self.assertTrue(operator["Transmission Control"])
         self.assertFalse(operator["Kick From Server"])
 
+    def test_edit_account_through_modal_confirmation(self):
+        import secrets
+        from unittest.mock import Mock
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QLineEdit, QMessageBox, QPushButton
+        from ui.server_management import ServerSettingsDialog
+        from ui.admin_fields import AccountOptions
+
+        page = self.page
+        page.is_admin = page.main_window.independent = True
+        client = page.main_window.client
+        client.create_user_account = Mock()
+        client._user_accounts = [dict(username="temporary", user_type=1, user_rights=4096,
+                                      cmdflood=(0, 0), opchannels=())]
+        dialog = ServerSettingsDialog(page)
+        self.addCleanup(dialog.close)
+        dialog.show()
+        dialog._fill_accounts(client._user_accounts)
+        dialog.accounts_table.selectRow(0)
+
+        def submit():
+            widget = self.app.activeModalWidget()
+            if isinstance(widget, QMessageBox):
+                yes = widget.button(QMessageBox.StandardButton.Yes)
+                if yes:
+                    yes.click()
+                else:
+                    widget.reject()
+            elif widget and (field := widget.findChild(QLineEdit, "accountPassword")):
+                field.setText(secrets.token_hex(16))
+                options = widget.findChild(AccountOptions)
+                options.rights.item(1).setCheckState(Qt.CheckState.Checked)
+                next(b for b in widget.findChildren(QPushButton) if b.accessibleName() == "Edit Account").click()
+
+        timer = QTimer(dialog)
+        timer.timeout.connect(submit)
+        timer.start(25)
+        try:
+            dialog._edit_account()
+        finally:
+            timer.stop()
+        self.assertEqual(client.create_user_account.call_count, 1)
+        self.assertEqual(client.create_user_account.call_args.kwargs["user_rights"], 4098)
+
     def test_admin_confirmation_and_selected_ban(self):
         from unittest.mock import Mock, patch
         from PySide6.QtWidgets import QDialog, QLineEdit, QMessageBox

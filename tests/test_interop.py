@@ -1248,6 +1248,50 @@ class Interop(unittest.TestCase):
             msg = self.wait(recipient, "text_message")
             self.assertEqual((3, "marker"), (msg["msg_type"], msg["message"]))
 
+    def test_delegated_moderation_scope(self):
+        from independent_client import IndependentClient
+        manager = self.enterContext(IndependentSession(DLL))
+        manager.connect("127.0.0.1", self.port, encrypted=False)
+        manager.do_login("Manager", "manager", self.password)
+        self.wait(manager, "end")
+        rights = 2 | 64 | 256 | 2048
+        manager.command("newaccount", username="delegate", password=self.password, usertype=1, userrights=rights)
+        self.wait(manager, "end")
+        user = self.login("Participant")
+        events = []
+        client = IndependentClient(None, events.append)
+        self.addCleanup(client.stop)
+        client.start_connect("127.0.0.1", self.port, self.port)
+
+        def until(check):
+            deadline = time.monotonic() + 5
+            while not check() and time.monotonic() < deadline:
+                QTest.qWait(10)
+            self.assertTrue(check())
+
+        until(lambda: client.connected)
+        client.do_login("Delegate", "delegate", self.password)
+        until(lambda: client.logged_in)
+        self.assertEqual(client.my_account_info()["user_rights"], rights)
+        client.update_server({"szServerName": "Delegated"})
+        until(lambda: client.get_server_properties()["szServerName"] == "Delegated")
+        client.set_channel_operator(user.channel_id, user.user_id, True)
+        until(lambda: user.user_id in client.channel_details(user.channel_id).get("operators", ()))
+        client.add_ban(username="offline")
+        client.begin_list_bans()
+        until(lambda: client._cmd_complete)
+        self.assertEqual(client._bans[0]["username"], "offline")
+        client.unban_banned_entry(client._bans[0])
+        client.begin_list_bans()
+        until(lambda: client._cmd_complete)
+        self.assertFalse(client._bans)
+        for query in (client.begin_list_user_accounts, client.begin_query_server_stats):
+            query()
+            until(lambda: client._cmd_complete)
+            self.assertTrue(client._query_failed)
+        self.assertFalse(client._user_accounts)
+        self.assertFalse(client._server_stats)
+
     def test_broadcast_only_account_and_rejected_admin_action(self):
         from independent_client import IndependentClient
         admin = self.enterContext(IndependentSession(DLL))

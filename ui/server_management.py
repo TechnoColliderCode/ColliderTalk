@@ -650,6 +650,8 @@ class ServerSettingsDialog(QDialog):
             if self.independent:
                 if client is not self.server_page.main_window.client:
                     return
+                # Confirming an edit runs a nested event loop that disposes the closed form.
+                extra = options.values()
                 existing = getattr(client, "_user_accounts", [])
                 if not account and not self.add_account_btn.isEnabled():
                     raise ValueError("Refresh the account list before adding an account.")
@@ -666,7 +668,6 @@ class ServerSettingsDialog(QDialog):
                     raise ValueError("That account already exists. Use Edit Account.")
                 if client is not self.server_page.main_window.client:
                     return
-                extra = options.values()
             client.create_user_account(username, password, user_type, **extra)
         except Exception as e:
             QMessageBox.warning(self, tr(s, "Error"), str(e))
