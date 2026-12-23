@@ -47,6 +47,7 @@ class IndependentClient:
         self._cmd_complete = True
         self._user_accounts, self._bans, self._server_stats = [], [], {}
         self._udp = False
+        self._voice_error = ""
         self._thread = None
         self.audio = Audio(self._transmit, self.notice)
         self.timer = QTimer(self.audio)
@@ -90,16 +91,17 @@ class IndependentClient:
             with IndependentSession(library_path()) as session:
                 session.connect(host, port, encrypted=encrypted)
                 voice = False
+                reason = "Encrypted voice is unavailable in this preview." if encrypted else ""
                 if not encrypted:
                     try:
                         session.open_voice(udp)
                         voice = True
-                    except TransportError:
-                        self.notice("UDP connection failed. Voice is unavailable.")
+                    except TransportError as exc:
+                        reason = f"Voice UDP connection failed on port {udp}. {exc}."
                 if self.closed.is_set():
                     return
                 connected = True
-                self.events.put(("connect_success", {"voice": voice, "user_id": session.user_id}))
+                self.events.put(("connect_success", {"voice": voice, "reason": reason, "user_id": session.user_id}))
                 self._loop(session, voice)
         except (TransportError, OSError, KeyError, ValueError, TypeError) as exc:
             if not self.closed.is_set():
@@ -144,9 +146,8 @@ class IndependentClient:
                             break
                         self.incoming.append((session.channel_id, time.monotonic(), packet))
                 except TransportError as exc:
-                    self.notice(str(exc))
-                    active = False
-                    self.events.put(("voice_unavailable", {}))
+                    active = voice = False
+                    self.events.put(("voice_unavailable", str(exc)))
             frame = session.poll()
             if not frame:
                 continue
@@ -174,19 +175,22 @@ class IndependentClient:
                 self.events.put(("login_success", {"user_id": session.user_id}))
             if not ready:
                 continue
-            if event in ("joined", "left", "kicked"):
-                samples = next((c.get("voice_samples", 0) for c in session.channels()
+            if event in ("joined", "left", "kicked", "addchannel", "updatechannel", "removechannel"):
+                rooms = session.channels()
+                samples = next((c.get("voice_samples", 0) for c in rooms
                                 if c["channel_id"] == session.channel_id), 0) if voice else 0
                 active = bool(samples)
-                self.events.put(("membership", (session.channel_id, samples, session.channel_files())))
+                if event in ("joined", "left", "kicked"):
+                    self.events.put(("membership", (session.channel_id, samples, session.channel_files())))
+                else:
+                    self.events.put(("channels", rooms))
             elif event in ("adduser", "loggedin", "updateuser"):
+
                 user = session.get_user(int(data.get("userid", 0)))
                 if user:
                     self.events.put((event, user))
             elif event in ("loggedout", "removeuser", "addfile", "removefile", "file_complete"):
                 self.events.put((event, data))
-            elif event in ("addchannel", "removechannel", "updatechannel"):
-                self.events.put(("channels", session.channels()))
             elif event == "text_message":
                 if data["message"].lstrip().startswith("CTPFP|"):
                     if data["msg_type"] == 4:
@@ -232,6 +236,7 @@ class IndependentClient:
     def _dispatch(self, name, data):
         if name == "connect_success":
             self.my_user_id, self._udp = data["user_id"], data["voice"]
+            self._voice_error = data["reason"]
             self.connected = True
         elif name == "snapshot":
             users, channels, self._account, self._server = data
@@ -256,36 +261,32 @@ class IndependentClient:
         elif name == "login_success":
             self.logged_in = True
         elif name == "channels":
+            previous = self.channel_details(self.my_channel_id).get("audiocodec")
             self._channels = {c["channel_id"]: c for c in data}
             details = self.channel_details(self.my_channel_id)
             flags = details.get("channel_type", 0)
             if flags & 32 and self.audio.recording:
                 self.window.server_page.control_bar.force_stop_recording()
                 self.stop_recording()
-            if self.audio.activation and flags & 16:
-                self.set_mic_enabled(False)
-                self.window.server_page.control_bar.set_mic_state(False)
+            if self.my_channel_id and previous != details.get("audiocodec"):
+                self._reset_audio(details.get("voice_samples", 0) if self._udp else 0)
+            elif self.audio.enabled and (reason := self._mic_blocker()):
+                self._mute()
+                self.notice(reason)
             name, data = "channel_update", {}
         elif name == "membership":
             if self.audio.recording:
                 self.window.server_page.control_bar.force_stop_recording()
                 self.stop_recording()
             self.my_channel_id, samples, self._files = data
-            self.outgoing.clear()
-            self._talking.clear()
-            self.audio.mic(False)
-            self.window.settings_store.set("mic_enabled", False)
-            self.window.server_page.control_bar.set_mic_state(False)
-            self.audio.joined(bool(samples), samples)
+            self._reset_audio(samples)
             if self.my_user_id in self._users:
                 self._users[self.my_user_id]["channel_id"] = self.my_channel_id
-            if self.my_channel_id and not samples:
-                self.notice("Voice is unavailable for this connection or channel codec.")
             name, data = "my_channel_joined", {"channel_id": self.my_channel_id}
         elif name == "voice_unavailable":
-            self.audio.mic(False)
-            self.audio.joined(False)
-            self.window.server_page.control_bar.set_mic_state(False)
+            self._udp = False
+            self._voice_error = f"Voice transport stopped. {data}. Reconnect to retry."
+            self._reset_audio(0)
             return
         elif name in ("loggedin", "adduser", "updateuser", "loggedout", "removeuser"):
             uid = data["user_id"]
@@ -373,9 +374,62 @@ class IndependentClient:
     def unsubscribe_user(self, user_id, subscriptions):
         return self._command("unsubscribe", userid=user_id, sublocal=subscriptions)
 
+    def _mute(self):
+        self.set_mic_enabled(False)
+        self.window.settings_store.set("mic_enabled", False)
+        self.window.server_page.control_bar.set_mic_state(False)
+
+    def _reset_audio(self, samples):
+        self._mute()
+        self._talking.clear()
+        self.audio.joined(bool(samples), samples)
+        if self.my_channel_id and not samples:
+            self.notice(self._voice_blocker())
+
+    def _voice_blocker(self):
+        if not self.my_channel_id:
+            return "No voice channel joined yet. Select a channel and press Enter."
+        if self._voice_error:
+            return self._voice_error
+        codec = self.channel_details(self.my_channel_id).get("audiocodec")
+        if not codec:
+            return "Waiting for the server to send this channel's audio settings."
+        if not self.audio.active:
+            fields = codec.strip("[]").split(",")
+            if fields[0] == "0":
+                return "Voice is disabled in this channel."
+            if fields[0] in ("1", "2"):
+                return "This channel uses Speex. The independent preview requires Opus."
+            if len(fields) == 12 and fields[0] == "3":
+                return (f"Unsupported Opus settings. {fields[1]} Hz, {fields[2]} channels, "
+                        f"{fields[7]} bits per second, {fields[10]} samples per frame, "
+                        f"{fields[11]} frames per packet. This preview needs one 10, 20, 40 or 60 ms frame.")
+            return "Unsupported channel audio settings. A single-frame Opus channel is required."
+        return ""
+
+    def _mic_blocker(self):
+        if self.audio.deaf:
+            return "Deafen is on. Turn it off to enable the microphone."
+        reason = self._voice_blocker()
+        if reason:
+            return reason
+        if (self._account.get("user_type") != 2 and "user_rights" in self._account
+                and not self._account["user_rights"] & 0x1000):
+            return "Your server account does not have permission to transmit voice."
+        room = self.channel_details(self.my_channel_id)
+        flags = room.get("channel_type", 0)
+        if self.audio.activation and flags & 16:
+            return "Voice activation is disabled in this channel. Turn it off in Sound settings."
+        if flags & 4:
+            if self.my_user_id not in room.get("voiceusers", ()) and 4095 not in room.get("voiceusers", ()):
+                return "This classroom requires permission to speak. Ask the channel operator."
+        elif self.my_user_id in room.get("voiceusers", ()):
+            return "The channel operator has disabled your voice transmission."
+        return ""
+
     def set_mic_enabled(self, enabled):
-        if enabled and (not self.audio.active or self.audio.deaf):
-            self.notice("Join a supported voice channel and turn off deafen to enable the microphone.")
+        if enabled and (reason := self._mic_blocker()):
+            self.notice(reason)
             return False
         if not enabled:
             self.outgoing.clear()

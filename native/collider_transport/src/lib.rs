@@ -238,7 +238,13 @@ impl Connection {
         match event["event"].as_str() {
             Some("addchannel" | "updatechannel") if fields.get("audiocodec").is_some() => {
                 if let Some(profile) = voice::Profile::parse(&fields["audiocodec"]) {
-                    self.opus_channels.insert(cid, profile);
+                    if self.opus_channels.insert(cid, profile) != Some(profile)
+                        && self.channel == cid
+                    {
+                        if let Some(voice) = self.voice.as_mut() {
+                            voice.reset();
+                        }
+                    }
                     event["voice_samples"] = json!(profile.samples());
                 } else {
                     self.opus_channels.remove(&cid);

@@ -1,0 +1,63 @@
+"""Offscreen loopback diagnostic for the frozen independent executable."""
+import math
+import os
+import time
+from types import SimpleNamespace
+
+from PySide6.QtCore import QTimer
+
+import independent_audio
+import independent_client
+import monitor
+import sounds
+import ui.speech
+from store import ServerEntry
+
+
+def run(app, window_type):
+    port = int(os.environ["COLLIDER_CHECK_PORT"])
+    password = os.environ.pop("COLLIDER_CHECK_PASSWORD")
+    sounds.play_event = ui.speech.speak = lambda *args, **kwargs: None
+    monitor.MonitorService.start_service = lambda *args: None
+    independent_client.sound_devices = lambda: ([], 0, 0)
+    independent_audio.Audio.play = lambda self: None
+    independent_audio._device = lambda *args: (None, SimpleNamespace(channelCount=lambda: 1))
+    reader = SimpleNamespace(readyRead=SimpleNamespace(connect=lambda slot: None))
+    independent_audio.QAudioSource = lambda *args: SimpleNamespace(
+        start=lambda: reader, stop=lambda: None, deleteLater=lambda: None)
+    window = window_type(independent=True)
+    window.show()
+    window.connect_to_server(ServerEntry(name="Local check", host="127.0.0.1",
+        tcp_port=port, udp_port=port, username="tester", password=password, channel="/Stereo/"))
+    started = time.monotonic()
+    sent = 0
+
+    def step():
+        nonlocal sent
+        client = window.client
+        if time.monotonic() - started > 8:
+            app.exit(2)
+            return
+        if not client or not client.my_channel_id:
+            return
+        if sent == 0:
+            window.server_page.control_bar.mic_btn.click()
+            if not client.audio.enabled or client.audio.deaf:
+                app.exit(3)
+                return
+            samples = client.audio.mixer.samples
+            tone = independent_audio.pcm16([9000 * math.sin(math.tau * i / 96) for i in range(samples)])
+            reader.readAll = lambda: tone
+        if sent < 8:
+            client.audio.read_input()
+        sent += 1
+        if sent == 15:
+            window.server_page.control_bar.mic_btn.click()
+            app.exit(0)
+
+    timer = QTimer(window)
+    timer.timeout.connect(step)
+    timer.start(20)
+    result = app.exec()
+    window.stop_backend()
+    return result

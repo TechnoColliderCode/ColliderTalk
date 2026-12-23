@@ -90,6 +90,35 @@ class Interop(unittest.TestCase):
         self.wait(client, "end")
         return client
 
+    @unittest.skipUnless(os.getenv("COLLIDER_CHECK_EXE"), "Packaged voice check is opt-in")
+    def test_packaged_voice(self):
+        peer = self.enterContext(IndependentSession(DLL))
+        peer.connect("127.0.0.1", self.port, encrypted=False)
+        peer.open_voice(self.port)
+        peer.do_login("Listener", "manager", self.password)
+        self.wait(peer, "end")
+        peer.command("makechannel", name="Stereo", parentid=peer.channels()[0]["channel_id"],
+                     type=1, audiocodec=[3,48000,2,2049,10,1,0,128000,1,0,960,1], maxusers=5)
+        cid = int(self.wait(peer, "addchannel")["chanid"])
+        self.wait(peer, "end")
+        peer.join_channel(cid)
+        self.wait(peer, "end")
+        exe = DLL.parents[4] / "dist/ColliderTalk-Independent/ColliderTalk-Independent.exe"
+        env = dict(os.environ, COLLIDER_CHECK_PORT=str(self.port), COLLIDER_CHECK_PASSWORD=self.password)
+        command = [exe] if os.environ["COLLIDER_CHECK_EXE"] == "packaged" else [
+            sys.executable, DLL.parents[4] / "independent.py"]
+        child = subprocess.Popen([*command, "--loopback-voice-check"], env=env, cwd=self.temp,
+                                 creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            self.assertEqual(child.wait(timeout=16), 0)
+            packets = [peer.receive_voice() for _ in range(12)]
+            audible = [p for p in packets if p and len(p["pcm"]) == 1920 and max(p["pcm"]) > 500]
+            self.assertGreaterEqual(len(audible), 3)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
     def test_opus_frame_sizes(self):
         admin = self.enterContext(IndependentSession(DLL))
         admin.connect("127.0.0.1", self.port, encrypted=False)
@@ -98,9 +127,12 @@ class Interop(unittest.TestCase):
         self.wait(admin, "end")
         peer = self.login("Ada")
         root = peer.channel_id
-        for samples in (480, 960, 1920, 2880):
-            admin.command("makechannel", name=f"Room{samples}", parentid=root, type=1,
-                          audiocodec=[3,48000,1,2049,8,0,0,48000,1,0,samples,1], maxusers=3)
+        for rate, channels, frame, bitrate in [
+                (48000, 1, n, 48000) for n in (480, 960, 1920, 2880)
+        ] + [(48000, 2, 960, 128000), (16000, 1, 320, 24000), (24000, 2, 960, 64000)]:
+            samples = frame * 48000 // rate
+            admin.command("makechannel", name=f"Room{rate}_{channels}_{frame}", parentid=root, type=1,
+                          audiocodec=[3,rate,channels,2049,8,0,0,bitrate,1,0,frame,1], maxusers=3)
             cid = int(self.wait(admin, "addchannel")["chanid"])
             self.wait(admin, "end")
             self.wait(peer, "addchannel")
@@ -118,7 +150,8 @@ class Interop(unittest.TestCase):
                 packet = peer.receive_voice()
                 time.sleep(0.002)
             self.assertIsNotNone(packet)
-            self.assertEqual(len(packet["pcm"]), samples)
+            self.assertEqual(len(packet["pcm"]), samples * channels)
+            self.assertGreater(max(packet["pcm"]), 200)
 
     def test_manage_channel(self):
         client = self.enterContext(IndependentSession(DLL))

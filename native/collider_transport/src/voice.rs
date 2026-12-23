@@ -1,7 +1,7 @@
-//! Unencrypted TeamTalk 5.14 voice for single-frame mono Opus rooms.
+//! Unencrypted TeamTalk 5.14 voice for single-frame Opus rooms.
 //! Frame sizes and field layout were observed on a private loopback server.
 use super::Result;
-use opus::{Application, Bitrate, Channels, Decoder, Encoder};
+use opus::{Application, Bandwidth, Bitrate, Channels, Decoder, Encoder};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
@@ -16,15 +16,26 @@ impl Profile {
     pub fn parse(value: &Value) -> Option<Self> {
         let fields: [i32; 12] = serde_json::from_str(value.as_str()?).ok()?;
         match fields {
-            [3, 48000, 1, 2048 | 2049, 0..=10, 0..=1, 0..=1, 6000..=96000, 0..=1, 0..=1, 480 | 960 | 1920 | 2880, 1] => {
+            [3, rate @ (8000 | 12000 | 16000 | 24000 | 48000), 1 | 2, 2048 | 2049, 0..=10, 0..=1, 0..=1, 6000..=510000, 0..=1, 0..=1, frame, 1]
+                if [10, 20, 40, 60].iter().any(|ms| frame == rate / 1000 * ms) =>
+            {
                 Some(Self(fields))
             }
             _ => None,
         }
     }
 
+    // Opus packet duration is independent of the local PCM rate.
     pub fn samples(self) -> usize {
-        self.0[10] as usize
+        (self.0[10] * RATE as i32 / self.0[1]) as usize
+    }
+
+    fn channels(self) -> Channels {
+        if self.0[2] == 2 {
+            Channels::Stereo
+        } else {
+            Channels::Mono
+        }
     }
 
     fn encoder(self) -> opus::Result<Encoder> {
@@ -34,11 +45,20 @@ impl Profile {
         } else {
             Application::Audio
         };
-        let mut encoder = Encoder::new(RATE, Channels::Mono, app)?;
+        let mut encoder = Encoder::new(RATE, self.channels(), app)?;
+        encoder.set_max_bandwidth(match p[1] {
+            8000 => Bandwidth::Narrowband,
+            12000 => Bandwidth::Mediumband,
+            16000 => Bandwidth::Wideband,
+            24000 => Bandwidth::Superwideband,
+            _ => Bandwidth::Fullband,
+        })?;
         encoder.set_complexity(p[4])?;
         encoder.set_inband_fec(p[5] == 1)?;
         encoder.set_dtx(p[6] == 1)?;
-        encoder.set_bitrate(Bitrate::Bits(p[7]))?;
+        // Cap the bitrate to fit one datagram even for long frames.
+        let limit = 1200 * 8 * RATE as i32 / self.samples() as i32;
+        encoder.set_bitrate(Bitrate::Bits(p[7].min(limit)))?;
         encoder.set_vbr(p[8] == 1)?;
         encoder.set_vbr_constraint(p[9] == 1)?;
         Ok(encoder)
@@ -118,6 +138,9 @@ impl Voice {
                 .and_then(|v| i16::try_from(v).ok())
                 .ok_or("invalid PCM16 sample")?;
         }
+        if profile.channels() == Channels::Stereo {
+            input = input.into_iter().flat_map(|x| [x, x]).collect();
+        }
         let mut compressed = [0; 1200];
         if self.encoder.as_ref().map(|e| e.0) != Some(profile) {
             self.encoder = Some((
@@ -170,11 +193,11 @@ impl Voice {
         let stream = packet[n - 3];
         let sequence = u16::from_le_bytes([packet[n - 2], packet[n - 1]]);
         if self.decoders.get(&uid).map(|v| v.0) != Some(stream) {
-            let decoder = Decoder::new(RATE, Channels::Mono).map_err(|_| "Opus unavailable")?;
+            let decoder = Decoder::new(RATE, profile.channels()).map_err(|_| "Opus unavailable")?;
             self.decoders.insert(uid, (stream, decoder));
         }
         let decoder = &mut self.decoders.get_mut(&uid).unwrap().1;
-        let mut pcm = vec![0i16; profile.samples()];
+        let mut pcm = vec![0i16; profile.samples() * profile.0[2] as usize];
         // A malformed datagram must not disable the entire call.
         if len == 0
             || decoder.decode(&packet[10..10 + len], &mut pcm, false).ok()
@@ -182,7 +205,7 @@ impl Voice {
         {
             return Ok(Value::Null);
         }
-        let count = profile.samples();
+        let count = pcm.len();
         Ok(json!({"user_id":uid,"sequence":sequence,"pcm":&pcm[..count]}))
     }
 }

@@ -15,6 +15,20 @@ python tests/run_independent.py
 
 Cargo writes `native/collider_transport/target/release/collider_transport.dll`. The Python runner uses an isolated profile, offscreen Qt and a guard against Python loading TeamTalk5.dll. Without the server environment variable, it skips the loopback tests. Each integration test creates a temporary server configuration and a test account, binds the server to 127.0.0.1, then stops that process. No installed client is launched.
 
+## Reproduce the microphone check
+
+Build the independent installer and run the package audit before starting the packaged diagnostic. In the same environment as the loopback tests, run the following commands.
+
+```powershell
+.\tests\smoke_independent.ps1
+$env:COLLIDER_CHECK_EXE = 'packaged'
+python tests/run_independent.py
+```
+
+The test creates a temporary 48 kHz stereo Opus room with 20 ms frames at 128 kbps. It launches the packaged executable with the loopback diagnostic flag. That mode uses a temporary profile, a fixed IPv4 loopback address, generated PCM and no playback devices. The test clicks the microphone button and a second independent peer checks decoded stereo samples. Leave the variable unset to skip this extra check.
+
+The microphone starts muted. Late channel metadata can enable the voice path without starting capture. If unmute fails, the chat log and accessibility announcement distinguish deafen, missing channel membership or metadata, unsupported codec, account or classroom restrictions, UDP failure and input-device errors. Encrypted voice is still unavailable. Do not disable server encryption to work around this limitation.
+
 ## What was tested
 
 The loopback server reported version 5.23.0.5209 and protocol 5.14. The test suite exercises the DLL via its Python adapter. Results apply to this configuration.
@@ -23,7 +37,7 @@ The loopback server reported version 5.23.0.5209 and protocol 5.14. The test sui
 | --- | --- | --- |
 | Sessions | Login, rejected login, joining by path, leaving, restart and reconnect with microphone off, roster, nickname and status | Long calls, multiple server versions, reconnection under packet loss |
 | Chat | Public and private text, quoted strings, multipart Unicode, opt-in avatar chunks kept out of chat | Broadcast permissions, persistent private history, interoperability with other clients |
-| Voice | Synthesized tones over UDP, default 32 kbps VoIP and 48 kbps audio profiles, 10/20/40/60 ms single frames at 48 kHz mono | Hardware latency and device changes, stereo, multiple frames per packet, other sample rates and codecs |
+| Voice | Synthesized tones over UDP, default 32 kbps VoIP and 48 kbps audio profiles, 10/20/40/60 ms at 48 kHz mono, 48 kHz stereo at 128 kbps, 16 kHz mono and 24 kHz stereo | Hardware latency and device changes, multiple frames per packet, Speex, 8 and 12 kHz interoperability |
 | Local audio | Fake capture and playback devices, voice activation, robot effect, left/right mute, volume, mixing, duplicate packets, gaps, WAV output and recording restriction | Microphone and speakers, noise reduction, automatic gain, echo cancellation, end-to-end screen recording |
 | Files | Upload, list, byte-for-byte download of 64 KiB, overwrite refusal, deletion | Progress, cancellation UI and larger files. One transfer at a time, 1 byte through 8 MiB |
 | Encryption | A TLS request fails against a plaintext endpoint. File connections reuse the selected TLS mode and hostname | Successful TLS sessions and file transfers with a trusted server. Encrypted voice is unavailable |

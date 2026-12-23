@@ -2,7 +2,15 @@
 
 import os
 import sys
+import tempfile
 from pathlib import Path
+
+VOICE_CHECK = sys.argv[1:] == ["--loopback-voice-check"]
+if VOICE_CHECK:
+    # Never read saved accounts, start monitors, or open hardware during this check.
+    _profile = tempfile.TemporaryDirectory()
+    os.environ["APPDATA"] = _profile.name
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 os.environ["COLLIDERTALK_INDEPENDENT"] = "1"
@@ -27,6 +35,9 @@ def main():
     if not library_path().is_file():
         QMessageBox.critical(None, "Missing transport", "Build collider_transport.dll before starting this preview.")
         return 1
+    if VOICE_CHECK:
+        from voice_check import run
+        return run(app, MainWindow)
     window = MainWindow(independent=True)
     window.show()
     return app.exec()

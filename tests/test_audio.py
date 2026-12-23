@@ -18,6 +18,58 @@ class SyntheticAudio(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_mic_gate_and_late_room_metadata(self):
+        from independent_client import IndependentClient, DEFAULT_OPUS
+        client = IndependentClient(Mock(), Mock())
+        self.addCleanup(client.stop)
+        client.audio.notice = client.notice = Mock()
+        client._dispatch("connect_success", dict(user_id=7, voice=True, reason=""))
+        self.enterContext(patch("independent_audio._device", side_effect=RuntimeError("No input device")))
+        def blocked(reason):
+            client.notice.reset_mock()
+            self.assertFalse(client.set_mic_enabled(True))
+            message = client.notice.call_args.args[0]
+            self.assertIn(reason, message)
+            if reason != "Deafen":
+                self.assertNotIn("deafen", message.lower())
+            self.assertIsNone(client.audio.source)
+
+        blocked("No voice channel")
+        client._dispatch("membership", (1, 0, []))
+        blocked("Waiting for the server")
+        room = dict(channel_id=1, channel_type=0, audiocodec="[1,0,1,2]", voice_samples=0)
+        def update(**fields):
+            room.update(fields)
+            client._dispatch("channels", [room.copy()])
+        update()
+        blocked("Speex")
+        update(audiocodec="[3,48000,2,2049,10,1,0,128000,1,0,960,2]")
+        blocked("2 frames per packet")
+        update(audiocodec=DEFAULT_OPUS, voice_samples=1920)
+        self.assertTrue(client.audio.active)
+        self.assertFalse(client.audio.enabled)
+        client.set_output_muted(True)
+        blocked("Deafen")
+        client.set_output_muted(False)
+        client._account = dict(user_type=1, user_rights=0)
+        blocked("server account")
+        client._account["user_rights"] = 4096
+        update(voiceusers=(7,))
+        blocked("operator")
+        update(channel_type=4, voiceusers=())
+        blocked("classroom")
+        update(voiceusers=(4095,))
+        blocked("No input device")
+        client._dispatch("voice_unavailable", "UDP send failed")
+        blocked("UDP send failed")
+        client._dispatch("connect_success", dict(user_id=7, voice=False, reason="Encrypted voice unavailable"))
+        blocked("Encrypted voice")
+
+    def test_stereo_mixer_preserves_channels(self):
+        mixer = Mixer()
+        mixer.push(dict(user_id=1, sequence=1, pcm=[4000, -2000] * mixer.samples))
+        self.assertEqual(mixer.mix()[0].tolist(), [4000, -2000])
+
     def test_gap_duplicate_wrap_and_mix(self):
         mixer = Mixer()
         mixer.samples = 480

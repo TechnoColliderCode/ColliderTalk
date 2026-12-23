@@ -64,7 +64,7 @@ class Mixer:
                 for _ in range(delta - 1):
                     self.frames[uid].append(np.zeros(self.samples, dtype=np.float32))
         self.sequence[uid] = seq, now
-        if uid not in self.muted and len(packet["pcm"]) == self.samples:
+        if uid not in self.muted and len(packet["pcm"]) in (self.samples, self.samples * 2):
             self.frames[uid].append(np.asarray(packet["pcm"], dtype=np.float32))
 
     def mix(self):
@@ -77,10 +77,11 @@ class Mixer:
             if uid not in self.muted:
                 left, right = self.stereo.get(uid, (True, True))
                 gain = self.levels.get(uid, 1.0)
+                channels = frame.reshape(self.samples, -1)
                 if left:
-                    output[:, 0] += frame * gain
+                    output[:, 0] += channels[:, 0] * gain
                 if right:
-                    output[:, 1] += frame * gain
+                    output[:, 1] += channels[:, -1] * gain
         return output * self.volume
 
 
