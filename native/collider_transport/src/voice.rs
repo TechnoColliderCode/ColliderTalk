@@ -1,6 +1,6 @@
-//! Unencrypted TeamTalk 5.14 voice for single-frame Opus rooms.
+//! Unencrypted TeamTalk 5.14 voice for Opus and Speex rooms.
 //! Frame sizes and field layout were observed on a private loopback server.
-use super::Result;
+use super::{speex, Result};
 use opus::{Application, Bandwidth, Bitrate, Channels, Decoder, Encoder};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -10,36 +10,78 @@ use std::time::{Duration, Instant};
 const RATE: u32 = 48000;
 
 #[derive(Clone, Copy, PartialEq)]
-pub struct Profile([i32; 12]);
+pub enum Profile {
+    Opus([i32; 12]),
+    Speex(speex::Settings),
+}
 
 impl Profile {
     pub fn parse(value: &Value) -> Option<Self> {
-        let fields: [i32; 12] = serde_json::from_str(value.as_str()?).ok()?;
-        match fields {
-            [3, rate @ (8000 | 12000 | 16000 | 24000 | 48000), 1 | 2, 2048 | 2049, 0..=10, 0..=1, 0..=1, 6000..=510000, 0..=1, 0..=1, frame, 1]
-                if [10, 20, 40, 60].iter().any(|ms| frame == rate / 1000 * ms) =>
+        let fields: Vec<i32> = serde_json::from_str(value.as_str()?).ok()?;
+        match fields.as_slice() {
+            [3, rate @ (8000 | 12000 | 16000 | 24000 | 48000), 1 | 2, 2048 | 2049, 0..=10, 0..=1, 0..=1, 6000..=510000, 0..=1, 0..=1, frame, count @ 1..=12]
+                if [10, 20, 40, 60].iter().any(|ms| {
+                    *frame == rate / 1000 * ms
+                        && matches!(ms * count, 10 | 20 | 40 | 60 | 80 | 100 | 120)
+                }) =>
             {
-                Some(Self(fields))
+                Some(Self::Opus(fields.try_into().ok()?))
+            }
+            &[1, band @ 0..=2, quality @ 0..=10, n @ 1..=6, 0..=1] => {
+                Some(Self::Speex(speex::Settings {
+                    band,
+                    quality,
+                    frames: n as usize,
+                    vbr: None,
+                }))
+            }
+            &[2, band @ 0..=2, quality @ 0..=10, rate @ 0..=128000, max @ 0..=128000, dtx @ 0..=1, n @ 1..=6, 0..=1] => {
+                Some(Self::Speex(speex::Settings {
+                    band,
+                    quality,
+                    frames: n as usize,
+                    vbr: Some((rate, max, dtx)),
+                }))
             }
             _ => None,
         }
     }
 
-    // Opus packet duration is independent of the local PCM rate.
     pub fn samples(self) -> usize {
-        (self.0[10] * RATE as i32 / self.0[1]) as usize
+        match self {
+            Self::Opus(p) => (p[10] * RATE as i32 / p[1] * p[11]) as usize,
+            Self::Speex(s) => 960 * s.frames,
+        }
     }
 
     fn channels(self) -> Channels {
-        if self.0[2] == 2 {
+        if matches!(self,Self::Opus(p) if p[2]==2) {
             Channels::Stereo
         } else {
             Channels::Mono
         }
     }
 
-    fn encoder(self) -> opus::Result<Encoder> {
-        let p = self.0;
+    fn encoder(self) -> Result<VoiceEncoder> {
+        match self {
+            Self::Speex(s) => Ok(VoiceEncoder::Speex(Box::new(speex::Codec::new(s, true)?))),
+            Self::Opus(p) => Ok(VoiceEncoder::Opus(
+                self.opus(p).map_err(|_| "invalid Opus settings")?,
+                p,
+            )),
+        }
+    }
+
+    fn decoder(self) -> Result<VoiceDecoder> {
+        match self {
+            Self::Speex(s) => Ok(VoiceDecoder::Speex(Box::new(speex::Codec::new(s, false)?))),
+            Self::Opus(_) => Ok(VoiceDecoder::Opus(
+                Decoder::new(RATE, self.channels()).map_err(|_| "Opus unavailable")?,
+            )),
+        }
+    }
+
+    fn opus(self, p: [i32; 12]) -> opus::Result<Encoder> {
         let app = if p[3] == 2048 {
             Application::Voip
         } else {
@@ -65,13 +107,59 @@ impl Profile {
     }
 }
 
+enum VoiceEncoder {
+    Opus(Encoder, [i32; 12]),
+    Speex(Box<speex::Codec>),
+}
+
+impl VoiceEncoder {
+    fn encode(&mut self, input: &[i16], output: &mut [u8]) -> Result<usize> {
+        match self {
+            Self::Speex(codec) => codec.encode(input, output),
+            Self::Opus(enc, p) if p[11] == 1 => enc
+                .encode(input, output)
+                .map_err(|_| "Opus encoding failed"),
+            Self::Opus(enc, p) => {
+                let count = p[11] as usize;
+                // Use the standard Opus packet format, bounded by one UDP payload.
+                let mut frames = Vec::with_capacity(count);
+                let capacity = (output.len() - 2 * count) / count;
+                for chunk in input.chunks_exact(input.len() / count) {
+                    frames.push(
+                        enc.encode_vec(chunk, capacity)
+                            .map_err(|_| "Opus frame failed")?,
+                    );
+                }
+                let refs: Vec<_> = frames.iter().map(Vec::as_slice).collect();
+                // A mode change within the block prevents repacketization.
+                // In that case let libopus select one mode for the entire duration.
+                if let Ok(n) =
+                    opus::Repacketizer::new().and_then(|mut rp| rp.combine(&refs, output))
+                {
+                    return Ok(n);
+                }
+                *enc = Profile::Opus(*p)
+                    .opus(*p)
+                    .map_err(|_| "Opus reset failed")?;
+                enc.encode(input, output)
+                    .map_err(|_| "Opus packet encoding failed")
+            }
+        }
+    }
+}
+
+enum VoiceDecoder {
+    Opus(Decoder),
+    Speex(Box<speex::Codec>),
+}
+
 pub struct Voice {
     socket: UdpSocket,
     uid: u16,
     clock: Instant,
     sequence: u16,
-    encoder: Option<(Profile, Encoder)>,
-    decoders: HashMap<u16, (u8, Decoder)>,
+    encoder: Option<(Profile, VoiceEncoder)>,
+    decoders: HashMap<u16, (u8, VoiceDecoder)>,
 }
 
 fn header(kind: u8, uid: u16, channel: u16, timestamp: u32) -> Vec<u8> {
@@ -143,18 +231,14 @@ impl Voice {
         }
         let mut compressed = [0; 1200];
         if self.encoder.as_ref().map(|e| e.0) != Some(profile) {
-            self.encoder = Some((
-                profile,
-                profile.encoder().map_err(|_| "invalid Opus settings")?,
-            ));
+            self.encoder = Some((profile, profile.encoder()?));
         }
         let size = self
             .encoder
             .as_mut()
-            .ok_or("Opus unavailable")?
+            .ok_or("encoder unavailable")?
             .1
-            .encode(&input, &mut compressed)
-            .map_err(|_| "Opus encoding failed")?;
+            .encode(&input, &mut compressed)?;
         let mut packet = header(
             3,
             self.uid,
@@ -193,19 +277,56 @@ impl Voice {
         let stream = packet[n - 3];
         let sequence = u16::from_le_bytes([packet[n - 2], packet[n - 1]]);
         if self.decoders.get(&uid).map(|v| v.0) != Some(stream) {
-            let decoder = Decoder::new(RATE, profile.channels()).map_err(|_| "Opus unavailable")?;
+            let decoder = profile.decoder()?;
             self.decoders.insert(uid, (stream, decoder));
         }
         let decoder = &mut self.decoders.get_mut(&uid).unwrap().1;
-        let mut pcm = vec![0i16; profile.samples() * profile.0[2] as usize];
-        // A malformed datagram must not disable the entire call.
-        if len == 0
-            || decoder.decode(&packet[10..10 + len], &mut pcm, false).ok()
-                != Some(profile.samples())
-        {
+        let mut pcm = vec![0i16; profile.samples() * profile.channels() as usize];
+        let payload = &packet[10..10 + len];
+        let valid = match decoder {
+            VoiceDecoder::Opus(d) => {
+                len > 0 && d.decode(payload, &mut pcm, false).ok() == Some(profile.samples())
+            }
+            VoiceDecoder::Speex(d) => d.decode(payload, &mut pcm).is_ok(),
+        };
+        if !valid {
             return Ok(Value::Null);
         }
         let count = pcm.len();
         Ok(json!({"user_id":uid,"sequence":sequence,"pcm":&pcm[..count]}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_unsupported_intervals_and_modes() {
+        for profile in [
+            "[0]",
+            "[1,3,5,1,0]",
+            "[1,0,11,1,0]",
+            "[2,1,5,0,0,0,7,0]",
+            "[3,48000,2,2049,10,1,0,64000,1,0,960,8]",
+            "[3,48000,2,2049,10,1,0,64000,1,0,960,0]",
+        ] {
+            assert!(Profile::parse(&json!(profile)).is_none());
+        }
+    }
+
+    #[test]
+    fn opus_packet_duration() {
+        for count in [2, 3, 4, 5, 6] {
+            let profile = Profile::Opus([3, 48000, 1, 2049, 10, 1, 0, 64000, 1, 0, 960, count]);
+            let mut encoder = profile.encoder().unwrap();
+            let mut output = [0u8; 1200];
+            let input = vec![0i16; profile.samples()];
+            let n = encoder.encode(&input, &mut output).unwrap();
+            assert_eq!(
+                opus::packet::get_nb_samples(&output[..n], 48000).unwrap(),
+                profile.samples()
+            );
+        }
     }
 }

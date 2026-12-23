@@ -3,6 +3,9 @@ import math
 import os
 import secrets
 import socket
+import ssl
+import shutil
+import threading
 import subprocess
 import sys
 import tempfile
@@ -99,20 +102,26 @@ class Interop(unittest.TestCase):
         peer.open_voice(self.port)
         peer.do_login("Listener", "manager", self.password)
         self.wait(peer, "end")
-        peer.command("makechannel", name="Stereo", parentid=peer.channels()[0]["channel_id"],
-                     type=1, audiocodec=[3,48000,2,2049,10,1,0,128000,1,0,960,1], maxusers=5)
-        cid = int(self.wait(peer, "addchannel")["chanid"])
-        self.wait(peer, "end")
-        peer.join_channel(cid)
-        self.wait(peer, "end")
+        root = peer.channels()[0]["channel_id"]
         exe = DLL.parents[4] / "dist/ColliderTalk-Independent/ColliderTalk-Independent.exe"
-        for lobby in (False, True):
-            if lobby:
-                peer.join_channel(peer.channels()[0]["channel_id"])
-                self.wait(peer, "joined")
+        cases = [
+            ("Stereo", [3,48000,2,2049,10,1,0,128000,1,0,960,1], 1920),
+            ("", None, 1920),
+            ("Multiple", [3,48000,2,2049,10,1,0,64000,1,0,960,2], 3840),
+            ("Speech", [1,1,6,2,0], 1920),
+            ("Variable", [2,2,7,0,0,0,3,1], 2880),
+        ]
+        for room, codec, length in cases:
+            cid = root
+            if codec:
+                peer.command("makechannel", name=room, parentid=root, type=1, audiocodec=codec, maxusers=5)
+                cid = int(self.wait(peer, "addchannel")["chanid"])
                 self.wait(peer, "end")
-            env = dict(os.environ, COLLIDER_CHECK_PORT=str(self.port), COLLIDER_CHECK_PASSWORD=self.password)
-            env['COLLIDER_CHECK_ROOT'] = '1' if lobby else '0'
+            peer.join_channel(cid)
+            self.wait(peer, "joined")
+            self.wait(peer, "end")
+            env = dict(os.environ, COLLIDER_CHECK_PORT=str(self.port), COLLIDER_CHECK_PASSWORD=self.password,
+                       COLLIDER_CHECK_ROOM=f"/{room}/" if room else "")
             command = [exe] if os.environ["COLLIDER_CHECK_EXE"] == "packaged" else [
                 sys.executable, DLL.parents[4] / "independent.py"]
             child = subprocess.Popen([*command, "--loopback-voice-check"], env=env, cwd=self.temp,
@@ -120,8 +129,8 @@ class Interop(unittest.TestCase):
             try:
                 self.assertEqual(child.wait(timeout=16), 0)
                 packets = [peer.receive_voice() for _ in range(12)]
-                audible = [p for p in packets if p and len(p["pcm"]) == 1920 and max(p["pcm"]) > 500]
-                self.assertGreaterEqual(len(audible), 3)
+                audible = [p for p in packets if p and len(p["pcm"]) == length and max(p["pcm"]) > 500]
+                self.assertGreaterEqual(len(audible), 3, room)
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -191,6 +200,51 @@ class Interop(unittest.TestCase):
             self.assertIsNotNone(packet)
             self.assertEqual(len(packet["pcm"]), samples * channels)
             self.assertGreater(max(packet["pcm"]), 200)
+
+    def test_codec_matrix(self):
+        sender = self.enterContext(IndependentSession(DLL))
+        sender.connect("127.0.0.1", self.port, encrypted=False)
+        sender.open_voice(self.port)
+        sender.do_login("Manager", "manager", self.password)
+        self.wait(sender, "end")
+        peer = self.login("Listener")
+        root = peer.channel_id
+        cases = [
+            ([3,48000,2,2049,10,1,0,64000,1,0,960,2], 1920, 2),
+            ([3,16000,1,2048,8,0,0,24000,0,0,320,3], 2880, 1),
+            ([3,48000,1,2048,10,1,0,32000,1,0,960,6], 5760, 1),
+            ([1,0,5,1,0], 960, 1), ([1,1,6,2,0], 1920, 1), ([1,2,8,3,1], 2880, 1),
+            ([2,0,4,8000,16000,1,2,0], 1920, 1), ([2,1,5,0,0,0,1,0], 960, 1),
+            ([2,2,7,0,0,0,3,1], 2880, 1),
+        ]
+        for number, (codec, samples, channels) in enumerate(cases):
+            with self.subTest(codec=codec):
+                sender.command("makechannel", name=f"Case{number}", parentid=root, type=1,
+                               audiocodec=codec, maxusers=3)
+                cid = int(self.wait(sender, "addchannel")["chanid"])
+                self.wait(sender, "end")
+                self.wait(peer, "addchannel")
+                for client in (sender, peer):
+                    client.join_channel(cid)
+                    self.wait(client, "joined")
+                    self.wait(client, "end")
+                    room = next(c for c in client.channels() if c["channel_id"] == cid)
+                    self.assertEqual(room["voice_samples"], samples)
+                tone = [int(9000 * math.sin(i * math.tau / 96)) for i in range(samples)]
+                for tx, rx in ((sender, peer), (peer, sender)):
+                    for _ in range(4):
+                        tx.send_voice(tone)
+                        deadline = time.monotonic() + 1
+                        packet = None
+                        while packet is None and time.monotonic() < deadline:
+                            packet = rx.receive_voice()
+                            time.sleep(0.002)
+                        self.assertIsNotNone(packet)
+                        self.assertEqual(len(packet["pcm"]), samples * channels)
+                    pcm = packet["pcm"][::channels]
+                    self.assertGreater(max(pcm), 500)
+                    crossings = sum(x < 0 <= y for x,y in zip(pcm, pcm[1:]))
+                    self.assertAlmostEqual(crossings * 48000 / samples, 500, delta=110)
 
     def test_manage_channel(self):
         client = self.enterContext(IndependentSession(DLL))
@@ -440,6 +494,42 @@ class Interop(unittest.TestCase):
         self.assertIsNone(window.client)
         self.assertIs(window.stack.currentWidget(), window.home_page)
         self.assertNotIn("TeamTalk5", sys.modules)
+
+    def test_reject_untrusted_tls(self):
+        openssl = shutil.which("openssl") or Path(os.getenv("ProgramFiles", "C:/Program Files")) / "Git/usr/bin/openssl.exe"
+        if not Path(openssl).is_file():
+            self.skipTest("OpenSSL required for temporary TLS certificate")
+        subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+                        "-keyout", "temp.key", "-out", "temp.crt", "-days", "1"],
+                       cwd=self.temp, check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(self.temp / "temp.crt", self.temp / "temp.key")
+        listener = self.enterContext(socket.socket())
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(3)
+        results = []
+
+        def serve():
+            with listener.accept()[0] as conn:
+                conn.settimeout(3)
+                try:
+                    # Windows can finish the handshake before applying its
+                    # certificate policy. No application data may be sent.
+                    with context.wrap_socket(conn, server_side=True) as stream:
+                        results.append("sent data" if stream.recv(1) else "rejected")
+                except (ssl.SSLError, ConnectionResetError):
+                    results.append("rejected")
+
+        worker = threading.Thread(target=serve, daemon=True)
+        worker.start()
+        client = self.enterContext(IndependentSession(DLL))
+        with self.assertRaisesRegex(TransportError, "TLS connection failed"):
+            client.connect("127.0.0.1", listener.getsockname()[1], encrypted=True)
+        worker.join(4)
+        self.assertEqual(results, ["rejected"])
 
     def test_no_plaintext_fallback(self):
         client = self.enterContext(IndependentSession(DLL))

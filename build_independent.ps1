@@ -16,6 +16,10 @@ try {
     if (-not (Get-Command $Iscc -ErrorAction SilentlyContinue)) {
         throw "Install Inno Setup 6 or supply -Iscc with the path to ISCC.exe."
     }
+    if (-not $env:LIBCLANG_PATH) {
+        $clang = python -c "import importlib.util,pathlib; s=importlib.util.find_spec('clang'); print(pathlib.Path(s.origin).parent/'native' if s and s.origin else '')"
+        if ($clang -and (Test-Path "$clang\libclang.dll")) { $env:LIBCLANG_PATH = $clang }
+    }
     cargo build --manifest-path native/collider_transport/Cargo.toml --release --locked
     if ($LASTEXITCODE -ne 0) { throw 'Transport build failed.' }
     $version = python -c "import sys; sys.path.insert(0, 'backend'); from config import APP_VERSION; print(APP_VERSION)"
@@ -30,6 +34,7 @@ try {
         '--exclude-module', 'media_bot.runtime', '--exclude-module', 'media_bot.client',
         '--add-data', "$PSScriptRoot\backend\sounds;backend/sounds",
         '--add-data', "$PSScriptRoot\backend\sound_schemes;backend/sound_schemes",
+        '--add-data', "$PSScriptRoot\native\collider_transport\licenses;licenses",
         '--collect-data', 'imageio_ffmpeg'
     )
     if (Test-Path backend\nvdaControllerClient.dll) {

@@ -399,12 +399,12 @@ class IndependentClient:
             if fields[0] == "0":
                 return "Voice is disabled in this channel."
             if fields[0] in ("1", "2"):
-                return "This channel uses Speex. The independent preview requires Opus."
+                return "Unsupported Speex settings. Check the bandwidth, quality and packet duration (maximum 120 ms)."
             if len(fields) == 12 and fields[0] == "3":
                 return (f"Unsupported Opus settings. {fields[1]} Hz, {fields[2]} channels, "
                         f"{fields[7]} bits per second, {fields[10]} samples per frame, "
-                        f"{fields[11]} frames per packet. This preview needs one 10, 20, 40 or 60 ms frame.")
-            return "Unsupported channel audio settings. A single-frame Opus channel is required."
+                        f"{fields[11]} frames per packet. Use 10, 20, 40 or 60 ms frames and a supported packet duration up to 120 ms.")
+            return "Unsupported channel audio settings. Choose a supported Opus or Speex channel."
         return ""
 
     def _mic_blocker(self):

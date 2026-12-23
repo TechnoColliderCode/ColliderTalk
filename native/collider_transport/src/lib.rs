@@ -1,6 +1,7 @@
 //! Independent TeamTalk 5 text, file and voice transport. No TeamTalk SDK linkage.
 //! The caller serializes requests for each session, including its destruction.
 mod files;
+mod speex;
 mod voice;
 use native_tls::TlsConnector;
 use serde_json::{json, Map, Value};
@@ -26,7 +27,7 @@ struct Connection {
     voice: Option<voice::Voice>,
     user_id: u16,
     channel: u16,
-    opus_channels: std::collections::HashMap<u16, voice::Profile>,
+    voice_channels: std::collections::HashMap<u16, voice::Profile>,
     socket: Box<dyn Transport + Send>,
     buffer: Vec<u8>,
     last_ping: Instant,
@@ -161,7 +162,7 @@ impl Connection {
             voice: None,
             user_id: 0,
             channel: 0,
-            opus_channels: Default::default(),
+            voice_channels: Default::default(),
             socket,
             buffer: Vec::new(),
             last_ping: Instant::now(),
@@ -238,7 +239,7 @@ impl Connection {
         match event["event"].as_str() {
             Some("addchannel" | "updatechannel") if fields.get("audiocodec").is_some() => {
                 if let Some(profile) = voice::Profile::parse(&fields["audiocodec"]) {
-                    if self.opus_channels.insert(cid, profile) != Some(profile)
+                    if self.voice_channels.insert(cid, profile) != Some(profile)
                         && self.channel == cid
                     {
                         if let Some(voice) = self.voice.as_mut() {
@@ -247,11 +248,11 @@ impl Connection {
                     }
                     event["voice_samples"] = json!(profile.samples());
                 } else {
-                    self.opus_channels.remove(&cid);
+                    self.voice_channels.remove(&cid);
                 }
             }
             Some("removechannel") => {
-                self.opus_channels.remove(&cid);
+                self.voice_channels.remove(&cid);
             }
             Some("joined") => {
                 self.channel = cid;
@@ -283,7 +284,7 @@ impl Connection {
             return Err("voice requires a joined voice channel");
         }
         let profile = *self
-            .opus_channels
+            .voice_channels
             .get(&self.channel)
             .ok_or("unsupported channel codec")?;
         let voice = self.voice.as_mut().ok_or("voice not open")?;

@@ -29,7 +29,7 @@ def run(app, window_type):
     window.show()
     window.connect_to_server(ServerEntry(name="Local check", host="127.0.0.1",
         tcp_port=port, udp_port=port, username="tester", password=password,
-        channel="" if os.environ.get("COLLIDER_CHECK_ROOT") == "1" else "/Stereo/"))
+        channel=os.environ.get("COLLIDER_CHECK_ROOM", "/Stereo/")))
     started = time.monotonic()
     sent = 0
 
@@ -50,6 +50,7 @@ def run(app, window_type):
                 app.exit(3)
                 return
             samples = client.audio.mixer.samples
+            timer.setInterval(samples // 48)
             tone = independent_audio.pcm16([9000 * math.sin(math.tau * i / 96) for i in range(samples)])
             reader.readAll = lambda: tone
         if sent < 8:

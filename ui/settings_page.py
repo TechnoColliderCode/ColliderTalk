@@ -511,7 +511,7 @@ class SettingsPage(QWidget):
             "TeamTalk SDK through the TeamTalk5 DLL."
         )
         if getattr(self.main_window, "independent", False):
-            about_desc.setText("Independent transport preview. Text, small files and single-frame mono and stereo Opus channels are supported. Encrypted media is unavailable.")
+            about_desc.setText("Independent transport preview. Text, small files and Opus, Speex and Speex VBR voice channels are supported. Encrypted media is unavailable.")
         about_desc.setWordWrap(True)
         about_desc.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
         about_layout.addWidget(about_desc)

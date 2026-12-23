@@ -4,9 +4,10 @@ This experimental Windows DLL implements a subset of TeamTalk 5 using its own AP
 
 ## Build and verify
 
-From the repository root, use a 64-bit Rust MSVC toolchain, the C++ build tools, CMake and a Python 3.11+ environment with the project requirements installed. The Opus crate builds its codec dependency. The optional server tests require a local TeamTalk server executable. They do not require a client SDK, microphone, speakers or saved login.
+From the repository root, use a 64-bit Rust MSVC toolchain, the C++ build tools, CMake and a Python 3.11+ environment with the project requirements installed. The Opus crate builds its codec dependency. The Speex bindings require libclang at build time. Install `libclang` in the active Python environment or point `LIBCLANG_PATH` at the directory containing libclang.dll. The PowerShell build script detects the Python package. See [codec notices](licenses) for Xiph Speex, speex-sys and the resampler. The optional server tests require a local TeamTalk server executable. They do not require a client SDK, microphone, speakers or saved login.
 
 ```powershell
+$env:LIBCLANG_PATH = python -c "import clang,pathlib; print(pathlib.Path(clang.__file__).parent/'native')"
 cargo build --manifest-path native/collider_transport/Cargo.toml --locked --release
 cargo test --manifest-path native/collider_transport/Cargo.toml --locked --release
 $env:COLLIDER_TEST_SERVER = 'C:\Program Files\TeamTalk5\tt5srv.exe'
@@ -25,7 +26,7 @@ $env:COLLIDER_CHECK_EXE = 'packaged'
 python tests/run_independent.py
 ```
 
-The test uses both a blank channel path that auto-joins the root room and an explicit 48 kHz stereo Opus room with 20 ms frames at 128 kbps. It launches the packaged executable with the loopback diagnostic flag. That mode uses a temporary profile, a fixed IPv4 loopback address, generated PCM and no playback devices. The test clicks the microphone button and a second independent peer checks decoded samples in both rooms. Leave the variable unset to skip this extra check.
+The test uses both a blank channel path that auto-joins the root room and an explicit 48 kHz stereo Opus room with 20 ms frames at 128 kbps. It launches the packaged executable with the loopback diagnostic flag. That mode uses a temporary profile, a fixed IPv4 loopback address, generated PCM and no playback devices. The test clicks the microphone button and a second independent peer checks decoded samples. The same executable test repeats in multi-frame Opus, fixed-rate Speex and Speex VBR rooms. Leave the variable unset to skip this extra check.
 
 The microphone starts muted. Late channel metadata can enable the voice path without starting capture. If unmute fails, the chat log and accessibility announcement distinguish deafen, missing channel membership or metadata, unsupported codec, account or classroom restrictions, UDP failure and input-device errors. Encrypted voice is still unavailable. Do not disable server encryption to work around this limitation.
 
@@ -37,13 +38,21 @@ The loopback server reported version 5.23.0.5209 and protocol 5.14. The test sui
 | --- | --- | --- |
 | Sessions | Login, rejected login, joining by path, leaving, restart and reconnect with microphone off, roster, nickname and status | Long calls, multiple server versions, reconnection under packet loss |
 | Chat | Public and private text, quoted strings, multipart Unicode, opt-in avatar chunks kept out of chat | Broadcast permissions, persistent private history, interoperability with other clients |
-| Voice | Synthesized tones over UDP, default 32 kbps VoIP and 48 kbps audio profiles, 10/20/40/60 ms at 48 kHz mono, 48 kHz stereo at 128 kbps, 16 kHz mono and 24 kHz stereo | Hardware latency and device changes, multiple frames per packet, Speex, 8 and 12 kHz interoperability |
+| Voice | Synthesized tones over UDP, default 32 kbps VoIP and 48 kbps audio profiles, 10/20/40/60 ms at 48 kHz mono, 48 kHz stereo at 128 kbps, 16 kHz mono and 24 kHz stereo | Hardware latency and device changes, 8 and 12 kHz Opus interoperability, independent reference peers for multi-frame and Speex packets |
 | Local audio | Fake capture and playback devices, voice activation, robot effect, left/right mute, volume, mixing, duplicate packets, gaps, WAV output and recording restriction | Microphone and speakers, noise reduction, automatic gain, echo cancellation, end-to-end screen recording |
 | Files | Upload, list, byte-for-byte download of 64 KiB, overwrite refusal, deletion | Progress, cancellation UI and larger files. One transfer at a time, 1 byte through 8 MiB |
-| Encryption | A TLS request fails against a plaintext endpoint. File connections reuse the selected TLS mode and hostname | Successful TLS sessions and file transfers with a trusted server. Encrypted voice is unavailable |
+| Encryption | A TLS request fails against a plaintext endpoint and an untrusted loopback certificate. File connections reuse the selected TLS mode and hostname | Successful TLS sessions and file transfers with a trusted server. Encrypted voice is unavailable |
 | Administration | Read account list without returning passwords, query statistics, create, edit and delete rooms, move, restrict, unrestrict, ban, unban and kick a participant, change subscriptions | Full permissions matrix, persistent configuration changes and account lifecycle through the UI |
 | Accessibility | Live local messages, chat caret and selection stability, keyboard navigation, accessible parent of participant tiles and focus order | Actual NVDA speech, braille, live call announcements and sustained use on Windows |
 | Other features | Existing three-column Qt window retained | Camera, screen sharing, desktop audio, media streams and the media bot |
+
+### Experimental voice compatibility
+
+Loopback tests use a real server and two clients built from this repository. Each side sends a generated 500 Hz tone and checks duration, level and frequency after decoding. A server forwarding a packet does not prove another implementation will decode it.
+
+- Opus uses standard libopus packets, combining compatible encoded frames or encoding the full block when modes differ. The packet interval can be 10, 20, 40, 60, 80, 100 or 120 ms. Tests cover two, three and six frames in live loopback rooms.
+- Speex uses the Xiph codec with 20 ms frames, native rates of 8, 16 and 32 kHz, and resampling to and from 48 kHz. Both fixed and variable rates use a continuous bitstream per packet. Tests cover all three bands in each mode. The preview decodes Speex to mono.
+- The independent packetization choices need a documented TeamTalk wire format or a separate authorized reference peer for verification. There is no verified encrypted media implementation. When TLS is requested, the client validates certificates and does not open a cleartext voice socket.
 
 A separate one-time comparison used a stock SDK peer with a virtual output device. The independent side decoded seven audio frames and the stock side returned 46,080 samples from the independent sender. The automated tests deliberately use two independent peers instead, because running the vendor client can display trial dialogs.
 
