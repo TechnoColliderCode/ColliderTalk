@@ -241,7 +241,7 @@ class MediaBotPage(QWidget):
         if self.independent:
             self.desc.setText("Connect a separate bot account, then choose a local audio file. "
                               "This sends audio over the bot's voice channel independently of your microphone. "
-                              "Only accounts listed in Bot Admins in the same room can pause, resume or stop. "
+                              "Only named Bot Admins in the same room can change playback. Send help for commands. "
                               "Leave Bot Admins empty for local control only. Encrypted voice is unavailable.")
         self.desc.setWordWrap(True)
         self.desc.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")

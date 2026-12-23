@@ -292,6 +292,8 @@ class Interop(unittest.TestCase):
         from media_bot.store import MediaBotStore, MediaBotLibrary
         manager = MediaBotManager(MediaBotStore(str(self.temp / "test.json")),
                                   MediaBotLibrary(str(self.temp / "media.json")), independent=True)
+        manager.store.set("volume", 0)
+        self.assertEqual(MediaBotStore(str(self.temp / "test.json")).get("volume"), 0)
         entry = manager.add_server(dict(host="127.0.0.1", port=self.port, username="tester",
             password=self.password, nickname="Test bot", admins="manager", volume=0))
         sid = entry["id"]
@@ -329,9 +331,16 @@ class Interop(unittest.TestCase):
                 time.sleep(0.005)
             self.fail("Missing expected media audio")
         collect(False)
+        admin.send_user_message("v 100", uid)
+        self.assertIn("local limit", self.wait(admin, "text_message")["message"])
+        self.assertEqual(bot.playback.player.volume(), 0)
         bot.set_live_volume(100)
         collect(True)
-        for command, response in (("pause", "paused"), ("resume", "resumed"), ("stop", "stopped")):
+        time.sleep(.45)
+        for command, response in (("pause", "paused"), ("e nan", "Choose speed"),
+                                  ("e 1.25", "1.25x"), ("j 1", "1.0 seconds"),
+                                  ("ff 1", "2.0 seconds"), ("rw 1", "1.0 seconds"),
+                                  ("v 50", "50%"), ("resume", "resumed"), ("stop", "stopped")):
             admin.send_user_message(command, uid)
             self.assertIn(response, self.wait(admin, "text_message")["message"])
             time.sleep(0.45)

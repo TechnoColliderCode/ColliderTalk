@@ -12,6 +12,9 @@ from media_bot.voice_playback import VoicePlayback
 class IndependentBot:
     def __init__(self, cfg, store, library, manager):
         self.cfg = dict(cfg)
+        self._local_volume = int(cfg.get("volume", 50))
+        if store is not None and store.get("volume", 50) == 0:
+            self._local_volume = 0
         self.server_id = str(cfg["id"])
         self.manager = manager
         self.state = "stopped"
@@ -74,7 +77,7 @@ class IndependentBot:
                     return
                 self.playback = VoicePlayback(session)
                 player = self.playback.player
-                player.set_volume(self.cfg.get("volume", 50))
+                player.set_volume(self._local_volume)
                 player.set_crossfade(self.cfg.get("crossfade_seconds", 0))
                 player.on_error = lambda track, err: self.control("failed", track)
                 self.state = "connected"
@@ -172,22 +175,68 @@ class IndependentBot:
             return
         if msg["msg_type"] == 2 and msg["channel_id"] != session.channel_id:
             return
-        cmd = msg["message"].strip().lower()
-        if cmd not in ("h", "help", "pause", "resume", "stop", "status"):
+        parts = msg["message"].strip().lower().split(maxsplit=1)
+        if not parts:
+            return
+        cmd = parts[0]
+        arg = parts[1] if len(parts) > 1 else ""
+        if cmd not in ("h", "help", "pause", "resume", "stop", "status", "x", "s", "t", "v", "e", "j", "ff", "rw"):
+            return
+        if arg and cmd not in ("v", "e", "j", "ff", "rw"):
             return
         now = time.monotonic()
         if now - self._replies.get(uid, -10) < 0.4:
             return
         self._replies[uid] = now
         if cmd in ("h", "help"):
-            reply = "Status reports playback. Named bot admins can pause, resume or stop. File selection is local."
+            reply = ("Use status or t for playback time. Bot admins can pause, resume, stop (s), "
+                     "toggle pause (x), set speed (e), set volume (v), jump (j), or seek (ff/rw) in seconds.")
         elif cmd == "status":
             reply = "Idle" if not self.current else "Paused" if self.playback.player.is_paused() else "Playing"
+        elif cmd == "t":
+            reply = f"Position {self.playback.player.position():.1f} seconds." if self.current else "Idle"
         elif user.get("username") not in self._admins:
             reply = "This command requires a named bot admin account."
         else:
-            reply = self._act(session, cmd, None)
+            if cmd in ("v", "e", "j", "ff", "rw"):
+                reply = self._adjust(cmd, arg)
+            else:
+                if cmd == "x":
+                    cmd = "resume" if self.playback.player.is_paused() else "pause"
+                reply = self._act(session, "stop" if cmd == "s" else cmd, None)
         session.send_user_message(reply, uid)
+
+    def _adjust(self, cmd, arg):
+        player = self.playback.player
+        if not arg and cmd == "v":
+            return f"Volume {player.volume()}%."
+        if not arg and cmd == "e":
+            return f"Speed {player.speed():g}x."
+        try:
+            value = float(arg or ("10" if cmd in ("ff", "rw") else ""))
+        except ValueError:
+            return "Enter a numeric value."
+        if cmd == "v":
+            if not 0 <= value <= self._local_volume:
+                return f"Choose volume from 0 to the local limit of {self._local_volume}%."
+            player.set_volume(value)
+            if player.volume() == 0:
+                self.playback.silence()
+            return f"Volume {player.volume()}%."
+        if cmd == "e":
+            if not 0.25 <= value <= 4:
+                return "Choose speed from 0.25 to 4."
+            player.set_speed(value)
+            return f"Speed {player.speed():g}x."
+        if not self.current:
+            return "Idle"
+        if not 0 <= value <= 86400:
+            return "Enter seconds from 0 to 86400."
+        if cmd == "j":
+            player.seek(value)
+        else:
+            player.seek_relative(value if cmd == "ff" else -value)
+        return f"Position {player.position():.1f} seconds."
 
     def _act(self, session, action, value):
         player = self.playback.player
@@ -201,6 +250,7 @@ class IndependentBot:
             reply = "Playing audio."
         elif action == "volume":
             player.set_volume(value)
+            self._local_volume = player.volume()
             if player.volume() == 0:
                 self.playback.silence()
             return

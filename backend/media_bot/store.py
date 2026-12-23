@@ -190,7 +190,7 @@ class MediaBotStore:
                 "autojoin": loaded.get("channel") or "",
                 "chan_password": loaded.get("channel_password") or "",
                 "admins": loaded.get("admins") or "",
-                "volume": loaded.get("volume") or DEFAULT_VOLUME,
+                "volume": loaded.get("volume", DEFAULT_VOLUME),
                 "crossfade_seconds": loaded.get("crossfade") or 0,
                 "encrypted": "yes" if loaded.get("encrypted") else "no",
                 "gender": "Neutral",
@@ -203,7 +203,7 @@ class MediaBotStore:
             if key in loaded:
                 self._global[key] = loaded[key]
         try:
-            self._global["volume"] = max(0, min(250, int(self._global.get("volume") or DEFAULT_VOLUME)))
+            self._global["volume"] = max(0, min(250, int(self._global.get("volume", DEFAULT_VOLUME))))
         except Exception:
             self._global["volume"] = DEFAULT_VOLUME
 
