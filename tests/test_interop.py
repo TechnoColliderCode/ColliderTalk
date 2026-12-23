@@ -426,6 +426,14 @@ class Interop(unittest.TestCase):
         until(lambda: client._cmd_complete)
         self.assertEqual({"manager", "tester", "listener"}, {u["username"] for u in client._user_accounts})
         self.assertTrue(all("password" not in u for u in client._user_accounts))
+        client.create_user_account("temporary", secrets.token_hex(16), 1)
+        until(lambda: any(e.get("message") == "User account created temporary" for e in events))
+        client.delete_user_account("temporary")
+        until(lambda: any(e.get("message") == "User account removed temporary" for e in events))
+        client.update_server(dict(szServerName="Local", szMOTD="Local test", nMaxUsers=30))
+        until(lambda: client.get_server_properties().get("szServerName") == "Local")
+        client.doSaveConfig()
+        until(lambda: any(e.get("message") == "Server configuration saved" for e in events))
         client.begin_query_server_stats()
         until(lambda: client._cmd_complete)
         self.assertGreaterEqual(client._server_stats["users_peak"], 2)
@@ -438,6 +446,12 @@ class Interop(unittest.TestCase):
         cid = next(c["channel_id"] for c in client.channels() if c["name"] == "Breakout")
         client.update_channel(cid, {"name": "Studio", "topic": "Recording", "max_users": 8})
         until(lambda: client.channel_details(cid)["name"] == "Studio")
+        client.update_channel(cid, {"password": self.password})
+        until(lambda: client.channel_details(cid).get("has_password"))
+        self.assertNotIn(self.password, str(client.channels()))
+        self.assertTrue(client.channel_details(cid).get("can_join_directly"))
+        client.update_channel(cid, {"password": ""})
+        until(lambda: not client.channel_details(cid).get("has_password"))
         client.move_user(peer.user_id, cid)
         until(lambda: client.get_user(peer.user_id)["channel_id"] == cid)
         client.set_user_transmit_allowed(cid, peer.user_id, 1, False)
@@ -602,6 +616,11 @@ class Interop(unittest.TestCase):
             self.assertIs(self.app.focusWidget(), panel.files_table)
         panel.update_transfer("transfer_cancelled", {})
         self.assertTrue(panel.cancel_transfer.isHidden())
+        panel.update_transfer("transfer_failed", {"retry_upload": True})
+        self.assertEqual(panel.upload_btn.text(), "Retry upload")
+        with patch("ui.chat_files_panel.QFileDialog.getOpenFileName", return_value=("", "")), patch.object(client, "send_file") as upload:
+            QTest.keyClick(panel.upload_btn, Qt.Key_Space)
+            upload.assert_not_called()
         panel._switch_tab("Chat")
         page.leave_btn.setFocus()
         QTest.keyClick(page.leave_btn, Qt.Key_Tab)
@@ -920,6 +939,28 @@ class Interop(unittest.TestCase):
         self.assertEqual("".join(pieces), content)
         self.assertFalse(message["more"])
 
+    def test_refused_upload_manual_retry(self):
+        client = self.enterContext(IndependentSession(DLL))
+        src = self.temp / "retry.bin"
+        src.write_bytes(b"test")
+        client.channel_id = 1
+        with patch.object(client, "_request") as request:
+            cmd = client.send_file(src)
+            request.side_effect = [
+                dict(event="begin", fields={"id": str(cmd)}),
+                dict(event="error", fields={"number": "3009"}),
+                dict(event="end", fields={"id": str(cmd)}),
+                None,
+            ]
+            failure = self.wait(client, "transfer_failed")
+            self.assertTrue(failure["retry_upload"])
+            self.assertIn("3009", failure["reason"])
+            self.wait(client, "end")
+            self.assertEqual(request.call_count, 4)
+            self.assertNotEqual(client.send_file(src), cmd)
+            with self.assertRaisesRegex(TransportError, "current transfer"):
+                client.send_file(src)
+
     def test_file_round_trip(self):
         client = self.login("Ada")
         src = self.temp / "example file.bin"
@@ -931,6 +972,8 @@ class Interop(unittest.TestCase):
             self.wait(client, "addfile")
         file, = client.channel_files()
         self.assertEqual(file["name"], src.name)
+        with self.assertRaisesRegex(TransportError, "already"):
+            client.send_file(src)
         client.recv_file(file["file_id"], dst)
         self.wait(client, "file_complete")
         self.assertEqual(src.read_bytes(), dst.read_bytes())

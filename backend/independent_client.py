@@ -118,6 +118,14 @@ class IndependentClient:
         ready = False
         active = False
         queries = set()
+        confirmations = {}
+        actions = {
+            "newaccount": "User account created", "delaccount": "User account removed",
+            "makechannel": "Channel created", "updatechannel": "Channel updated",
+            "removechannel": "Channel removed", "moveuser": "User moved",
+            "kick": "User kicked", "ban": "User banned", "unban": "Ban removed",
+            "updateserver": "Server settings updated", "saveconfig": "Server configuration saved",
+        }
         while not self.closed.is_set():
             for _ in range(16):
                 try:
@@ -126,6 +134,10 @@ class IndependentClient:
                     break
                 try:
                     result = getattr(session, method)(*args, **kwargs)
+                    if method == "command" and args[0] in actions:
+                        # Keep only displayable details, never the original command or password.
+                        label = kwargs.get("username") or kwargs.get("name") or ""
+                        confirmations[result] = (actions[args[0]], label, args[0])
                     if method == "command" and args[0] in ("listaccounts", "listbans", "querystats"):
                         queries.add(result)
                     if method in ("send_file", "recv_file"):
@@ -161,6 +173,12 @@ class IndependentClient:
                 queries.remove(int(data["id"]))
                 if not queries:
                     self.events.put(("query_done", {}))
+            if event in ("ok", "error", "end"):
+                action = confirmations.pop(data.get("command_id", int(data.get("id", -1))), None)
+                if action and event == "ok":
+                    text, label, command = action
+                    self.events.put(("admin_confirmed", dict(message=f"{text} {label}".strip(),
+                                     refresh=command in ("newaccount", "delaccount", "ban", "unban"))))
             if event == "accepted":
                 accepted = True
             if event == "error":

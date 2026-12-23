@@ -34,6 +34,7 @@ class IndependentSession:
         self.server = {}
         self._users = {}
         self._channels = {}
+        self._room_passwords = {}
         self._files = {}
         self._pending = {}
         self._block_id = None
@@ -53,6 +54,7 @@ class IndependentSession:
                 self._dll.ct_close(self._handle)
                 self._handle = None
                 self._pending.clear()
+                self._room_passwords.clear()
                 self._users.clear()
                 self._files.clear()
                 self._channels.clear()
@@ -105,6 +107,8 @@ class IndependentSession:
                             clientname=clientname, version=100, protocol="5.14")
 
     def join_channel(self, channel_id, password=""):
+        if not password and self.account.get("user_type") == 2:
+            password = self._room_passwords.get(channel_id, "")
         return self.command("join", chanid=channel_id, password=password)
 
     def leave_channel(self):
@@ -181,6 +185,8 @@ class IndependentSession:
             raise TransportError("Wait for the current transfer to finish.")
         if not cid or not 0 < size < 2**63:
             raise TransportError("Select a nonempty file and join a channel first.")
+        if upload and any(f["name"].casefold() == name.casefold() for f in self.channel_files(cid)):
+            raise TransportError("A file with that name is already in this channel. Choose a different name.")
         key = secrets.token_hex(16)
         fields = dict(filename=name, chanid=cid, filetxkey=key)
         if upload:
@@ -267,6 +273,17 @@ class IndependentSession:
             return event, {alias: int(fields[k]) for k, alias in keys.items() if k in fields}
         elif event == "begin":
             self._block_id = int(fields["id"])
+        elif event == "error" and self._block_id in self._pending:
+            params = self._pending.pop(self._block_id)
+            number = fields.get("number", "unknown")
+            reason = f"Server rejected registration (TeamTalk error {number})."
+            if number == "3009" and params["upload"]:
+                reason = ("The server could not open the upload (3009). After cancellation, wait "
+                          "for the server to release the file, then select Retry upload and choose the file again.")
+            return "transfer_failed", dict(command_id=self._block_id, reason=reason,
+                                           retry_upload=params["upload"] and number == "3009")
+        elif event in ("ok", "error"):
+            return event, dict(command_id=self._block_id, number=fields.get("number", ""))
         elif event == "end":
             block, self._block_id = self._block_id, None
             if self._pending.pop(block, None) is not None:
@@ -311,7 +328,13 @@ class IndependentSession:
                     channel[key] = tuple(int(i) for i in value.strip("[]").split(",") if i.strip())
             if "protected" in fields:
                 channel["has_password"] = fields["protected"] == "1"
+            if self.account.get("user_type") == 2 and "password" in fields:
+                self._room_passwords[cid] = fields["password"]
+            if not channel.get("has_password"):
+                self._room_passwords.pop(cid, None)
+            channel["can_join_directly"] = bool(self._room_passwords.get(cid))
         elif event == "removechannel":
+            self._room_passwords.pop(cid, None)
             self._channels.pop(cid, None)
             for f in self.channel_files(cid):
                 self._files.pop((cid, f["file_id"]), None)

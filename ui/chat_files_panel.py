@@ -282,6 +282,7 @@ class ChatFilesPanel(QWidget):
         upload_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         upload_btn.clicked.connect(self._upload_file)
         file_btn_row.addWidget(upload_btn)
+        self.upload_btn = upload_btn
 
         download_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Download"))
         download_btn.setStyleSheet(f"background: {BG_TERTIARY}; color: {TEXT}; font-size: 12px; padding: 6px 14px; border-radius: 6px;")
@@ -623,6 +624,9 @@ class ChatFilesPanel(QWidget):
 
     def update_transfer(self, event, data):
         active = event == "transfer_progress"
+        retry = data.get("retry_upload", False)
+        self.upload_btn.setText(tr(self.server_page.main_window.settings_store, "Retry upload" if retry else "Upload"))
+        self.upload_btn.setEnabled(not active)
         bar = self.transfer_progress
         button = self.cancel_transfer
         if not active:

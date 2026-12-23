@@ -806,11 +806,13 @@ class ChannelSidebar(QWidget):
     def _join(self, ch_id, has_password=False):
         client = self.server_page.main_window.client
         password = ""
-        if has_password:
+        if has_password and not (getattr(self.server_page.main_window, "independent", False) and
+                                 client.channel_details(ch_id).get("can_join_directly")):
             # Admins receive private channel passwords from the server, so
             # join directly without asking for the password again.
             try:
-                password = client.admin_channel_password(ch_id) or ""
+                if not getattr(self.server_page.main_window, "independent", False):
+                    password = client.admin_channel_password(ch_id) or ""
             except Exception:
                 password = ""
             if not password:

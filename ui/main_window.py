@@ -838,6 +838,11 @@ class MainWindow(QMainWindow):
                 sounds.play_event("file_tx_complete")
         elif name == "cmd_error":
             self._handle_command_error(event)
+        elif name == "admin_confirmed":
+            self._log_event(event["message"], "sys")
+            self._announce(event["message"])
+            if event["refresh"]:
+                self.server_page.refresh_server_management()
         elif name == "transport_notice":
             text = event["message"]
             self._log_event(text, "error")
