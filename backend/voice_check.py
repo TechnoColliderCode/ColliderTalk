@@ -49,6 +49,24 @@ def run(app, window_type):
         return 11
     window = window_type(independent=True)
     window.show()
+    # Exercise the frozen audio chooser without enumerating real applications.
+    import desktop_audio
+    from ui import desktop_audio_dialog
+    desktop_audio_dialog.list_audio_apps = lambda: [{"pid": 123, "title": "Test tone"}]
+    chooser = desktop_audio_dialog.DesktopAudioShareDialog(window.settings_store, window)
+    if chooser.options() is not None:
+        return 13
+    chooser.single_radio.setChecked(True)
+    options = chooser.options()
+    chooser.reject()
+    if options["mode"] != "application" or options["target_pid"] != 123:
+        return 14
+    capture = desktop_audio.DesktopAudioCapture(**options)
+    capture.set_volume(0)
+    if capture._to_pcm16(b"\x01" * 8, desktop_audio.WAVE_FORMAT_PCM, 16, 2, 48000) != bytes(8):
+        return 15
+    if os.path.basename(os.path.dirname(desktop_audio._log_path())) != "ColliderTalk-Independent":
+        return 16
     if os.environ.get("COLLIDER_CHECK_BOT") == "1":
         return bot_check(app, window, port, password)
     if peer_id:

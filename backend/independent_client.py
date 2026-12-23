@@ -310,6 +310,10 @@ class IndependentClient:
                 if not self.window:
                     continue
                 mask = self.window.server_page.user_subscriptions(self._users[uid])
+                if packet.get("kind") in (19, 21):
+                    if mask & (128 if packet["kind"] == 19 else 64):
+                        self.media.desktop.receive(packet)
+                    continue
                 if packet.get("kind") in (11, 15):
                     if mask & 64:
                         self.media.desktop.receive(packet)
@@ -643,6 +647,19 @@ class IndependentClient:
         self.apply_audio_settings(store)
         return self.audio.configure(store.get("input_device", input_device_id),
                                     store.get("output_device", output_device_id))
+
+    def start_desktop_audio_share(self, volume, mode, target_pid=None, exclude_screen_reader=True):
+        return self.media.start_audio(volume, mode, target_pid, exclude_screen_reader)
+
+    def stop_desktop_audio_share(self):
+        self.media.stop_audio()
+
+    def is_desktop_audio_sharing(self):
+        return self.media.desktop_audio is not None
+
+    def set_desktop_audio_volume(self, volume):
+        if self.media.desktop_audio is not None:
+            self.media.desktop_audio.set_volume(volume)
 
     def start_desktop_share(self):
         return self.media.desktop.start()

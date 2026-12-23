@@ -18,7 +18,7 @@ class Media:
     def __init__(self, client):
         self.client = client
         self.desktop = Desktop(self)
-        self.camera = self.player = None
+        self.camera = self.player = self.desktop_audio = None
         self.frames = {}
         self.decoders = {}
         self.send = deque(maxlen=12)
@@ -59,8 +59,15 @@ class Media:
                     if kind == 11 and (not self.desktop.session or self.desktop.stamp != timestamp):
                         break
                     session.send_media(kind, timestamp, body)
+            elif kind in (19, 21):
+                uid, sid = parts[:2]
+                if kind == 19 and token is self.desktop.views.get(uid) and token.session == sid:
+                    session.desktop_input_packet(*parts)
+                elif kind == 21 and self.desktop.controller == uid and self.desktop.session == sid:
+                    session.desktop_input_packet(*parts)
             elif kind == 7:
-                if token is self.player:
+                if token is self.player or (token is self.desktop_audio and self.desktop.session
+                                             and not token.error and token.is_running()):
                     session.send_media_audio(parts)
             else:
                 for body in parts:
@@ -88,6 +95,22 @@ class Media:
                 self.client.window.server_page.voice_grid.refresh()
 
     def expire(self, now):
+        if self.desktop.awaiting and now >= self.desktop.awaiting[3]:
+            self.desktop.awaiting = None
+            self.client.notice("Pointer not acknowledged. Ask the sharer to allow pointing.")
+        source = self.desktop_audio
+        if source is not None:
+            error = source.error
+            if not self.desktop.session or not self.allowed(65536, 12):
+                error = "Media sharing is no longer allowed."
+            elif not source.is_running() or (not source.ready.is_set() and now > self.audio_deadline):
+                error = error or "Audio capture unavailable."
+            if error:
+                self.stop_audio()
+                self.client.notice(f"Desktop audio stopped. {error}")
+            elif source.ready.is_set() and self.audio_deadline:
+                self.audio_deadline = 0
+                self.client.notice("Desktop audio sharing started.")
         stale = [uid for uid, (then, _) in self.frames.items() if uid and now - then > 2]
         for uid in stale:
             del self.frames[uid]
@@ -98,6 +121,10 @@ class Media:
             self.client.window.server_page.voice_grid.refresh()
 
     def forget(self, uid):
+        if self.desktop.controller == uid:
+            self.desktop.revoke()
+        if self.desktop.awaiting and self.desktop.awaiting[0] == uid:
+            self.desktop.awaiting = None
         self.desktop.views.pop(uid, None)
         self.frames.pop(uid, None)
         for kind in (5, 9):
@@ -108,6 +135,7 @@ class Media:
         self.stop_file()
         self.desktop.stop()
         self.send.clear()
+        self.desktop.awaiting = None
         self.desktop.views.clear()
         self.frames.clear()
         self.decoders.clear()
@@ -177,7 +205,49 @@ class Media:
             bar._style_camera()
             bar.camera_btn.setAccessibleDescription("Camera off")
 
+    def stop_audio(self):
+        source, self.desktop_audio = self.desktop_audio, None
+        if source is not None:
+            source.stop()
+
+    def start_audio(self, volume, mode, target_pid, exclude_screen_reader):
+        from desktop_audio import DesktopAudioCapture
+        if (not self.desktop.session or self.player or self.desktop_audio
+                or not self.allowed(65536, 12) or mode not in ("application", "desktop")
+                or (mode == "application" and not target_pid)):
+            return False
+        cid = self.client.my_channel_id
+        samples = self.client.audio.mixer.samples
+        source = DesktopAudioCapture(mode, target_pid, exclude_screen_reader)
+        pending = bytearray()
+
+        def consume(pcm, rate, channels, timestamp):
+            if source is not self.desktop_audio or source.error or cid != self.client.my_channel_id:
+                return
+            if rate != 48000 or channels != 2 or len(pcm) % 4 or samples <= 0:
+                source.error = "Expected 48 kHz stereo audio."
+                return
+            pending.extend(pcm)
+            while len(pending) >= samples * 4:
+                stereo = np.frombuffer(pending[:samples * 4], "<i2").reshape(-1, 2)
+                del pending[:samples * 4]
+                mono = stereo.mean(axis=1).astype("<i2").tolist()
+                self.send.append((cid, source, 7, 0, mono))
+
+        self.desktop_audio = source
+        self.audio_deadline = time.monotonic() + 6
+        try:
+            if source.start(consume, volume=volume):
+                return True
+        except Exception:
+            pass
+        self.stop_audio()
+        return False
+
     def start_file(self, path):
+        if self.desktop_audio is not None:
+            self.client.notice("Stop desktop audio before streaming a file.")
+            return False
         audio = self.allowed(65536, 12)
         video = self.allowed(131072, 12)
         if not (audio or video) or not Path(path).is_file():

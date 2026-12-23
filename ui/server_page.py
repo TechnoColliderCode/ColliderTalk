@@ -522,6 +522,9 @@ class ServerPage(QWidget):
             real = [uid for uid in sessions if uid != -1]
             self._selected_sharer = min(real) if real else -1
 
+        if has_sessions and getattr(self.main_window, "independent", False) and self.main_window.client:
+            self.desktop_viewer.sync_controls(self.main_window.client, self._selected_sharer)
+
         if has_sessions and not had_sessions:
             self.desktop_viewer.setVisible(True)
             self._balance_middle()

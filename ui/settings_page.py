@@ -510,7 +510,7 @@ class SettingsPage(QWidget):
             "TeamTalk SDK through the TeamTalk5 DLL."
         )
         if getattr(self.main_window, "independent", False):
-            about_desc.setText("Independent transport preview. Text, small files and Opus, Speex and Speex VBR voice channels are supported. Encrypted media is unavailable.")
+            about_desc.setText("Independent transport preview. Text, small files and Opus, Speex and Speex VBR voice channels are supported. Encrypted media has only been tested with synthetic peers.")
         about_desc.setWordWrap(True)
         about_desc.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
         about_layout.addWidget(about_desc)
@@ -612,7 +612,11 @@ class SettingsPage(QWidget):
 
         # Share Desktop Audio (TeamTalk X feature; sent as media-file audio)
         self.share_desktop_audio_cb = QCheckBox(tr(self.main_window.settings_store, "Share Desktop Audio"))
-        self.share_desktop_audio_cb.setChecked(bool(self.main_window.settings_store.get("share_desktop_audio", True)))
+        independent = getattr(self.main_window, "independent", False)
+        self.audio_key = "independent_share_desktop_audio" if independent else "share_desktop_audio"
+        self.share_desktop_audio_cb.setChecked(bool(self.main_window.settings_store.get(self.audio_key, not independent)))
+        if independent:
+            self.share_desktop_audio_cb.setText("Ask about desktop audio when sharing a screen")
         self.share_desktop_audio_cb.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
         layout.addWidget(self.share_desktop_audio_cb)
 
@@ -623,12 +627,7 @@ class SettingsPage(QWidget):
         da_row.addWidget(da_label)
         self.desktop_audio_volume_slider = QSlider(Qt.Orientation.Horizontal)
         self.desktop_audio_volume_slider.setRange(0, 100)
-        self.desktop_audio_volume_slider.setValue(max(0, min(100, int(self.main_window.settings_store.get("desktop_audio_volume", 100) or 100))))
-        if getattr(self.main_window, "independent", False):
-            self.share_desktop_audio_cb.setChecked(False)
-            self.share_desktop_audio_cb.setEnabled(False)
-            self.share_desktop_audio_cb.setAccessibleDescription("Unavailable in the independent preview")
-            self.desktop_audio_volume_slider.setEnabled(False)
+        self.desktop_audio_volume_slider.setValue(max(0, min(100, int(self.main_window.settings_store.get("desktop_audio_volume", 100)))))
         da_row.addWidget(self.desktop_audio_volume_slider, 1)
         self.desktop_audio_volume_value = QLabel(f"{self.desktop_audio_volume_slider.value()}%")
         self.desktop_audio_volume_value.setStyleSheet(f"color: {TEXT}; font-size: 12px;")
@@ -769,9 +768,8 @@ class SettingsPage(QWidget):
         self.main_window.settings_store.set("voice_activation", self.voice_activation_enabled_cb.isChecked())
         self.main_window.settings_store.set("voice_activation_level", self.voice_activation_slider.value() / 100.0)
         self.main_window.settings_store.set("voice_effect", self.voice_effect_combo.currentData())
-        if not getattr(self.main_window, "independent", False):
-            self.main_window.settings_store.set("share_desktop_audio", self.share_desktop_audio_cb.isChecked())
-            self.main_window.settings_store.set("desktop_audio_volume", self.desktop_audio_volume_slider.value())
+        self.main_window.settings_store.set(self.audio_key, self.share_desktop_audio_cb.isChecked())
+        self.main_window.settings_store.set("desktop_audio_volume", self.desktop_audio_volume_slider.value())
 
         client = self.main_window.client
         if client:
@@ -790,8 +788,7 @@ class SettingsPage(QWidget):
             if self.main_window.settings_store.sound_event("voice_activation"):
                 sounds.play_event("voiceact_on" if self.voice_activation_enabled_cb.isChecked() else "voiceact_off")
             if self.main_window.client:
-                if not getattr(self.main_window, "independent", False):
-                    client.set_desktop_audio_volume(self.desktop_audio_volume_slider.value() / 100.0)
+                self.main_window.client.set_desktop_audio_volume(self.desktop_audio_volume_slider.value() / 100.0)
                 self.main_window.client.set_voice_effect(
                     self.main_window.settings_store.get("voice_effect", "normal"),
                     self.main_window.voice_echo_reverb_config(),

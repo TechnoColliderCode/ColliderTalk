@@ -135,9 +135,69 @@ class Desktop:
         self.pending = {}
         self.next_send = 0
         self.preview = None
+        self.controller = self.marker = self.last_sequence = self.awaiting = None
+        self.sequence = secrets.randbelow(256)
+
+    def grant(self, uid):
+        client = self.media.client
+        user = client.get_user(uid)
+        if (not self.session or not user or uid == client.my_user_id or self.controller
+                or user["channel_id"] != client.my_channel_id
+                or not client.window.server_page.user_subscriptions(user) & 128
+                or not client.subscribe_user(uid, 128)):
+            return False
+        self.controller = uid
+        self.expires = time.monotonic() + 60
+        self.next_point = 0
+        return True
+
+    def revoke(self):
+        uid, self.controller = self.controller, None
+        self.marker = self.last_sequence = None
+        if uid:
+            self.media.client.unsubscribe_user(uid, 128)
+            self.media.client.notice("Shared pointer access ended.")
+
+    def point(self, uid, view, x, y):
+        client = self.media.client
+        account = client.my_account_info()
+        if (not view or view is not self.views.get(uid) or not view.surface
+                or time.monotonic() - view.updated > 8
+                or not (0 <= x < view.surface.width and 0 <= y < view.surface.height)
+                or (account.get("user_type") != 2 and not account.get("user_rights", 0) & 32768)):
+            return False
+        self.sequence = (self.sequence + 1) % 256
+        self.awaiting = (uid, view.session, self.sequence, time.monotonic() + 3)
+        self.media.send.append((client.my_channel_id, view, 19, clock(),
+                                (uid, view.session, self.sequence, [(x, y, 0xffffffff, 0)])))
+        return True
+
+    def pointer_input(self, uid, kind, body):
+        data = fields(body)[1]
+        now = time.monotonic()
+        client = self.media.client
+        if kind == 21:
+            if self.awaiting and (uid, *data) == self.awaiting[:3] and now < self.awaiting[3]:
+                self.awaiting = None
+                client.notice("Pointer acknowledged.")
+            return
+        if (uid != self.controller or not self.session or now >= self.expires
+                or self.previous is None or now < self.next_point):
+            return
+        sid, seq, x, y, key, state = struct.unpack("<BBHHII", data)
+        if (sid != self.session or key != 0xffffffff or state or x >= self.previous.shape[1]
+                or y >= self.previous.shape[0] or (self.last_sequence is not None
+                and not 0 < (seq - self.last_sequence) % 256 < 128)):
+            return
+        self.last_sequence = seq
+        self.next_point = now + .25
+        self.marker = (x, y, now + 4)
+        self.media.send.append((client.my_channel_id, self, 21, clock(), (uid, sid, seq)))
+        client.notice(f"Shared pointer at {x * 100 // self.previous.shape[1]} percent across, "
+                      f"{y * 100 // self.previous.shape[0]} percent down.")
 
     def start(self):
-        if not self.media.allowed(16384, 16):
+        if self.session or not self.media.allowed(16384, 16):
             return False
         self.session = secrets.randbelow(255) + 1
         self.previous = None
@@ -146,6 +206,8 @@ class Desktop:
         return True
 
     def stop(self):
+        self.revoke()
+        self.media.stop_audio()
         if self.session:
             self.media.send.append((self.media.client.my_channel_id, self, 15, clock(),
                                     [field(1, bytes([self.session]))]))
@@ -169,6 +231,12 @@ class Desktop:
             self.preview.height(), self.preview.width(), 4)
 
     def tick(self, now):
+        if self.controller:
+            client = self.media.client
+            user = client.get_user(self.controller)
+            if (now >= self.expires or not user or user["channel_id"] != client.my_channel_id
+                    or not client.window.server_page.user_subscriptions(user) & 128):
+                self.revoke()
         if not self.session or now < self.next_send:
             return
         if not self.media.allowed(16384, 16):
@@ -199,13 +267,15 @@ class Desktop:
                                 list(self.pending.values())[:12]))
 
     def receive(self, packet):
-        uid, kind, stamp = packet["user_id"], packet["kind"], packet["timestamp"]
+        uid, kind = packet["user_id"], packet["kind"]
         try:
-            if kind == 11 and uid:
+            if kind in (19, 21) and uid:
+                self.pointer_input(uid, kind, packet["body"])
+            elif kind == 11 and uid:
                 if uid not in self.views and len(self.views) >= 4:
                     return
                 viewer = self.views.setdefault(uid, Viewer())
-                ack = viewer.receive(uid, stamp, packet["body"])
+                ack = viewer.receive(uid, packet["timestamp"], packet["body"])
                 if ack:
                     self.media.send.append((self.media.client.my_channel_id, self, 13, clock(), [ack]))
             elif kind == 13 and not uid and self.pending:

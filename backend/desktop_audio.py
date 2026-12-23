@@ -33,7 +33,8 @@ def _log_path():
     global _LOG_PATH
     if _LOG_PATH is None:
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
-        _LOG_PATH = os.path.join(base, "ColliderTalk", "desktop_audio.log")
+        profile = "ColliderTalk-Independent" if os.environ.get("COLLIDERTALK_INDEPENDENT") == "1" else "ColliderTalk"
+        _LOG_PATH = os.path.join(base, profile, "desktop_audio.log")
     return _LOG_PATH
 
 
@@ -577,27 +578,31 @@ class DesktopAudioCapture:
                                                exclude=False)
                 return
             if self.mode == "desktop" and self.exclude_screen_reader:
-                sr_pid = find_screen_reader_process()
-                if sr_pid:
-                    try:
-                        self._capture_process_loopback(on_pcm, int(sr_pid),
-                                                       exclude=True)
+                readers = [pid for pid, (_, exe) in _process_snapshot().items()
+                           if exe in SCREEN_READER_PROCESSES]
+                if len(readers) != 1:
+                    raise RuntimeError("Cannot isolate one screen reader. Choose a single application.")
+                sr_pid = readers[0]
+                checked = time.monotonic()
+
+                def filtered(pcm, rate, channels, timestamp):
+                    nonlocal checked
+                    if self._stop.is_set():
                         return
-                    except Exception as exc:
-                        print(f"[DesktopAudio] Exclude screen reader failed "
-                              f"({exc}); using full desktop audio", flush=True)
-            if self.mode == "desktop":
-                # Do not capture ColliderTalk's own sound output.  Otherwise
-                # the shared stream (or other users' playback) is captured
-                # again and loops back into the media stream.
-                try:
-                    self._capture_process_loopback(on_pcm, os.getpid(),
-                                                   exclude=True)
-                    return
-                except Exception as exc:
-                    print(f"[DesktopAudio] Exclude ColliderTalk failed "
-                          f"({exc}); using full desktop audio", flush=True)
-            self._capture_default_loopback(on_pcm)
+                    if time.monotonic() - checked >= .5:
+                        checked = time.monotonic()
+                        current = [pid for pid, (_, exe) in _process_snapshot().items()
+                                   if exe in SCREEN_READER_PROCESSES]
+                        if current != [sr_pid]:
+                            self.error = "Screen reader changed. Select the audio source again."
+                            self._stop.set()
+                            return
+                    on_pcm(pcm, rate, channels, timestamp)
+
+                self._capture_process_loopback(filtered, sr_pid, exclude=True)
+                return
+            # Never broaden the requested source if Windows cannot isolate it.
+            self._capture_process_loopback(on_pcm, os.getpid(), exclude=True)
         except Exception as exc:
             self.error = str(exc)
             debug_log(f"capture error: {exc}")

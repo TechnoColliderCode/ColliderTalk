@@ -156,6 +156,19 @@ class DesktopAudioShareDialog(QDialog):
         self.button_box.rejected.connect(self.reject)
         layout.addWidget(self.button_box)
 
+        self.silent = None
+        if getattr(parent, "independent", False):
+            self.silent = QRadioButton("Screen only, &no audio")
+            layout.insertWidget(0, self.silent)
+            self.silent.setChecked(True)
+            self.silent.toggled.connect(self._update_controls)
+            self.silent.setFocus()
+            warning = QLabel("Entire desktop may include calls, notifications and speech from other processes. "
+                             "Exclusion covers one detected screen reader process tree. "
+                             "Select a single application for better privacy.")
+            warning.setWordWrap(True)
+            self.entire_radio.setAccessibleDescription(warning.text())
+            layout.insertWidget(1, warning)
         self._refresh_apps()
         self._update_controls()
 
@@ -184,7 +197,6 @@ class DesktopAudioShareDialog(QDialog):
         except Exception:
             fresh = []
         selected_pid = self._selected_pid_value() if self._apps else None
-        old_by_pid = {int(a["pid"]): dict(a) for a in self._apps}
         merged = []
         seen = set()
         for app in fresh or []:
@@ -199,11 +211,11 @@ class DesktopAudioShareDialog(QDialog):
                 "pid": pid,
                 "label": str(app.get("title") or app.get("name") or f"PID {pid}"),
             })
+        # Require a new choice when the selected application disappears.
         if selected_pid is not None and selected_pid not in seen:
-            old = old_by_pid.get(selected_pid)
-            if old is not None:
-                merged.insert(0, old)
-                seen.add(selected_pid)
+            self._selection_lost = True
+        elif selected_pid:
+            self._selection_lost = False
 
         if merged == self._apps and self.app_combo.count() > 0:
             self._valid_app_count = len([a for a in merged if a.get("pid")])
@@ -216,7 +228,9 @@ class DesktopAudioShareDialog(QDialog):
         if merged:
             for app in merged:
                 self.app_combo.addItem(app["label"], int(app["pid"]))
-            if selected_pid is not None:
+            if getattr(self, "_selection_lost", False):
+                self.app_combo.setCurrentIndex(-1)
+            elif selected_pid is not None:
                 idx = self.app_combo.findData(selected_pid)
                 if idx >= 0:
                     self.app_combo.setCurrentIndex(idx)
@@ -233,7 +247,7 @@ class DesktopAudioShareDialog(QDialog):
     def _update_controls(self, *_args):
         single = bool(self.single_radio.isChecked())
         has_app = bool(self._valid_app_count > 0)
-        self.exclude_cb.setEnabled(not single)
+        self.exclude_cb.setEnabled(self.entire_radio.isChecked())
         self.app_label.setEnabled(single and has_app)
         self.app_combo.setEnabled(single and has_app)
         self.ok_btn.setEnabled((not single) or (has_app and self._selected_pid_value() is not None))
@@ -250,6 +264,8 @@ class DesktopAudioShareDialog(QDialog):
         return bool(self.exclude_cb.isChecked())
 
     def options(self):
+        if self.silent and self.silent.isChecked():
+            return None
         mode = self.selected_mode()
         return {
             "mode": mode,

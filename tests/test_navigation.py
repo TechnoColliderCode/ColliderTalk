@@ -59,7 +59,7 @@ class ServerNavigation(unittest.TestCase):
         from unittest.mock import Mock, patch
         from independent_desktop import Desktop, Viewer
         client = Mock(my_channel_id=1, my_user_id=2)
-        media = SimpleNamespace(client=client, send=deque(), allowed=lambda *_: True)
+        media = SimpleNamespace(client=client, send=deque(), allowed=lambda *_: True, stop_audio=Mock())
         sender = Desktop(media)
         receiver = Viewer()
         picture = np.random.default_rng(44).integers(0, 256, (340, 612, 4), dtype=np.uint8)
@@ -81,6 +81,7 @@ class ServerNavigation(unittest.TestCase):
         sender.tick(now + 6)
         sender.tick(now + 15)
         self.assertFalse(sender.session)
+        media.stop_audio.assert_called_once()
         client.notice.assert_called_once()
 
     def test_delegated_server_settings(self):

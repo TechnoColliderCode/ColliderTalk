@@ -1,6 +1,9 @@
 """Desktop share viewer — shows a received TeamTalk desktop stream."""
 
+import time
+
 from PySide6.QtWidgets import (
+    QPushButton, QInputDialog, QDialog, QDialogButtonBox, QSpinBox, QFormLayout,
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QComboBox
 )
 from PySide6.QtCore import Qt, QRectF
@@ -18,6 +21,7 @@ BMP_RGB32 = 4
 class _DesktopCanvas(QWidget):
     def __init__(self):
         super().__init__()
+        self.marker = None
         self._image = None
         self._placeholder = ""
         self.setMinimumHeight(120)
@@ -45,6 +49,12 @@ class _DesktopCanvas(QWidget):
             x = (self.width() - scaled.width()) // 2
             y = (self.height() - scaled.height()) // 2
             painter.drawImage(x, y, scaled)
+            if self.marker:
+                px = x + self.marker[0] * scaled.width() // self._image.width()
+                py = y + self.marker[1] * scaled.height() // self._image.height()
+                painter.setPen(QColor("black"))
+                painter.setBrush(QColor("yellow"))
+                painter.drawEllipse(px - 7, py - 7, 14, 14)
         elif self._placeholder:
             painter.setPen(QColor(TEXT_DIM))
             painter.drawText(
@@ -91,11 +101,93 @@ class DesktopViewer(QWidget):
         self.sharer_combo.setVisible(False)
         self.sharer_combo.currentIndexChanged.connect(self._on_sharer_changed)
         header_layout.addWidget(self.sharer_combo, 1)
+        if getattr(server_page.main_window, "independent", False):
+            self.grant = QPushButton("Allow pointing")
+            self.grant.clicked.connect(self._grant)
+            self.point = QPushButton("Send pointer")
+            self.point.clicked.connect(self._point)
+            self.stop_sound = QPushButton("Stop shared audio")
+            self.stop_sound.clicked.connect(self._stop_sound)
+            for button in (self.grant, self.point, self.stop_sound):
+                header_layout.addWidget(button)
         layout.addWidget(header)
 
         self.canvas = _DesktopCanvas()
         self.canvas.set_placeholder(tr(server_page.main_window.settings_store, "Waiting For The Screen To Share..."))
         layout.addWidget(self.canvas, 1)
+
+    def sync_controls(self, client, uid):
+        desktop = client.media.desktop
+        self.grant.setVisible(bool(desktop.session))
+        self.grant.setText("Revoke pointing" if desktop.controller else "Allow pointing")
+        self.stop_sound.setVisible(client.is_desktop_audio_sharing())
+        self.point.setVisible(uid in desktop.views)
+        marker = desktop.marker
+        self.canvas.marker = marker if uid == -1 and marker and marker[2] > time.monotonic() else None
+        index = self.sharer_combo.findData(uid)
+        if index >= 0 and self.sharer_combo.currentIndex() != index:
+            self.sharer_combo.blockSignals(True)
+            self.sharer_combo.setCurrentIndex(index)
+            self.sharer_combo.blockSignals(False)
+
+    def _stop_sound(self):
+        client = self.server_page.main_window.client
+        if client:
+            client.stop_desktop_audio_share()
+            client.notice("Desktop audio stopped. Screen sharing continues.")
+
+    def _grant(self):
+        window = self.server_page.main_window
+        client = window.client
+        desktop = client.media.desktop
+        if desktop.controller:
+            desktop.revoke()
+            return
+        sid = desktop.session
+        choices = {f"{u.get('nickname') or 'User'} (ID {u['user_id']})": u['user_id']
+                   for u in client.channel_users(client.my_channel_id) if u['user_id'] != client.my_user_id}
+        if not choices:
+            client.notice("No other participant in this channel.")
+            return
+        label, ok = QInputDialog.getItem(self, "Allow pointing for 60 seconds",
+            "Allow one participant to mark your preview only. No mouse clicks or typing.",
+            list(choices), 0, False)
+        if ok and client is window.client and sid == desktop.session:
+            if desktop.grant(choices[label]):
+                client.notice(f"Pointing allowed for {label} for 60 seconds.")
+            else:
+                client.notice("Cannot allow pointing. Check the participant and desktop input subscription.")
+
+    def _point(self):
+        window = self.server_page.main_window
+        client = window.client
+        uid = self.server_page.selected_desktop_sharer()
+        desktop = client.media.desktop
+        view = desktop.views.get(uid)
+        if not view or not view.surface:
+            return
+        sid = view.session
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Send pointer to sharer's preview")
+        form = QFormLayout(dialog)
+        coords = []
+        for label in ("Percent &across", "Percent &down"):
+            spin = QSpinBox()
+            spin.setRange(0, 100)
+            spin.setValue(50)
+            form.addRow(label, spin)
+            coords.append(spin)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if (dialog.exec() and window.client is client and uid == self.server_page.selected_desktop_sharer()
+                and view.session == sid):
+            x = coords[0].value() * (view.surface.width - 1) // 100
+            y = coords[1].value() * (view.surface.height - 1) // 100
+            if not desktop.point(uid, view, x, y):
+                client.notice("Cannot send pointer. Check desktop input rights and the active share.")
+        dialog.deleteLater()
 
     def _on_sharer_changed(self, index):
         uid = self.sharer_combo.itemData(index) if index >= 0 else None

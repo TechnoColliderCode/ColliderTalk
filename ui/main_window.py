@@ -648,7 +648,7 @@ class MainWindow(QMainWindow):
             )
             try:
                 self.client.set_desktop_audio_volume(
-                    float(self.settings_store.get("desktop_audio_volume", 100) or 100) / 100.0)
+                    float(self.settings_store.get("desktop_audio_volume", 100)) / 100.0)
             except Exception:
                 pass
             self.server_page.control_bar.set_mic_state(mic_enabled and not deafen)

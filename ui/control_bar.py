@@ -687,17 +687,19 @@ class ControlBar(QWidget):
             except Exception:
                 joined = False
             audio_options = None
-            if joined and getattr(mw, "independent", False):
+            independent = getattr(mw, "independent", False)
+            if joined and independent:
                 room = client.my_channel()
                 answer = QMessageBox.question(self, "Share primary screen",
                     "Share everything visible on your primary screen with this channel? "
-                    "Screen audio and remote control are off.",
+                    "Audio is off unless selected separately. Remote control is off.",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.No)
                 if answer != QMessageBox.StandardButton.Yes or client is not mw.client or room != client.my_channel():
                     self.share_btn.setChecked(False)
                     return
-            elif joined and bool(mw.settings_store.get("share_desktop_audio", True)):
+            key = "independent_share_desktop_audio" if independent else "share_desktop_audio"
+            if joined and bool(mw.settings_store.get(key, not independent)):
                 from .desktop_audio_dialog import DesktopAudioShareDialog
                 dialog = DesktopAudioShareDialog(mw.settings_store, mw)
                 if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -705,6 +707,9 @@ class ControlBar(QWidget):
                     self._style_share(False)
                     self.share_btn.setAccessibleDescription(
                         tr(mw.settings_store, "Enable or disable desktop sharing. Currently {state}.", state="off"))
+                    return
+                if independent and (client is not mw.client or room != client.my_channel()):
+                    self.share_btn.setChecked(False)
                     return
                 audio_options = dialog.options()
             started = bool(client and client.start_desktop_share())
@@ -722,15 +727,17 @@ class ControlBar(QWidget):
             # streamed as media-file audio so Media File Volume controls it.
             if client and audio_options is not None:
                 try:
-                    vol = float(mw.settings_store.get("desktop_audio_volume", 100) or 100) / 100.0
-                    client.start_desktop_audio_share(
+                    vol = float(mw.settings_store.get("desktop_audio_volume", 100)) / 100.0
+                    audio_started = client.start_desktop_audio_share(
                         volume=vol,
                         mode=audio_options.get("mode", "desktop"),
                         target_pid=audio_options.get("target_pid"),
                         exclude_screen_reader=bool(audio_options.get("exclude_screen_reader", False)),
                     )
                 except Exception:
-                    pass
+                    audio_started = False
+                if independent and not audio_started:
+                    client.notice("Sharing screen only. Check media permissions and stop any file stream.")
         else:
             if client:
                 try:

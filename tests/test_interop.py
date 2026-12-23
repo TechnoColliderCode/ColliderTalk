@@ -753,6 +753,38 @@ class Interop(unittest.TestCase):
         self.assertEqual(ack["user_id"], owner.user_id)
         self.assertEqual(fields(ack["body"])[1], bytes([6, 42]))
 
+    def test_desktop_audio_privacy(self):
+        import desktop_audio as audio
+        source = audio.DesktopAudioCapture(exclude_screen_reader=True)
+        with (patch.object(audio, "_co_initialize", return_value=False),
+              patch.object(audio, "debug_log"), patch.object(audio, "_process_snapshot") as processes,
+              patch.object(source, "_capture_default_loopback") as fallback,
+              patch.object(source, "_capture_process_loopback", side_effect=RuntimeError("unsupported")) as capture):
+            processes.return_value = {}
+            source._run(Mock(), 1)
+            capture.assert_not_called()
+            self.assertIn("Cannot isolate", source.error)
+            processes.return_value = {123: (1, "nvda.exe")}
+            source._run(Mock(), 1)
+            self.assertEqual(source.error, "unsupported")
+            capture.assert_called_once()
+            source.error = None
+            consume = Mock()
+
+            def change_reader(callback, pid, exclude):
+                self.assertEqual((pid, exclude), (123, True))
+                processes.return_value = {456: (1, "nvda.exe")}
+                callback(bytes(4), 48000, 2, 1)
+
+            capture.side_effect = change_reader
+            with patch.object(audio.time, "monotonic", side_effect=[0, 1, 1]):
+                source._run(consume, 1)
+            self.assertIn("Screen reader changed", source.error)
+            consume.assert_not_called()
+            fallback.assert_not_called()
+        source.set_volume(0)
+        self.assertEqual(source._to_pcm16(bytes([127]*4), audio.WAVE_FORMAT_PCM, 16, 2, 48000), bytes(4))
+
     def test_synthetic_camera_and_media_file(self):
         from ui.main_window import MainWindow
         from store import ServerEntry
@@ -782,6 +814,16 @@ class Interop(unittest.TestCase):
             self.fail(f"Timed out waiting for {check.__name__}")
 
         until(lambda: len(grid._tiles) == 2)
+        from ui.desktop_audio_dialog import DesktopAudioShareDialog
+        with patch("ui.desktop_audio_dialog.list_audio_apps", return_value=[{"pid": 123, "title": "Tone"}]) as apps:
+            dialog = DesktopAudioShareDialog(window.settings_store, window)
+            self.assertIsNone(dialog.options())
+            dialog.single_radio.setChecked(True)
+            self.assertEqual(dialog.options()["target_pid"], 123)
+            apps.return_value = [{"pid": 234, "title": "Other"}]
+            dialog._refresh_apps()
+            self.assertFalse(dialog.ok_btn.isEnabled())
+            dialog.reject()
         grid._tiles[1].setFocus()
         frame = np.zeros((240, 320, 4), dtype=np.uint8)
         frame[10:65, 20:100] = np.random.default_rng(45).integers(0, 255, (55, 80, 4), dtype=np.uint8)
@@ -858,7 +900,72 @@ class Interop(unittest.TestCase):
             until(screen_received)
             self.assertEqual(viewer.surface.frame()["data"], screen.tobytes())
             until(lambda: not desktop.pending)
-            client.stop_desktop_share()
+            from independent_video import fields, field
+            import struct
+            uid = peer.user_id
+            def input_record(sequence, x=10, key=0xffffffff):
+                return field(1, struct.pack("<BBHHII", desktop.session, sequence, x, 5, key, 0))
+            desktop.pointer_input(uid, 19, input_record(40))
+            self.assertIsNone(desktop.marker)
+            controls = window.server_page.desktop_viewer
+            with patch("ui.desktop_viewer.QInputDialog.getItem",
+                       side_effect=lambda parent, title, text, choices, *args: (choices[0], True)):
+                controls.grant.click()
+            self.assertEqual(desktop.controller, uid)
+            controls.sync_controls(client, -1)
+            self.assertEqual(controls.grant.text(), "Revoke pointing")
+            desktop.pointer_input(uid, 19, input_record(40, key=65))
+            desktop.pointer_input(uid, 19, input_record(40, x=999))
+            desktop.pointer_input(uid+1, 19, input_record(40))
+            self.assertIsNone(desktop.marker)
+            QTest.qWait(150)
+            peer.desktop_input_packet(client.my_user_id, desktop.session, 42, [(10, 5, 0xffffffff, 0)])
+            def acknowledged():
+                packet = peer.receive_packet()
+                return packet and packet.get("kind") == 21 and fields(packet["body"])[1] == bytes([desktop.session, 42])
+            until(acknowledged)
+            self.assertEqual(desktop.marker[:2], (10, 5))
+            desktop.next_point = 0
+            desktop.pointer_input(uid, 19, input_record(42, x=0))
+            self.assertEqual(desktop.marker[:2], (10, 5))
+            desktop.expires = 0
+            until(lambda: desktop.controller is None)
+            self.assertIsNone(desktop.marker)
+            self.assertTrue(desktop.grant(uid))
+            controls.grant.click()
+            self.assertIsNone(desktop.controller)
+            peer.command("subscribe", userid=client.my_user_id, sublocal=128)
+            self.wait(peer, "end")
+            self.assertTrue(desktop.point(uid, desktop.views[uid], 2, 3))
+            def pointed():
+                packet = peer.receive_packet()
+                if packet and packet.get("kind") == 19:
+                    self.assertEqual(struct.unpack("<BBHHII", fields(packet["body"])[1]),
+                                     (4, desktop.sequence, 2, 3, 0xffffffff, 0))
+                    peer.desktop_input_packet(client.my_user_id, 4, desktop.sequence)
+                    return True
+            until(pointed)
+            until(lambda: desktop.awaiting is None)
+            with patch("desktop_audio.DesktopAudioCapture") as factory:
+                source = factory.return_value
+                source.error = None
+                self.assertTrue(client.start_desktop_audio_share(.5, "application", 123, False))
+                factory.assert_called_once_with("application", 123, False)
+                self.assertFalse(client.start_media_stream(str(path)))
+                feed = source.start.call_args.args[0]
+                stereo = np.repeat(np.array(pcm * 3, dtype="<i2"), 2).tobytes()
+                feed(stereo[:200], 48000, 2, 0)
+                feed(stereo[200:], 48000, 2, .001)
+                until(audio_received)
+                self.assertFalse(client.audio.enabled)
+                client.set_desktop_audio_volume(0)
+                source.set_volume.assert_called_once_with(0)
+                client.stop_desktop_share()
+                source.stop.assert_called_once()
+                self.assertFalse(client.is_desktop_audio_sharing())
+                client.media.send.clear()
+                feed(stereo, 48000, 2, 1)
+                self.assertFalse(client.media.send)
             self.assertFalse(client.is_desktop_sharing())
         until(lambda: not grid._tiles[1]._camera_on)
         self.assertIs(self.app.focusWidget(), grid._tiles[1])
@@ -1193,6 +1300,67 @@ class Interop(unittest.TestCase):
         self.wait(client, "file_complete")
         import filecmp
         self.assertTrue(filecmp.cmp(src, dst, shallow=False))
+
+    def test_encrypted_voice_two_peers(self):
+        # The relay only forwards ciphertext. Both endpoints are independent clients.
+        from contextlib import ExitStack
+        context = self.local_tls_server()
+        listener = self.enterContext(socket.socket())
+        udp = self.enterContext(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        for sock in (listener, udp):
+            sock.bind(("127.0.0.1", 0))
+            sock.settimeout(5)
+        listener.listen()
+        stop = threading.Event()
+        errors = []
+
+        def relay():
+            try:
+                with ExitStack() as stack:
+                    key = secrets.token_hex(32)
+                    addresses = []
+                    for uid in (7, 8):
+                        conn = stack.enter_context(listener.accept()[0])
+                        control = stack.enter_context(context.wrap_socket(conn, server_side=True))
+                        control.sendall(f"teamtalk userid={uid} usertimeout=60\r\n".encode())
+                        hello, addr = udp.recvfrom(256)
+                        addresses.append(addr)
+                        udp.sendto(hello[:1] + bytes(3) + hello[4:], addr)
+                        control.sendall(b"addchannel chanid=1 audiocodec=[3,48000,1,2048,10,1,0,32000,1,0,1920,1]\r\n"
+                                        + f'joined chanid=1 cryptkey="{key}"\r\n'.encode())
+                    for _ in range(12):
+                        packet, addr = udp.recvfrom(2048)
+                        self.assertEqual(packet[0], 4)
+                        udp.sendto(packet, addresses[1 - addresses.index(addr)])
+                    stop.wait(5)
+            except Exception as exc:
+                errors.append(exc)
+
+        worker = threading.Thread(target=relay, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 6)
+        self.addCleanup(stop.set)
+        peers = [self.enterContext(IndependentSession(DLL)) for _ in range(2)]
+        for peer in peers:
+            peer.connect("127.0.0.1", listener.getsockname()[1], encrypted=True,
+                         ca_pem=(self.temp / "temp.crt").read_text())
+            peer.open_voice(udp.getsockname()[1])
+            self.wait(peer, "joined")
+        for i in range(12):
+            sender, receiver = peers[i%2], peers[1-i%2]
+            sender.send_voice([int(7000 * math.sin(j / (12+i%2))) for j in range(1920)])
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                frame = receiver.receive_voice()
+                if frame or errors:
+                    break
+                time.sleep(.005)
+            if errors:
+                raise errors[0]
+            self.assertIsNotNone(frame)
+            self.assertEqual(frame["user_id"], sender.user_id)
+            self.assertEqual(len(frame["pcm"]), 1920)
+            self.assertGreater(max(frame["pcm"]), 1000)
 
     def test_tls_channel_key_and_encrypted_udp(self):
         # A synthetic TLS/UDP peer, independent of the installed Standard server.
