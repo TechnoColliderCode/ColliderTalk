@@ -152,10 +152,9 @@ class TTClient:
         with self._lock:
             try:
                 data = (line + '\r\n').encode('utf-8')
-                if self._ssl_sock:
-                    self._ssl_sock.sendall(data)
-                else:
-                    self.sock.sendall(data)
+                transport = self._ssl_sock if self.encrypted else self.sock
+                if transport is not None:
+                    transport.sendall(data)
             except Exception:
                 self._handle_disconnect()
 
@@ -169,22 +168,14 @@ class TTClient:
         self._emit('_connecting_', {'name': self.name})
         try:
             self.sock = socket.create_connection((self.host, self.port), timeout=10)
-            self.sock.settimeout(None)
-
-            # Try plaintext welcome first (non-SSL servers respond immediately)
             self.sock.settimeout(7)
-            try:
-                welcome = self._read_line(self.sock)
-            except socket.timeout:
-                # No plaintext response - assume SSL/TLS server
-                self.sock.settimeout(None)
+            if self.encrypted:
+                # Never consume a cleartext greeting on an encrypted profile.
                 ctx = ssl.create_default_context()
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
                 self._ssl_sock = ctx.wrap_socket(self.sock, server_hostname=self.host)
-                self._ssl_sock.settimeout(7)
-                welcome = self._read_line(self._ssl_sock)
-            self.sock.settimeout(None)
+            transport = self._ssl_sock if self.encrypted else self.sock
+            welcome = self._read_line(transport)
+            transport.settimeout(None)
 
             if not welcome:
                 raise ConnectionError('No welcome line received')
@@ -327,7 +318,7 @@ class TTClient:
 
     def _watcher(self):
         '''Background thread: read lines from server and dispatch events.'''
-        sock = self._ssl_sock or self.sock
+        sock = self._ssl_sock if self.encrypted else self.sock
         while self._running and sock:
             try:
                 line = self._read_line(sock)

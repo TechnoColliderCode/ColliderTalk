@@ -534,7 +534,7 @@ class Interop(unittest.TestCase):
         self.assertIs(window.stack.currentWidget(), window.home_page)
         self.assertNotIn("TeamTalk5", sys.modules)
 
-    def test_reject_untrusted_tls(self):
+    def local_tls_server(self):
         openssl = shutil.which("openssl") or Path(os.getenv("ProgramFiles", "C:/Program Files")) / "Git/usr/bin/openssl.exe"
         if not Path(openssl).is_file():
             self.skipTest("OpenSSL required for temporary TLS certificate")
@@ -545,6 +545,59 @@ class Interop(unittest.TestCase):
                        stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(self.temp / "temp.crt", self.temp / "temp.key")
+        return context
+
+    def test_monitor_tls(self):
+        from monitor_client import TTClient
+        context = self.local_tls_server()
+        for trusted, correct_name in ((False, True), (True, False), (True, True)):
+            with self.subTest(trusted=trusted, correct_name=correct_name):
+                listener = self.enterContext(socket.socket())
+                listener.bind(("127.0.0.1", 0))
+                listener.listen(1)
+                listener.settimeout(4)
+                frames = []
+
+                def serve():
+                    with listener.accept()[0] as sock:
+                        sock.settimeout(3)
+                        try:
+                            with context.wrap_socket(sock, server_side=True) as stream:
+                                stream.sendall(b"teamtalk userid=123 usertimeout=60\r\n")
+                                frames.append(stream.recv(100))
+                        except (ssl.SSLError, ConnectionError):
+                            pass
+
+                thread = threading.Thread(target=serve, daemon=True)
+                thread.start()
+                # Only trust the ephemeral test certificate in this SSLContext.
+                client_ctx = ssl.create_default_context(cafile=str(self.temp / "temp.crt") if trusted else None)
+                host = "127.0.0.1" if correct_name else "wrong.invalid"
+                client = TTClient(dict(host=host, port=listener.getsockname()[1], encrypted=True))
+                raw = socket.create_connection(listener.getsockname())
+                with patch("monitor_client.ssl.create_default_context", return_value=client_ctx), \
+                        patch("monitor_client.socket.create_connection", return_value=raw):
+                    client.connect()
+                if trusted and correct_name:
+                    self.assertEqual(client.state, client.STATE_CONNECTED)
+                    client.disconnect()
+                else:
+                    self.assertEqual(client.state, client.STATE_DISCONNECTED)
+                    self.assertIsNone(client.sock)
+                thread.join(4)
+                self.assertFalse(thread.is_alive())
+                if not (trusted and correct_name):
+                    self.assertFalse(frames)
+
+    def test_encrypted_monitor_refuses_plaintext(self):
+        from monitor_client import TTClient
+        client = TTClient(dict(host="127.0.0.1", port=self.port, encrypted=True))
+        client.connect()
+        self.assertEqual(client.state, client.STATE_DISCONNECTED)
+        self.assertIsNone(client.sock)
+
+    def test_reject_untrusted_tls(self):
+        context = self.local_tls_server()
         listener = self.enterContext(socket.socket())
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
