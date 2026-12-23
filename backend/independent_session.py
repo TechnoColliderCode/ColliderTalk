@@ -106,8 +106,18 @@ class IndependentSession:
         """Send one channel-sized block of 48 kHz mono PCM16."""
         self._request(op="send_voice", pcm=samples)
 
-    def receive_voice(self):
+    def send_media_audio(self, samples):
+        self._request(op="send_voice", pcm=samples, media=True)
+
+    def send_media(self, kind, timestamp, body):
+        self._request(op="send_media", kind=kind, timestamp=timestamp, body=list(body))
+
+    def receive_packet(self):
         return self._request(op="receive_voice")
+
+    def receive_voice(self):
+        packet = self.receive_packet()
+        return None if packet and ("kind" in packet or packet.get("media")) else packet
 
     def command(self, name, /, **fields):
         self._command_id += 1

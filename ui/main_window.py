@@ -1031,9 +1031,6 @@ class MainWindow(QMainWindow):
                                    application_wide=(action == "focus_channels"))
 
     def _toggle_streaming_shortcut(self):
-        if self.independent:
-            self._announce("Media streaming unavailable in this preview.")
-            return
         if self._server_page is not None and self.stack.currentWidget() == self._server_page and self._server_page.chat_panel.isVisible():
             self._server_page.chat_panel.toggle_media_stream()
 

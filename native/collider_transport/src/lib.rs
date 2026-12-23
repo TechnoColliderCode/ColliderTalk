@@ -353,8 +353,17 @@ impl Connection {
             None
         };
         let voice = self.voice.as_mut().ok_or("voice not open")?;
+        if req["op"] == "send_media" {
+            return voice.media(self.channel, req, key);
+        }
         if req["op"] == "send_voice" {
-            voice.send(self.channel, profile, &req["pcm"], key)
+            voice.send(
+                self.channel,
+                profile,
+                &req["pcm"],
+                req["media"] == true,
+                key,
+            )
         } else {
             voice.receive(self.channel, profile, key)
         }
@@ -377,7 +386,7 @@ impl Session {
                 self.0 = Some(conn);
                 Ok(hello)
             }
-            Some("open_voice" | "send_voice" | "receive_voice") => {
+            Some("open_voice" | "send_voice" | "receive_voice" | "send_media") => {
                 self.0.as_mut().ok_or("not connected")?.audio(&req)
             }
             Some("transfer") => {

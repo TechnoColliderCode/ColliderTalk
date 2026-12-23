@@ -3,3 +3,4 @@ numpy
 imageio-ffmpeg
 yt-dlp
 Pillow
+av==19.1.0

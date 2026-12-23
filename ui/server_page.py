@@ -184,10 +184,8 @@ class ServerPage(QWidget):
         layout.addWidget(self._splitter, 1)
         self.voice_grid.refresh()
         if getattr(main_window, "independent", False):
-            for widget in (self.control_bar.camera_btn, self.control_bar.share_btn,
-                           self.chat_panel.stream_btn, self.chat_panel.stop_stream_btn):
-                widget.setEnabled(False)
-                widget.setAccessibleDescription("Unavailable in the independent preview")
+            self.control_bar.share_btn.setEnabled(False)
+            self.control_bar.share_btn.setAccessibleDescription("Unavailable in the independent preview")
 
         self.server_management_page = None
         self._dm_windows = {}
@@ -902,6 +900,8 @@ class ServerPage(QWidget):
         client = self.main_window.client
         if client and getattr(self.main_window, "independent", False):
             pref = self.user_audio_pref(user)
+            if "muted_media" in pref:
+                client.set_user_muted(uid, pref["muted_media"], stream="media")
             if "muted_voice" in pref:
                 client.set_user_muted(uid, pref["muted_voice"])
         if not disabled:

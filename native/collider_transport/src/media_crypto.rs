@@ -23,7 +23,9 @@ pub fn parse(value: serde_json::Value) -> Option<Key> {
 }
 
 pub fn wrap(packet: &[u8], key: &Key) -> Result<Vec<u8>> {
-    if !(9..=1500).contains(&packet.len()) || packet[0] != 3 {
+    if !(9..=1500).contains(&packet.len())
+        || !matches!(packet[0], 3 | 5 | 7 | 9 | 11 | 13 | 15 | 17)
+    {
         return Err("invalid media packet");
     }
     let mut body = Zeroizing::new(packet[8..].to_vec());
@@ -32,7 +34,7 @@ pub fn wrap(packet: &[u8], key: &Key) -> Result<Vec<u8>> {
     let encrypted = cbc::Encryptor::<Aes256>::new((&**key).into(), &Default::default())
         .encrypt_padded_vec_mut::<Pkcs7>(&body);
     let mut out = packet[..8].to_vec();
-    out[0] = 4;
+    out[0] += 1;
     out.extend((0x1000 | encrypted.len() as u16).to_le_bytes());
     out.extend(encrypted);
     Ok(out)
@@ -40,7 +42,7 @@ pub fn wrap(packet: &[u8], key: &Key) -> Result<Vec<u8>> {
 
 pub fn unwrap(packet: &[u8], key: &Key) -> Option<Vec<u8>> {
     if !(26..=1536).contains(&packet.len())
-        || packet[0] != 4
+        || !matches!(packet[0], 4 | 6 | 8 | 10 | 12 | 14 | 16 | 18)
         || u16::from_le_bytes([packet[8], packet[9]]) != (0x1000 | (packet.len() - 10) as u16)
     {
         return None;
@@ -55,7 +57,7 @@ pub fn unwrap(packet: &[u8], key: &Key) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = packet[..8].to_vec();
-    out[0] = 3;
+    out[0] -= 1;
     out.extend(payload);
     Some(out)
 }

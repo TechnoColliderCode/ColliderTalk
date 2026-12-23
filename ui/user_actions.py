@@ -99,7 +99,6 @@ class UserActions:
 
         media_action = mute_menu.addAction(tr(s, "Mute Media File"))
         media_action.setCheckable(True)
-        media_action.setEnabled(not self.independent)
         media_action.setChecked(self._stream_muted("media"))
         media_action.triggered.connect(lambda: self._set_stream_mute("media"))
 
@@ -253,8 +252,6 @@ class UserActions:
         sections = {}
         for key, title_key in (("voice", "Voice Volume Settings"),
                                ("media", "Media File Volume Settings")):
-            if self.independent and key == "media":
-                continue
             group = QGroupBox(tr(s, title_key), dlg)
             group.setStyleSheet(
                 f"QGroupBox {{ color: {ACCENT}; font-weight: bold; }}"

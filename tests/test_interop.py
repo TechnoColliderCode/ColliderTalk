@@ -723,6 +723,94 @@ class Interop(unittest.TestCase):
         device.assert_not_called()
         window.navigate_home()
 
+    def test_synthetic_camera_and_media_file(self):
+        from ui.main_window import MainWindow
+        from store import ServerEntry
+        from independent_video import Encoder, Decoder
+        from independent_audio import Audio
+        import numpy as np
+        import wave
+        self.enterContext(patch("ui.speech.speak"))
+        self.enterContext(patch("sounds.play_event"))
+        self.enterContext(patch("independent_client.sound_devices", return_value=([], 0, 0)))
+        self.enterContext(patch.object(Audio, "play"))
+        self.enterContext(patch("monitor.MonitorService.start_service"))
+        peer = self.login("Synthetic")
+        window = MainWindow(independent=True)
+        self.addCleanup(window.close)
+        window.show()
+        window.connect_to_server(ServerEntry(name="Test", host="127.0.0.1", tcp_port=self.port,
+            udp_port=self.port, username="tester", password=self.password))
+        client, grid = window.client, window.server_page.voice_grid
+
+        def until(check):
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                if check():
+                    return
+                QTest.qWait(15)
+            self.fail(f"Timed out waiting for {check.__name__}")
+
+        until(lambda: len(grid._tiles) == 2)
+        grid._tiles[1].setFocus()
+        frame = np.zeros((240, 320, 4), dtype=np.uint8)
+        frame[10:65, 20:100] = np.random.default_rng(45).integers(0, 255, (55, 80, 4), dtype=np.uint8)
+        fragments = list(Encoder(2).encode(frame))
+        self.assertGreater(len(fragments), 1)
+        for packet in reversed(fragments):
+            peer.send_media(5, 100, packet)
+        until(lambda: client.acquire_user_video_frame(peer.user_id))
+        self.assertEqual(client.acquire_user_video_frame(peer.user_id)["width"], 320)
+        self.assertTrue(grid._tiles[1]._camera_on)
+        self.assertIs(self.app.focusWidget(), grid._tiles[1])
+        client.media.camera = Mock()
+        client.media.video(frame, Encoder(3), 5, client.media.camera, client.my_channel_id)
+        decoder = Decoder()
+        received = []
+        def video_received():
+            packet = peer.receive_packet()
+            if packet and packet.get("kind") == 5:
+                image = decoder.feed(packet["body"])
+                if image:
+                    received.append(image["width"])
+            return received
+        until(video_received)
+        self.assertEqual(received, [320])
+        client.stop_camera()
+        pcm = [int(6000 * math.sin(i/12)) for i in range(1920)]
+        peer.send_media_audio(pcm)
+        until(lambda: -peer.user_id in client.audio.mixer.frames)
+        self.assertNotIn(peer.user_id, client._talking)
+        client.set_user_muted(peer.user_id, True, "media")
+        self.assertNotIn(-peer.user_id, client.audio.mixer.frames)
+        self.assertNotIn(peer.user_id, client.audio.mixer.muted)
+        path = self.temp / "tone.wav"
+        with wave.open(str(path), "wb") as file:
+            file.setparams((1, 2, 48000, 0, "NONE", ""))
+            file.writeframes(np.array(pcm * 16, dtype="<i2").tobytes())
+        self.assertTrue(client.start_media_stream(str(path)))
+        def audio_received():
+            packet = peer.receive_packet()
+            return bool(packet and packet.get("media") and max(packet["pcm"]) > 500)
+        until(audio_received)
+        self.assertFalse(client.audio.enabled)
+        until(lambda: not client.current_media_stream())
+        import imageio_ffmpeg
+        movie = self.temp / "generated.mp4"
+        subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "lavfi", "-i",
+                        "color=c=red:s=160x120:r=10:d=1", "-c:v", "mpeg4", str(movie)],
+                       check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertTrue(client.start_media_stream(str(movie)))
+        movie_decoder = Decoder()
+        def got_movie():
+            packet = peer.receive_packet()
+            return packet and packet.get("kind") == 9 and movie_decoder.feed(packet["body"])
+        until(got_movie)
+        self.assertTrue(client.stop_media_stream())
+        self.assertFalse(client.current_media_stream())
+        until(lambda: not grid._tiles[1]._camera_on)
+        self.assertIs(self.app.focusWidget(), grid._tiles[1])
+
     def test_window_connect_chat_and_leave(self):
         from ui.main_window import MainWindow
         from store import ServerEntry

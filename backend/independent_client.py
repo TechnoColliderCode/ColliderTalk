@@ -12,6 +12,7 @@ import time
 from PySide6.QtCore import QTimer
 
 from independent_audio import Audio, sound_devices
+from independent_media import Media
 from independent_session import IndependentSession, TransportError, SERVER_FIELDS
 
 DEFAULT_OPUS = "[3,48000,1,2048,10,1,0,32000,1,0,1920,1]"
@@ -53,6 +54,7 @@ class IndependentClient:
         self._voice_error = ""
         self._thread = None
         self.audio = Audio(self._transmit, self.notice, self._mute)
+        self.media = Media(self)
         self.timer = QTimer(self.audio)
         self.timer.setInterval(10)
         self.timer.timeout.connect(self._deliver)
@@ -81,6 +83,7 @@ class IndependentClient:
 
     def stop(self):
         self.closed.set()
+        self.media.reset()
         self.timer.stop()
         self.audio.mic(False)
         self.audio.joined(False)
@@ -183,8 +186,9 @@ class IndependentClient:
                         channel, pcm = self.outgoing.popleft()
                         if channel == session.channel_id:
                             session.send_voice(pcm)
-                    for _ in range(12):
-                        packet = session.receive_voice()
+                    self.media.flush(session)
+                    for _ in range(64):
+                        packet = session.receive_packet()
                         if not packet:
                             break
                         self.incoming.append((session.channel_id, time.monotonic(), packet))
@@ -290,11 +294,23 @@ class IndependentClient:
         if self.closed.is_set():
             return
         now = time.monotonic()
+        self.media.expire(now)
         while self.incoming:
             cid, received, packet = self.incoming.popleft()
             uid = packet["user_id"]
             if (not self.audio.active or cid != self.my_channel_id or now - received > 0.25
                     or self._users.get(uid, {}).get("channel_id") != cid):
+                continue
+            if "kind" in packet or packet.get("media"):
+                if not self.window:
+                    continue
+                mask = self.window.server_page.user_subscriptions(self._users[uid])
+                if not mask & (32 if packet.get("kind") == 5 else 256):
+                    continue
+                if "kind" in packet:
+                    self.media.receive(packet, now)
+                elif not self.audio.deaf:
+                    self.audio.mixer.push(dict(packet, user_id=-uid))
                 continue
             if not self.audio.deaf:
                 self.audio.mixer.push(packet)
@@ -334,6 +350,12 @@ class IndependentClient:
                 elif rows:
                     self._server_stats = rows[0]
             return
+        elif name == "media_end":
+            token, failed = data
+            if self.media.player is token:
+                self.media.stop_file()
+                self.notice("Unable to stream that file." if failed else "Media stream finished.")
+            return
         elif name == "properties":
             self._server = data
             return
@@ -344,6 +366,10 @@ class IndependentClient:
             self._channels = {c["channel_id"]: c for c in data}
             details = self.channel_details(self.my_channel_id)
             flags = details.get("channel_type", 0)
+            if self.media.camera and not self.media.allowed(8192, 2):
+                self.media.stop_camera()
+            if self.media.player and not (self.media.allowed(65536, 12) or self.media.allowed(131072, 12)):
+                self.media.stop_file()
             if flags & 32 and self.audio.recording:
                 self.window.server_page.control_bar.force_stop_recording()
                 self.stop_recording()
@@ -370,6 +396,15 @@ class IndependentClient:
             return
         elif name in ("loggedin", "adduser", "updateuser", "loggedout", "removeuser"):
             uid = data["user_id"]
+            if name in ("loggedout", "removeuser"):
+                self.media.forget(uid)
+                mix = self.audio.mixer
+                mix.frames.pop(-uid, None)
+                mix.sequence.pop(-uid, None)
+                if name == "loggedout":
+                    mix.muted.discard(-uid)
+                    mix.levels.pop(-uid, None)
+                    mix.stereo.pop(-uid, None)
             if name == "loggedout":
                 self._users.pop(uid, None)
                 self._avatars.pop(uid, None)
@@ -431,7 +466,10 @@ class IndependentClient:
             return None
         mix = self.audio.mixer
         left, right = mix.stereo.get(user_id, (True, True))
-        return dict(user, is_talking=user_id in self._talking, is_muted=user_id in mix.muted,
+        media_left, media_right = mix.stereo.get(-user_id, (True, True))
+        return dict(user, is_camera_on=user_id in self.media.frames,
+                    volume_media=int(mix.levels.get(-user_id, 1.0)*1000),
+                    stereo_media_left=media_left, stereo_media_right=media_right, is_talking=user_id in self._talking, is_muted=user_id in mix.muted,
                     volume_voice=int(mix.levels.get(user_id, 1.0)*1000),
                     stereo_voice_left=left, stereo_voice_right=right)
 
@@ -470,6 +508,7 @@ class IndependentClient:
         self.window.server_page.control_bar.set_mic_state(False)
 
     def _reset_audio(self, samples):
+        self.media.reset()
         self._mute()
         self._talking.clear()
         self.audio.joined(bool(samples), samples)
@@ -539,19 +578,25 @@ class IndependentClient:
         return True
 
     def set_user_volume(self, user_id, volume_float, stream="voice"):
-        if stream != "voice":
+        if stream == "media":
+            user_id = -user_id
+        elif stream != "voice":
             return False
         self.audio.mixer.levels[user_id] = min(32.0, max(0.0, float(volume_float)))
         return True
 
     def set_user_stereo(self, user_id, stream="voice", mute_left=False, mute_right=False):
-        if stream != "voice":
+        if stream == "media":
+            user_id = -user_id
+        elif stream != "voice":
             return False
         self.audio.mixer.stereo[user_id] = (not mute_left, not mute_right)
         return True
 
     def set_user_muted(self, user_id, muted, stream="voice"):
-        if stream != "voice":
+        if stream == "media":
+            user_id = -user_id
+        elif stream != "voice":
             return False
         mix = self.audio.mixer
         if muted:
@@ -588,6 +633,27 @@ class IndependentClient:
         self.apply_audio_settings(store)
         return self.audio.configure(store.get("input_device", input_device_id),
                                     store.get("output_device", output_device_id))
+
+    def get_video_capture_devices(self):
+        return self.media.devices()
+
+    def start_camera(self, device):
+        return self.media.start_camera(device)
+
+    def stop_camera(self):
+        self.media.stop_camera()
+
+    def acquire_user_video_frame(self, uid):
+        return self.media.frames.get(uid, (0, None))[1]
+
+    def start_media_stream(self, path):
+        return self.media.start_file(path)
+
+    def stop_media_stream(self):
+        return self.media.stop_file()
+
+    def current_media_stream(self):
+        return self.media.path if self.media.player else None
 
     def start_recording(self, path):
         details = self.channel_details(self.my_channel_id)

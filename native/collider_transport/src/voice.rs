@@ -163,8 +163,8 @@ pub struct Voice {
     socket: UdpSocket,
     uid: u16,
     clock: Instant,
-    sequence: u16,
-    encoder: Option<(Profile, VoiceEncoder)>,
+    sequence: [u16; 2],
+    encoder: [Option<(Profile, VoiceEncoder)>; 2],
     decoders: HashMap<u16, StreamDecoder>,
 }
 
@@ -209,19 +209,20 @@ impl Voice {
             socket,
             uid,
             clock: Instant::now(),
-            sequence: 0,
-            encoder: None,
+            sequence: [0; 2],
+            encoder: [None, None],
             decoders: HashMap::new(),
         })
     }
 
     pub fn forget_user(&mut self, uid: u16) {
         self.decoders.remove(&uid);
+        self.decoders.remove(&(uid | 4096));
     }
 
     pub fn reset(&mut self) {
         self.decoders.clear();
-        self.encoder = None;
+        self.encoder = [None, None];
     }
 
     pub fn send(
@@ -229,6 +230,7 @@ impl Voice {
         channel: u16,
         profile: Profile,
         samples: &Value,
+        media: bool,
         key: Option<&media_crypto::Key>,
     ) -> Result<Value> {
         let pcm = samples
@@ -246,17 +248,18 @@ impl Voice {
             input = input.into_iter().flat_map(|x| [x, x]).collect();
         }
         let mut compressed = [0; 1200];
-        if self.encoder.as_ref().map(|e| e.0) != Some(profile) {
-            self.encoder = Some((profile, profile.encoder()?));
+        let slot = usize::from(media);
+        let encoder = &mut self.encoder[slot];
+        if encoder.as_ref().map(|e| e.0) != Some(profile) {
+            *encoder = Some((profile, profile.encoder()?));
         }
-        let size = self
-            .encoder
+        let size = encoder
             .as_mut()
             .ok_or("encoder unavailable")?
             .1
             .encode(&input, &mut compressed)?;
         let mut packet = header(
-            3,
+            if media { 7 } else { 3 },
             self.uid,
             channel,
             self.clock.elapsed().as_millis() as u32,
@@ -264,12 +267,45 @@ impl Voice {
         packet.extend((0x4000 | size as u16).to_le_bytes());
         packet.extend_from_slice(&compressed[..size]);
         packet.extend([3, 16, 1]);
-        packet.extend(self.sequence.to_le_bytes());
+        packet.extend(self.sequence[slot].to_le_bytes());
         if let Some(key) = key {
             packet = media_crypto::wrap(&packet, key)?;
         }
         self.socket.send(&packet).map_err(|_| "voice send failed")?;
-        self.sequence = self.sequence.wrapping_add(1);
+        self.sequence[slot] = self.sequence[slot].wrapping_add(1);
+        Ok(Value::Null)
+    }
+
+    pub fn media(
+        &mut self,
+        channel: u16,
+        req: &Value,
+        key: Option<&media_crypto::Key>,
+    ) -> Result<Value> {
+        let kind = req["kind"]
+            .as_u64()
+            .filter(|n| matches!(n, 5 | 9 | 11 | 13 | 15 | 17))
+            .ok_or("unsupported media kind")? as u8;
+        let timestamp = req["timestamp"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or("invalid timestamp")?;
+        let fields = req["body"]
+            .as_array()
+            .filter(|b| (3..=1250).contains(&b.len()))
+            .ok_or("invalid packet size")?;
+        let mut packet = header(kind, self.uid, channel, timestamp);
+        for byte in fields {
+            packet.push(
+                byte.as_u64()
+                    .and_then(|n| u8::try_from(n).ok())
+                    .ok_or("invalid media field")?,
+            );
+        }
+        if let Some(key) = key {
+            packet = media_crypto::wrap(&packet, key)?;
+        }
+        self.socket.send(&packet).map_err(|_| "media send failed")?;
         Ok(Value::Null)
     }
 
@@ -296,12 +332,21 @@ impl Voice {
             &packet[..n]
         };
         let n = packet.len();
-        if n < 16 || packet[0] != 3 {
+        if n < 11 {
             return Ok(Value::Null);
         }
         let route = u32::from_le_bytes(packet[0..4].try_into().unwrap());
         let uid = ((route >> 8) & 4095) as u16;
         if route >> 20 != u32::from(channel) || uid == 0 {
+            return Ok(Value::Null);
+        }
+        if matches!(packet[0], 5 | 9 | 11 | 13 | 15 | 17) {
+            let time = u32::from_le_bytes(packet[4..8].try_into().unwrap());
+            return Ok(
+                json!({"user_id":uid,"kind":packet[0],"timestamp":time,"body":&packet[8..]}),
+            );
+        }
+        if n < 16 || !matches!(packet[0], 3 | 7) {
             return Ok(Value::Null);
         }
         let field = u16::from_le_bytes([packet[8], packet[9]]);
@@ -311,9 +356,10 @@ impl Voice {
         }
         let stream = packet[n - 3];
         let sequence = u16::from_le_bytes([packet[n - 2], packet[n - 1]]);
-        if self.decoders.get(&uid).map(|v| v.stream) != Some(stream) {
+        let id = if packet[0] == 7 { uid | 4096 } else { uid };
+        if self.decoders.get(&id).map(|v| v.stream) != Some(stream) {
             self.decoders.insert(
-                uid,
+                id,
                 StreamDecoder {
                     stream,
                     last: None,
@@ -321,7 +367,7 @@ impl Voice {
                 },
             );
         }
-        let state = self.decoders.get_mut(&uid).unwrap();
+        let state = self.decoders.get_mut(&id).unwrap();
         // Late or duplicate packets must not advance the stateful decoder.
         if let Some((last, received)) = state.last {
             let delta = sequence.wrapping_sub(last);
@@ -343,7 +389,9 @@ impl Voice {
         }
         state.last = Some((sequence, Instant::now()));
         let count = pcm.len();
-        Ok(json!({"user_id":uid,"stream":stream,"sequence":sequence,"pcm":&pcm[..count]}))
+        Ok(
+            json!({"user_id":uid,"media":packet[0] == 7,"stream":stream,"sequence":sequence,"pcm":&pcm[..count]}),
+        )
     }
 }
 
