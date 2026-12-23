@@ -741,6 +741,9 @@ class MainWindow(QMainWindow):
             uid = int(user.get("user_id", 0) or 0)
             joined_channel_id = int(user.get("channel_id", 0) or 0)
             self._user_status_modes[uid] = user.get("status_mode", 0)
+            if self.independent and uid not in self._seen_server_users:
+                self._seen_server_users.add(uid)
+                self.server_page.apply_user_subscriptions(user)
             self.server_page.on_user_channel_join(user)
             try:
                 if uid != self.server_page.my_user_id:
@@ -771,8 +774,10 @@ class MainWindow(QMainWindow):
         elif name == "user_state_change":
             self.server_page.on_user_talking(event.get("user", {}))
         elif name == "text_message":
-            self.server_page.on_text_message(event.get("message", {}))
             msg = event.get("message", {})
+            if self.independent and not self.server_page.accepts_message(msg):
+                return
+            self.server_page.on_text_message(msg)
             is_me = msg.get("from_user_id", 0) == self.server_page.my_user_id
             msg_type = msg.get("msg_type", 0)
             if is_me and self.settings_store.sound_event("message_self"):
@@ -847,8 +852,9 @@ class MainWindow(QMainWindow):
         elif name == "admin_confirmed":
             self._log_event(event["message"], "sys")
             self._announce(event["message"])
-            if event["refresh"]:
-                self.server_page.refresh_server_management()
+            dialog = self.server_page.server_management_page
+            if event["refresh"] and dialog and dialog.isVisible():
+                dialog.refresh_confirmed(event["refresh"])
         elif name == "transport_notice":
             text = event["message"]
             self._log_event(text, "error")

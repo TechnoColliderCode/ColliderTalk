@@ -34,6 +34,7 @@ class ServerPage(QWidget):
         self.my_user_id = 0
         self.is_admin = False
         self._account_is_admin = False
+        self._can_broadcast = False
         self.user_type = 1
         self.selected_for_move = []
         self.setAccessibleName(tr(self.main_window.settings_store, "Server Page"))
@@ -206,6 +207,7 @@ class ServerPage(QWidget):
         self.users = []
         self.selected_for_move = []
         self._account_is_admin = False
+        self._can_broadcast = False
         self._set_admin_status(False)
         if self.server_management_page:
             self.server_management_page.close()
@@ -244,6 +246,9 @@ class ServerPage(QWidget):
         # The user record can arrive before the server fills in the user type.
         # Also check the logged-in account so admins always get Server Settings.
         self._detect_account_admin()
+        if getattr(self.main_window, "independent", False):
+            for user in client.server_users():
+                self.apply_user_subscriptions(user)
         server_name = "Server"
         try:
             props = client.get_server_properties()
@@ -849,6 +854,22 @@ class ServerPage(QWidget):
                 client.unsubscribe_user(uid, bit)
         return mask
 
+    def accepts_message(self, msg):
+        # A message may already be queued while unsubscribe is in flight.
+        from teamtalk_values import SUBSCRIBE_USER_MSG, SUBSCRIBE_CHANNEL_MSG, SUBSCRIBE_BROADCAST_MSG
+        uid = msg.get("from_user_id")
+        if uid == self.my_user_id:
+            return True
+        user = self.main_window.client.get_user(uid)
+        bit = {1: SUBSCRIBE_USER_MSG, 2: SUBSCRIBE_CHANNEL_MSG, 3: SUBSCRIBE_BROADCAST_MSG}.get(msg.get("msg_type"))
+        if user and bit and not (self.user_subscriptions(user) & bit):
+            if bit == SUBSCRIBE_USER_MSG:
+                self._dm_parts.pop(uid, None)
+            else:
+                self.chat_panel._pending_messages.pop((msg["msg_type"], uid, self.chat_panel._history_key()), None)
+            return False
+        return True
+
     def apply_user_subscriptions(self, user):
         """Apply stored subscriptions when a user logs in."""
         uid = int(user.get("user_id", 0) or 0)
@@ -857,9 +878,13 @@ class ServerPage(QWidget):
         from teamtalk_values import SUBSCRIBE_ALL
         mask = self.user_subscriptions(user)
         disabled = SUBSCRIBE_ALL & ~mask
+        client = self.main_window.client
+        if client and getattr(self.main_window, "independent", False):
+            pref = self.user_audio_pref(user)
+            if "muted_voice" in pref:
+                client.set_user_muted(uid, pref["muted_voice"])
         if not disabled:
             return
-        client = self.main_window.client
         if client:
             client.unsubscribe_user(uid, disabled)
 
@@ -910,6 +935,9 @@ class ServerPage(QWidget):
             info = client.my_account_info()
         except Exception:
             info = None
+        if info and getattr(self.main_window, "independent", False):
+            self._can_broadcast = bool(info.get("user_rights", 0) & 0x10)
+            self.chat_panel.set_global_send_enabled(self.is_admin or self._can_broadcast)
         if info and int(info.get("user_type", 0) or 0) >= 2:
             self._account_is_admin = True
             self.user_type = max(int(self.user_type or 0), 2)
@@ -922,7 +950,7 @@ class ServerPage(QWidget):
             self.admin_badge.setText(tr(self.main_window.settings_store, "Admin"))
         self.manage_btn.setVisible(self.is_admin)
         try:
-            self.chat_panel.set_global_send_enabled(self.is_admin)
+            self.chat_panel.set_global_send_enabled(self.is_admin or self._can_broadcast)
         except Exception:
             pass
 

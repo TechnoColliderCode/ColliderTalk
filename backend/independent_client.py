@@ -177,8 +177,9 @@ class IndependentClient:
                 action = confirmations.pop(data.get("command_id", int(data.get("id", -1))), None)
                 if action and event == "ok":
                     text, label, command = action
-                    self.events.put(("admin_confirmed", dict(message=f"{text} {label}".strip(),
-                                     refresh=command in ("newaccount", "delaccount", "ban", "unban"))))
+                    section = {"newaccount": "accounts", "delaccount": "accounts",
+                               "ban": "bans", "unban": "bans"}.get(command)
+                    self.events.put(("admin_confirmed", dict(message=f"{text} {label}".strip(), refresh=section)))
             if event == "accepted":
                 accepted = True
             if event == "error":
@@ -578,6 +579,10 @@ class IndependentClient:
 
     def create_channel(self, name, parent_id=0, topic="", password="", max_users=0, permanent=False):
         import json
+        if not parent_id:
+            parent_id = next((cid for cid, room in self._channels.items() if not room["parent_id"]), 0)
+            if not parent_id:
+                raise ValueError("Waiting for the server's root channel.")
         return self._command("makechannel", name=name, parentid=parent_id, topic=topic,
                              password=password, maxusers=max_users or 100, type=int(permanent),
                              audiocodec=json.loads(DEFAULT_OPUS))

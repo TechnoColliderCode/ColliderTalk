@@ -30,6 +30,7 @@ class ServerSettingsDialog(QDialog):
         super().__init__(server_page)
         _dbg("dialog opened")
         self.server_page = server_page
+        self.independent = getattr(server_page.main_window, 'independent', False)
         s = self.server_page.main_window.settings_store
         self.setWindowTitle(tr(s, "Server Settings"))
         self.setAccessibleDescription(tr(s, "Server Settings Description"))
@@ -380,6 +381,13 @@ class ServerSettingsDialog(QDialog):
             pass
         self._refresh_accounts()
 
+    def refresh_confirmed(self, section):
+        # Avoid overwriting unsaved server properties or disturbing another tab.
+        if section == "accounts" and self.content.currentWidget() == self.user_accounts_page:
+            self._refresh_accounts()
+        elif section == "bans" and self.content.currentWidget() == self.banned_users_page:
+            self._refresh_bans()
+
     def _refresh_accounts(self):
         client = self.server_page.main_window.client
         self._request_and_fill(client.begin_list_user_accounts,
@@ -416,7 +424,9 @@ class ServerSettingsDialog(QDialog):
             self.bans_table.blockSignals(True)
             self.bans_table.setRowCount(len(bans))
             for i, ban in enumerate(bans):
-                self.bans_table.setItem(i, 0, QTableWidgetItem(ban.get("ip_address", "")))
+                address = QTableWidgetItem(ban.get("ip_address", ""))
+                address.setData(Qt.ItemDataRole.UserRole, dict(ban))
+                self.bans_table.setItem(i, 0, address)
                 self.bans_table.setItem(i, 1, QTableWidgetItem(ban.get("username", "")))
                 self.bans_table.setItem(i, 2, QTableWidgetItem(ban.get("nickname", "")))
                 self.bans_table.setItem(i, 3, QTableWidgetItem(ban.get("ban_time", "")))
@@ -510,6 +520,8 @@ class ServerSettingsDialog(QDialog):
         except Exception as e:
             QMessageBox.warning(self, tr(s, "Error"), str(e))
             return
+        if self.independent:
+            return
         announce(tr(s, "Account added."))
         self._refresh_accounts()
 
@@ -530,6 +542,8 @@ class ServerSettingsDialog(QDialog):
             return
         try:
             self.server_page.main_window.client.delete_user_account(username)
+            if self.independent:
+                return
         except Exception as e:
             QMessageBox.warning(self, tr(s, "Error"), str(e))
             return
@@ -544,7 +558,16 @@ class ServerSettingsDialog(QDialog):
             return
         ip = item.text()
         try:
-            self.server_page.main_window.client.doUnBanUser(ip, 0)
+            client = self.server_page.main_window.client
+            if self.independent:
+                ban = item.data(Qt.ItemDataRole.UserRole)
+                if not ban or ban not in client._bans:
+                    announce(tr(s, "Ban list changed. Refresh and select the entry again."))
+                    self._refresh_bans()
+                    return
+                client.unban_banned_entry(ban)
+                return
+            client.doUnBanUser(ip, 0)
         except Exception as e:
             QMessageBox.warning(self, tr(s, "Error"), str(e))
             return

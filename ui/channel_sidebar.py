@@ -796,6 +796,8 @@ class ChannelSidebar(QWidget):
             return
         try:
             self.server_page.main_window.client.doRemoveChannel(int(ch_id))
+            if getattr(self.server_page.main_window, "independent", False):
+                return
             msg = tr(s, "Channel deleted.")
         except Exception as e:
             msg = tr(s, "Could not delete channel.") + f" ({e})"
@@ -828,6 +830,8 @@ class ChannelSidebar(QWidget):
     def _move_selected_here(self, ch_id):
         s = self.server_page.main_window.settings_store
         count = self.server_page.move_selected_users_to(ch_id)
+        if getattr(self.server_page.main_window, "independent", False):
+            return
         msg = tr(s, "Moved {count} user(s).", count=count)
         self.server_page.chat_panel.on_system_message(msg, bold=True)
         announce(msg)
@@ -870,7 +874,7 @@ class ChannelSidebar(QWidget):
                 if not result:
                     QMessageBox.warning(self, tr(s, "New Channel"),
                                         tr(s, "Could not create the channel."))
-                else:
+                elif not getattr(self.server_page.main_window, "independent", False):
                     msg = tr(s, "Channel created.")
                     self.server_page.chat_panel.on_system_message(msg, bold=True)
                     announce(msg)
@@ -879,10 +883,8 @@ class ChannelSidebar(QWidget):
 
     def _create_channel_dialog(self):
         from PySide6.QtWidgets import QComboBox
-        dlg = QInputDialog(self)
-        dlg.setWindowTitle(tr(self.server_page.main_window.settings_store, "Create Channel"))
-        dlg.setLabelText(tr(self.server_page.main_window.settings_store, "Channel name:"))
-        name, ok = dlg.getText()
+        store = self.server_page.main_window.settings_store
+        name, ok = QInputDialog.getText(self, tr(store, "Create Channel"), tr(store, "Channel name:"))
         if not ok or not name.strip():
             return
 
@@ -893,6 +895,8 @@ class ChannelSidebar(QWidget):
         except Exception:
             channels = []
 
+        if getattr(self.server_page.main_window, "independent", False):
+            channels = [c for c in channels if c.get("parent_id")]
         parent_names = [tr(self.server_page.main_window.settings_store, "(Root)")] + [c.get("name", "") for c in channels]
         parent_ids = [0] + [c.get("channel_id", 0) for c in channels]
 

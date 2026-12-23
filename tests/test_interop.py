@@ -450,9 +450,11 @@ class Interop(unittest.TestCase):
         until(lambda: not client.get_user(peer.user_id)["local_subscriptions"] & 16)
         client.subscribe_user(peer.user_id, 16)
         until(lambda: client.get_user(peer.user_id)["local_subscriptions"] & 16)
-        client.create_channel("Breakout", parent_id=peer.channel_id, permanent=True)
+        client.create_channel("Breakout", permanent=True)
         until(lambda: len(client.channels()) == 2)
         cid = next(c["channel_id"] for c in client.channels() if c["name"] == "Breakout")
+        self.assertEqual(client.channel_details(cid)["parent_id"], peer.channel_id)
+        until(lambda: any(e.get("message") == "Channel created Breakout" for e in events))
         client.update_channel(cid, {"name": "Studio", "topic": "Recording", "max_users": 8})
         until(lambda: client.channel_details(cid)["name"] == "Studio")
         client.update_channel(cid, {"password": self.password})
@@ -479,6 +481,63 @@ class Interop(unittest.TestCase):
         until(lambda: not client.get_user(peer.user_id)["channel_id"])
         client.doRemoveChannel(cid)
         until(lambda: len(client.channels()) == 1)
+
+    def test_admin_dialog_and_initial_roster_preferences(self):
+        from ui.main_window import MainWindow
+        from store import ServerEntry
+        from teamtalk_values import SUBSCRIBE_ALL, SUBSCRIBE_USER_MSG
+        from PySide6.QtWidgets import QDialog, QLineEdit, QMessageBox
+        self.enterContext(patch("ui.speech.speak"))
+        self.enterContext(patch("sounds.play_event"))
+        self.enterContext(patch("independent_client.sound_devices", return_value=([], 0, 0)))
+        self.enterContext(patch("monitor.MonitorService.start_service"))
+        device = self.enterContext(patch("independent_audio._device"))
+        peer = self.login("Early arrival")
+        window = MainWindow(independent=True)
+        self.addCleanup(window.close)
+        window.show()
+        key = f"127.0.0.1:{self.port}::tester"
+        for setting, value in (("user_audio", {"muted_voice": True}),
+                               ("user_subscriptions", SUBSCRIBE_ALL ^ SUBSCRIBE_USER_MSG)):
+            self.addCleanup(window.settings_store.set, setting, window.settings_store.get(setting, {}))
+            window.settings_store.set(setting, {key: value})
+        window.connect_to_server(ServerEntry(name="Test", host="127.0.0.1", tcp_port=self.port,
+            udp_port=self.port, username="manager", password=self.password))
+        client, page = window.client, window.server_page
+
+        def until(condition):
+            deadline = time.monotonic() + 5
+            while not condition() and time.monotonic() < deadline:
+                QTest.qWait(15)
+            self.assertTrue(condition())
+
+        until(lambda: client.logged_in and client.my_channel_id)
+        until(lambda: not client.get_user(peer.user_id)["local_subscriptions"] & SUBSCRIBE_USER_MSG)
+        self.assertTrue(client.get_user(peer.user_id)["is_muted"])
+        page._show_server_management()
+        dialog = page.server_management_page
+        table = dialog.accounts_table
+        until(lambda: table.rowCount() == 3)
+
+        def submit(form):
+            username, password = form.findChildren(QLineEdit)
+            username.setText("temporary")
+            password.setText(secrets.token_hex(16))
+            return QDialog.DialogCode.Accepted
+
+        with patch.object(QDialog, "exec", submit), patch.object(window, "_announce") as announce:
+            dialog._add_account()
+            until(lambda: table.rowCount() == 4)
+            announce.assert_any_call("User account created temporary")
+        row = next(i for i in range(4) if table.item(i, 0).text() == "temporary")
+        table.selectRow(row)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
+                patch.object(window, "_announce") as announce:
+            dialog._delete_account()
+            until(lambda: table.rowCount() == 3)
+            announce.assert_any_call("User account removed temporary")
+        device.assert_not_called()
+        window.navigate_home()
 
     def test_no_auto_join_opt_out(self):
         from ui.main_window import MainWindow
@@ -992,6 +1051,39 @@ class Interop(unittest.TestCase):
         for recipient in (a, b):
             msg = self.wait(recipient, "text_message")
             self.assertEqual((3, "marker"), (msg["msg_type"], msg["message"]))
+
+    def test_broadcast_only_account_and_rejected_admin_action(self):
+        from independent_client import IndependentClient
+        admin = self.enterContext(IndependentSession(DLL))
+        admin.connect("127.0.0.1", self.port, encrypted=False)
+        admin.do_login("Manager", "manager", self.password)
+        self.wait(admin, "end")
+        password = secrets.token_hex(16)
+        admin.command("newaccount", username="announcer", password=password, usertype=1, userrights=16)
+        self.wait(admin, "end")
+        events = []
+        client = IndependentClient(None, events.append)
+        self.addCleanup(client.stop)
+        client.start_connect("127.0.0.1", self.port, self.port)
+
+        def until(check):
+            deadline = time.monotonic() + 4
+            while not check() and time.monotonic() < deadline:
+                QTest.qWait(10)
+            self.assertTrue(check())
+
+        until(lambda: client.connected)
+        client.do_login("Announcer", "announcer", password)
+        until(lambda: client.logged_in)
+        self.assertEqual(client.my_account_info()["user_type"], 1)
+        self.assertEqual(client.my_account_info()["user_rights"], 16)
+        client.delete_user_account("listener")
+        until(lambda: any(e["_name"] == "transport_notice" for e in events))
+        client.send_broadcast_message("Bulletin")
+        msg = self.wait(admin, "text_message")
+        self.assertEqual((msg["msg_type"], msg["message"]), (3, "Bulletin"))
+        self.assertFalse(any(e["_name"] == "admin_confirmed" for e in events))
+        self.assertNotIn(password, str(events))
 
     def test_account_lifecycle_and_permissions(self):
         admin = self.enterContext(IndependentSession(DLL))

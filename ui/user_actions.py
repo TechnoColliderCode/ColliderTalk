@@ -23,6 +23,7 @@ class UserActions:
 
     def __init__(self, server_page, user, parent, on_change=None):
         self.server_page = server_page
+        self.independent = getattr(getattr(server_page, "main_window", None), "independent", False)
         self.user = dict(user or {})
         self.parent = parent
         self._on_change = on_change
@@ -84,6 +85,7 @@ class UserActions:
 
         media_action = mute_menu.addAction(tr(s, "Mute Media File"))
         media_action.setCheckable(True)
+        media_action.setEnabled(not self.independent)
         media_action.setChecked(self._stream_muted("media"))
         media_action.triggered.connect(lambda: self._set_stream_mute("media"))
 
@@ -213,6 +215,8 @@ class UserActions:
         sections = {}
         for key, title_key in (("voice", "Voice Volume Settings"),
                                ("media", "Media File Volume Settings")):
+            if self.independent and key == "media":
+                continue
             group = QGroupBox(tr(s, title_key), dlg)
             group.setStyleSheet(
                 f"QGroupBox {{ color: {ACCENT}; font-weight: bold; }}"
@@ -246,11 +250,11 @@ class UserActions:
             lf = "stereo_voice_left" if key == "voice" else "stereo_media_left"
             rf = "stereo_voice_right" if key == "voice" else "stereo_media_right"
             mute_left_cb = QCheckBox(tr(s, "Mute left"))
-            mute_left_cb.setChecked(False)
+            mute_left_cb.setChecked(not u.get(lf, True))
             mute_left_cb.setAccessibleName(tr(s, "{stream} mute left channel", stream=title_key))
             stereo_row.addWidget(mute_left_cb)
             mute_right_cb = QCheckBox(tr(s, "Mute right"))
-            mute_right_cb.setChecked(False)
+            mute_right_cb.setChecked(not u.get(rf, True))
             mute_right_cb.setAccessibleName(tr(s, "{stream} mute right channel", stream=title_key))
             stereo_row.addWidget(mute_right_cb)
             stereo_row.addStretch()
@@ -383,8 +387,11 @@ class UserActions:
                 else:
                     client.ban_user_from_server(uid)
                     client.kick_user_from_server(uid)
-            except Exception:
-                pass
+            except Exception as exc:
+                QMessageBox.warning(self.parent, tr(s, "Kick"), str(exc))
+                return
+            if self.independent:
+                return
             if channel_scope:
                 key = "Kicked and banned {name} from channel."
             else:
@@ -401,6 +408,8 @@ class UserActions:
         if client and uid:
             ch_id = self._user_channel_id()
             client.kick_user(uid, ch_id)
+            if self.independent:
+                return
             QMessageBox.information(self.parent, tr(s, "Kick"), tr(s, "Kicked {name} from channel.", name=name))
 
     def _kick_from_server(self):
@@ -412,6 +421,8 @@ class UserActions:
         client = self._get_client()
         if client and uid:
             client.kick_user_from_server(uid)
+            if self.independent:
+                return
             QMessageBox.information(self.parent, tr(s, "Kick"), tr(s, "Kicked {name} from server.", name=name))
 
     def _kick_and_ban_from_channel(self):

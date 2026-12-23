@@ -38,6 +38,79 @@ class ServerNavigation(unittest.TestCase):
         self.page.voice_grid.refresh()
         self.app.processEvents()
 
+    def test_server_privileges_and_saved_preferences(self):
+        from unittest.mock import Mock
+        from teamtalk_values import SUBSCRIBE_ALL, SUBSCRIBE_USER_MSG
+        page = self.page
+        main = page.main_window
+        main.independent = True
+        client = main.client
+        client.my_account_info = lambda: dict(user_type=1, user_rights=16)
+        page._detect_account_admin()
+        self.assertFalse(page.is_admin)
+        self.assertTrue(page.chat_panel.global_input.isEnabled())
+        client.get_user = lambda uid: self.users[1]
+        client.set_user_muted = Mock()
+        client.unsubscribe_user = Mock()
+        key = page.user_audio_key(self.users[1])
+        main.settings_store.get = dict(user_audio={key: {"muted_voice": True}},
+            user_subscriptions={key: SUBSCRIBE_ALL ^ SUBSCRIBE_USER_MSG}).get
+        page.apply_user_subscriptions(self.users[1])
+        client.set_user_muted.assert_called_once_with(2, True)
+        client.unsubscribe_user.assert_called_once_with(2, SUBSCRIBE_USER_MSG)
+        page._dm_parts[2] = "unfinished"
+        self.assertFalse(page.accepts_message(dict(from_user_id=2, msg_type=1)))
+        self.assertFalse(page._dm_parts)
+        self.assertTrue(page.accepts_message(dict(from_user_id=2, msg_type=2)))
+
+    def test_admin_confirmation_and_selected_ban(self):
+        from unittest.mock import Mock, patch
+        from PySide6.QtWidgets import QDialog, QLineEdit, QMessageBox
+        from ui.server_management import ServerSettingsDialog
+        from ui.user_actions import UserActions
+        main = self.page.main_window
+        main.independent = True
+        client = main.client
+        client._bans = [dict(ip_address="127.0.0.1", username=name, ban_types=3, channel_path="")
+                        for name in ("first", "second")]
+        client.unban_banned_entry = Mock()
+        client.create_user_account = Mock()
+        client.kick_user = Mock()
+        client.ban_user = Mock()
+        client.create_channel = Mock(return_value=True)
+        client.doRemoveChannel = Mock()
+        dialog = ServerSettingsDialog(self.page)
+        self.addCleanup(dialog.close)
+        dialog._fill_bans(client._bans)
+        dialog.bans_table.selectRow(1)
+        dialog._unban_selected()
+        client.unban_banned_entry.assert_called_once_with(client._bans[1])
+        client._bans.pop()
+        with patch.object(dialog, "_refresh_bans") as refresh, patch("ui.server_management.announce"):
+            dialog._unban_selected()
+            refresh.assert_called_once()
+            self.assertEqual(client.unban_banned_entry.call_count, 1)
+        def submit(form):
+            form.findChildren(QLineEdit)[0].setText("newuser")
+            return QDialog.DialogCode.Accepted
+        with patch.object(QDialog, "exec", submit), patch("ui.server_management.announce") as announce:
+            dialog._add_account()
+            client.create_user_account.assert_called_once_with("newuser", "", 1)
+            announce.assert_not_called()
+        with patch.object(QMessageBox, "information") as info:
+            UserActions(self.page, self.users[1], dialog)._kick_and_ban(True)
+            client.ban_user.assert_called_once_with(2, 1)
+            client.kick_user.assert_called_once_with(2, 1)
+            info.assert_not_called()
+        with patch("ui.channel_sidebar.QInputDialog.getText", return_value=("Room", True)), \
+                patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
+                patch("ui.channel_sidebar.announce") as announce:
+            self.page.channel_sidebar._create_subchannel(1)
+            self.page.channel_sidebar._delete_channel(2)
+            client.create_channel.assert_called_once_with("Room", parent_id=1)
+            client.doRemoveChannel.assert_called_once_with(2)
+            announce.assert_not_called()
+
     def test_private_history_scope_and_reused_ids(self):
         import tempfile
         from unittest.mock import patch

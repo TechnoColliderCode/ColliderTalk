@@ -519,9 +519,9 @@ class ChatFilesPanel(QWidget):
         self.global_input.setEnabled(self._global_send_enabled)
         self.global_send_btn.setEnabled(self._global_send_enabled)
         if self._global_send_enabled:
-            self.global_notice.setText(tr(s, "You are a server admin. Your global message goes to everyone on the server."))
+            self.global_notice.setText(tr(s, "Your global message goes to everyone on the server."))
         else:
-            self.global_notice.setText(tr(s, "Only server admins can send global messages. You can still read them here."))
+            self.global_notice.setText(tr(s, "Your account cannot send global messages. You can still read them here."))
 
     def _send_global_message(self):
         if not self._global_send_enabled:
