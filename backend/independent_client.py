@@ -12,7 +12,7 @@ import time
 from PySide6.QtCore import QTimer
 
 from independent_audio import Audio, sound_devices
-from independent_session import IndependentSession, TransportError
+from independent_session import IndependentSession, TransportError, SERVER_FIELDS
 
 DEFAULT_OPUS = "[3,48000,1,2048,10,1,0,32000,1,0,1920,1]"
 
@@ -209,7 +209,7 @@ class IndependentClient:
                 if action and event == "ok":
                     text, label, command = action
                     section = {"newaccount": "accounts", "delaccount": "accounts",
-                               "ban": "bans", "unban": "bans"}.get(command)
+                               "updateserver": "properties", "ban": "bans", "unban": "bans"}.get(command)
                     self.events.put(("admin_confirmed", dict(message=f"{text} {label}".strip(), refresh=section)))
             if event == "accepted":
                 accepted = True
@@ -713,8 +713,14 @@ class IndependentClient:
         return self._command("saveconfig")
 
     def update_server(self, props):
-        return self._command("updateserver", servername=props["szServerName"],
-                             motdraw=props["szMOTD"], maxusers=int(props["nMaxUsers"]))
+        fields = {}
+        for key, value in props.items():
+            if key == "szMOTD":
+                key = "szMOTDRaw"
+            fields[SERVER_FIELDS[key]] = value if key.startswith("sz") else int(value)
+        if not fields:
+            raise ValueError("No server settings changed.")
+        return self._command("updateserver", **fields)
 
     def _avatar_peer(self, uid):
         name = self._users.get(uid, {}).get("client_name", "").lower()

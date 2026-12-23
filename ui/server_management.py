@@ -1,18 +1,14 @@
-"""Server Settings dialog — admin-only panel.
-
-Reachable only via the admin-only "Server Settings" button on the server
-page header. Sections (in order): User Accounts, Banned Users,
-Online Users, Server Properties, Save Configuration, Server Statistics.
-"""
+"""Account, moderation and server settings, scoped to the active session."""
 
 from PySide6.QtWidgets import (
     QWidget, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QStackedWidget, QListWidget, QListWidgetItem, QTableWidget,
     QTableWidgetItem, QHeaderView, QAbstractItemView, QLineEdit,
-    QComboBox, QMessageBox, QFormLayout, QGroupBox, QInputDialog
+    QComboBox, QMessageBox, QFormLayout, QGroupBox, QInputDialog, QCheckBox, QSpinBox, QPlainTextEdit
 )
 from PySide6.QtCore import Qt, QTimer
 
+from .admin_fields import FlagList, LIMITS, LOG_EVENTS, scrollable
 from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, TEXT, TEXT_DIM, BORDER, RED
 from .i18n import tr
 from .accessibility import announce
@@ -105,7 +101,15 @@ class ServerSettingsDialog(QDialog):
 
         self.nav_list.currentRowChanged.connect(self._on_nav)
         self.nav_list.blockSignals(True)
-        self.nav_list.setCurrentRow(0)
+        self.first_section = 0
+        rights = getattr(server_page, "_server_rights", 0)
+        if self.independent and not server_page.is_admin and rights:
+            allowed = {i for i, mask in ((1, 64), (3, 2048)) if rights & mask}
+            for i in range(self.nav_list.count()):
+                self.nav_list.item(i).setHidden(i not in allowed)
+            self.first_section = min(allowed)
+        self.nav_list.setCurrentRow(self.first_section)
+        self.content.setCurrentIndex(self.first_section)
         self.nav_list.blockSignals(False)
 
         layout.addWidget(self.content, 1)
@@ -161,7 +165,9 @@ class ServerSettingsDialog(QDialog):
         self.info_name = QLineEdit()
         self.info_name.setAccessibleName(tr(self.server_page.main_window.settings_store, "Server Name"))
         self.info_name.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "The display name of the server"))
-        self.info_motd = QLineEdit()
+        self.info_motd = QPlainTextEdit() if self.independent else QLineEdit()
+        if self.independent:
+            self.info_motd.setFixedHeight(90)
         self.info_motd.setAccessibleName(tr(self.server_page.main_window.settings_store, "Message of the Day"))
         self.info_motd.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "The message shown to users when they connect"))
         self.info_max_users = QLineEdit()
@@ -178,6 +184,24 @@ class ServerSettingsDialog(QDialog):
             row.addWidget(inp, 1)
             layout.addLayout(row)
 
+        if self.independent:
+            self.original = {}
+            self.limits = {}
+            form = QFormLayout()
+            for key, label in LIMITS.items():
+                field = QSpinBox()
+                field.setRange(1 if key == "nUserTimeout" else 0, 2147483647)
+                field.setAccessibleName(label)
+                form.addRow(label, field)
+                self.limits[key] = field
+            self.auto_save = QCheckBox("Automatically save server configuration")
+            form.addRow(self.auto_save)
+            self.log_events = FlagList("Server log events", LOG_EVENTS)
+            form.addRow("Server log events", self.log_events)
+            self.version = QLabel()
+            form.addRow("Server version and ports", self.version)
+            layout.addLayout(form)
+
         save_btn = QPushButton(tr(self.server_page.main_window.settings_store, "Save Changes"))
         save_btn.setAccessibleName(tr(self.server_page.main_window.settings_store, "Save Server Properties"))
         save_btn.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Save the updated server name, MOTD, and max users"))
@@ -186,7 +210,7 @@ class ServerSettingsDialog(QDialog):
         save_btn.clicked.connect(self._save_server_info)
         layout.addWidget(save_btn, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addStretch()
-        return w
+        return scrollable(w) if self.independent else w
 
     def _build_online_users(self):
         w = QWidget()
@@ -348,6 +372,10 @@ class ServerSettingsDialog(QDialog):
             (tr(self.server_page.main_window.settings_store, "Users Served"), "users_served"),
             (tr(self.server_page.main_window.settings_store, "Users Peak"), "users_peak"),
         ]
+        if self.independent:
+            stats.append(("Uptime (ms)", "uptime_ms"))
+            for name, key in (("Video", "video"), ("Desktop", "desktop"), ("Media", "media"), ("Files", "files")):
+                stats.extend([(name + " bytes sent", key + "_tx"), (name + " bytes received", key + "_rx")])
         for label_text, key in stats:
             row = QHBoxLayout()
             lbl = QLabel(label_text)
@@ -361,7 +389,7 @@ class ServerSettingsDialog(QDialog):
             layout.addLayout(row)
 
         layout.addStretch()
-        return w
+        return scrollable(w) if self.independent else w
 
     def _on_nav(self, idx):
         self.content.setCurrentIndex(idx)
@@ -380,15 +408,34 @@ class ServerSettingsDialog(QDialog):
             props = self.server_page.main_window.client.get_server_properties()
             if props:
                 self.info_name.setText(props.get("szServerName", ""))
-                self.info_motd.setText(props.get("szMOTDRaw", props.get("szMOTD", "")) if self.independent else props.get("szMOTD", ""))
+                if self.independent:
+                    self.info_motd.setPlainText(props.get("szMOTDRaw", props.get("szMOTD", "")))
+                    for key, field in self.limits.items():
+                        field.setEnabled(key in props)
+                        field.setValue(props.get(key, 0))
+                    self.auto_save.setEnabled("bAutoSave" in props)
+                    self.auto_save.setChecked(bool(props.get("bAutoSave")))
+                    self.log_events.setEnabled("uServerLogEvents" in props)
+                    self.log_events.load(props.get("uServerLogEvents", 0))
+                    self.version.setText("{}  TCP {}  UDP {}".format(
+                        props.get("szServerVersion", "-"), props.get("nTcpPort", "-"), props.get("nUdpPort", "-")))
+                else:
+                    self.info_motd.setText(props.get("szMOTD", ""))
                 self.info_max_users.setText(str(props.get("nMaxUsers", 0)))
+                if self.independent:
+                    self.original = self._server_values()
         except Exception:
-            pass
-        self._refresh_accounts()
+            announce("Server properties unavailable.")
+        self._on_nav(self.nav_list.currentRow())
 
     def refresh_confirmed(self, section):
         # Avoid overwriting unsaved server properties or disturbing another tab.
-        if section == "accounts" and self.content.currentWidget() == self.user_accounts_page:
+        if section == "properties":
+            current = self.server_page.main_window.client.get_server_properties()
+            for key, value in getattr(self, "submitted", {}).items():
+                if current.get(key) == value:
+                    self.original[key] = value
+        elif section == "accounts" and self.content.currentWidget() == self.user_accounts_page:
             self._refresh_accounts()
         elif section == "bans" and self.content.currentWidget() == self.banned_users_page:
             self._refresh_bans()
@@ -583,14 +630,35 @@ class ServerSettingsDialog(QDialog):
             value = stats.get(key)
             label.setText("—" if value is None else str(value))
 
+    def _server_values(self):
+        values = dict(szServerName=self.info_name.text(), nMaxUsers=int(self.info_max_users.text()))
+        if not 1 <= values["nMaxUsers"] <= 2147483647:
+            raise ValueError("Maximum users must be a positive integer.")
+        if self.independent:
+            values.update(szMOTDRaw=self.info_motd.toPlainText(), bAutoSave=int(self.auto_save.isChecked()),
+                          uServerLogEvents=self.log_events.value())
+            values.update({key: field.value() for key, field in self.limits.items()})
+        else:
+            values["szMOTD"] = self.info_motd.text()
+        return values
+
     def _save_server_info(self):
         client = self.server_page.main_window.client
-        props = {
-            "szServerName": self.info_name.text(),
-            "szMOTD": self.info_motd.text(),
-            "nMaxUsers": int(self.info_max_users.text() or "0"),
-        }
         try:
+            props = self._server_values()
+            if self.independent:
+                if not self.original:
+                    raise ValueError("Reopen Server Settings to reload these properties.")
+                changes = {k: v for k, v in props.items() if self.original[k] != v}
+                if not changes:
+                    announce("No server settings changed.")
+                    return
+                current = client.get_server_properties()
+                if any(current.get(k) not in (self.original[k], v) for k, v in changes.items()):
+                    raise ValueError("Settings changed on the server. Reopen Server Settings to review them.")
+                self.submitted = changes
+                client.update_server(changes)
+                return
             client.update_server(props)
             QMessageBox.information(self, tr(self.server_page.main_window.settings_store, "Request sent"), tr(self.server_page.main_window.settings_store, "Server update requested."))
         except Exception as e:

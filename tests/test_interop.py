@@ -454,11 +454,20 @@ class Interop(unittest.TestCase):
         client.update_server(dict(szServerName="Local", szMOTD="Local test", nMaxUsers=30))
         until(lambda: client.get_server_properties().get("szServerName") == "Local")
         self.assertEqual(client.get_server_properties()["szMOTD"], "Local test")
+        limits = dict(nMaxLoginAttempts=7, nMaxLoginsPerIPAddress=12, nLoginDelayMSec=20,
+                      nUserTimeout=72, nMaxVoiceTxPerSecond=65536, nMaxVideoCaptureTxPerSecond=100000,
+                      nMaxMediaFileTxPerSecond=80000, nMaxDesktopTxPerSecond=110000,
+                      nMaxTotalTxPerSecond=500000, bAutoSave=1, uServerLogEvents=0x7fffffe)
+        client.update_server(limits)
+        until(lambda: client.get_server_properties().get("nUserTimeout") == 72)
+        self.assertEqual(limits, {k: client.get_server_properties()[k] for k in limits})
+        self.assertEqual(client.get_server_properties()["szServerName"], "Local")
         client.doSaveConfig()
         until(lambda: any(e.get("message") == "Server configuration saved" for e in events))
         client.begin_query_server_stats()
         until(lambda: client._cmd_complete)
         self.assertGreaterEqual(client._server_stats["users_peak"], 2)
+        self.assertTrue({"video_rx", "files_tx", "desktop_rx", "media_tx", "uptime_ms"} <= client._server_stats.keys())
         client.unsubscribe_user(peer.user_id, 16)
         until(lambda: not client.get_user(peer.user_id)["local_subscriptions"] & 16)
         client.subscribe_user(peer.user_id, 16)
@@ -551,6 +560,17 @@ class Interop(unittest.TestCase):
             dialog._delete_account()
             until(lambda: table.rowCount() == 3)
             announce.assert_any_call("User account removed temporary")
+        dialog.nav_list.setCurrentRow(3)
+        dialog.info_motd.setPlainText("First line\nSecond line")
+        dialog.limits["nUserTimeout"].setValue(73)
+        dialog.log_events.item(0).setCheckState(Qt.CheckState.Unchecked)
+        dialog._save_server_info()
+        until(lambda: dialog.original["nUserTimeout"] == 73)
+        self.assertEqual(client.get_server_properties()["szMOTDRaw"], "First line\nSecond line")
+        self.assertEqual(client.get_server_properties()["uServerLogEvents"], 0x7fffffe)
+        dialog.limits["nUserTimeout"].setValue(60)
+        dialog._save_server_info()
+        until(lambda: client.get_server_properties()["nUserTimeout"] == 60)
         dialog.close()
         from ui.channel_dialogs import ChannelPropertiesDialog, TransmissionControlDialog, ChannelBannedUsersDialog
         from ui.user_actions import UserActions

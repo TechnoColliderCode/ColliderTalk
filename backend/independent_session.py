@@ -11,6 +11,18 @@ from pathlib import Path
 from threading import Lock
 
 
+SERVER_FIELDS = {
+    "szServerName": "servername", "szMOTDRaw": "motdraw", "nMaxUsers": "maxusers",
+    "nMaxLoginAttempts": "maxloginattempts", "nMaxLoginsPerIPAddress": "maxiplogins",
+    "nLoginDelayMSec": "logindelay", "nUserTimeout": "usertimeout",
+    "nMaxVoiceTxPerSecond": "voicetxlimit", "nMaxVideoCaptureTxPerSecond": "videotxlimit",
+    "nMaxMediaFileTxPerSecond": "mediafiletxlimit", "nMaxDesktopTxPerSecond": "desktoptxlimit",
+    "nMaxTotalTxPerSecond": "totaltxlimit", "bAutoSave": "autosave", "uServerLogEvents": "logevents",
+}
+SERVER_INFO = dict(SERVER_FIELDS, szMOTD="motd", szServerVersion="version",
+                   nTcpPort="tcpport", nUdpPort="udpport")
+
+
 class TransportError(Exception):
     pass
 
@@ -256,10 +268,9 @@ class IndependentSession:
                                 user_rights=int(fields.get("userrights", 0)),
                                 username=fields.get("username", ""))
         elif event == "serverupdate":
-            for key, alias in (("servername", "szServerName"), ("motd", "szMOTD"), ("motdraw", "szMOTDRaw"),
-                               ("maxusers", "nMaxUsers"), ("usertimeout", "nUserTimeout")):
+            for alias, key in SERVER_INFO.items():
                 if key in fields:
-                    self.server[alias] = int(fields[key]) if key in ("maxusers", "usertimeout") else fields[key]
+                    self.server[alias] = fields[key] if alias.startswith("sz") else int(fields[key])
         elif event == "useraccount":
             return event, dict(username=fields.get("username", ""), note=fields.get("note", ""),
                                user_type=int(fields["usertype"]), user_rights=int(fields["userrights"]))
@@ -269,7 +280,10 @@ class IndependentSession:
                                ban_types=int(fields.get("type", 0)), ban_time=fields.get("bantime", ""))
         elif event == "stats":
             keys = dict(totalrx="bytes_rx", totaltx="bytes_tx", voicerx="voice_bytes_rx",
-                        voicetx="voice_bytes_tx", usersserved="users_served", userspeak="users_peak")
+                        voicetx="voice_bytes_tx", usersserved="users_served", userspeak="users_peak",
+                        desktoprx="desktop_rx", desktoptx="desktop_tx", videocaprx="video_rx",
+                        videocaptx="video_tx", mediafilerx="media_rx", mediafiletx="media_tx",
+                        filesrx="files_rx", filestx="files_tx", uptime="uptime_ms")
             return event, {alias: int(fields[k]) for k, alias in keys.items() if k in fields}
         elif event == "begin":
             self._block_id = int(fields["id"])

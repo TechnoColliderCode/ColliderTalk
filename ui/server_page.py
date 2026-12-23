@@ -34,6 +34,7 @@ class ServerPage(QWidget):
         self.my_user_id = 0
         self.is_admin = False
         self._account_is_admin = False
+        self._server_rights = 0
         self._can_broadcast = False
         self.user_type = 1
         self.selected_for_move = []
@@ -208,6 +209,7 @@ class ServerPage(QWidget):
         self.selected_for_move = []
         self._account_is_admin = False
         self._can_broadcast = False
+        self._server_rights = 0
         self._set_admin_status(False)
         if self.server_management_page:
             self.server_management_page.close()
@@ -955,6 +957,8 @@ class ServerPage(QWidget):
         except Exception:
             info = None
         if info and getattr(self.main_window, "independent", False):
+            self._server_rights = info.get("user_rights", 0) & (0x800 | 0x40)
+            self.manage_btn.setVisible(self.is_admin or bool(self._server_rights))
             self._can_broadcast = bool(info.get("user_rights", 0) & 0x10)
             self.chat_panel.set_global_send_enabled(self.is_admin or self._can_broadcast)
         if info and int(info.get("user_type", 0) or 0) >= 2:
@@ -967,7 +971,7 @@ class ServerPage(QWidget):
         self.admin_badge.setVisible(self.is_admin)
         if self.is_admin:
             self.admin_badge.setText(tr(self.main_window.settings_store, "Admin"))
-        self.manage_btn.setVisible(self.is_admin)
+        self.manage_btn.setVisible(self.is_admin or bool(getattr(self, '_server_rights', 0)))
         try:
             self.chat_panel.set_global_send_enabled(self.is_admin or self._can_broadcast)
         except Exception:
@@ -980,6 +984,8 @@ class ServerPage(QWidget):
         self.main_window.navigate_home()
 
     def _show_server_management(self):
+        if getattr(self.main_window, "independent", False) and not (self.is_admin or self._server_rights):
+            return
         if self.server_management_page is None:
             from .server_management import ServerSettingsDialog
             self.server_management_page = ServerSettingsDialog(self)

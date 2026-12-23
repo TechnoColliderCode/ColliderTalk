@@ -53,6 +53,29 @@ class ServerNavigation(unittest.TestCase):
             point = tile.mapTo(grid, QPoint(40, 40))
             self.assertEqual(image.pixelColor(point * scale).name(), "#252525")
 
+    def test_delegated_server_settings(self):
+        from unittest.mock import Mock
+        page = self.page
+        main = page.main_window
+        main.independent = True
+        client = main.client
+        client.my_account_info = lambda: dict(user_type=1, user_rights=2048)
+        client.get_server_properties = lambda: dict(szServerName="Local", nMaxUsers=30)
+        client.begin_list_user_accounts = Mock()
+        client.update_server = Mock()
+        page._detect_account_admin()
+        self.assertFalse(page.is_admin)
+        self.assertFalse(page.manage_btn.isHidden())
+        page._show_server_management()
+        dialog = page.server_management_page
+        self.addCleanup(dialog.close)
+        self.assertEqual([i for i in range(6) if not dialog.nav_list.item(i).isHidden()], [3])
+        client.begin_list_user_accounts.assert_not_called()
+        self.assertFalse(dialog.auto_save.isEnabled())
+        dialog.info_name.setText("New name")
+        dialog._save_server_info()
+        client.update_server.assert_called_once_with({"szServerName": "New name"})
+
     def test_server_privileges_and_saved_preferences(self):
         from unittest.mock import Mock
         from teamtalk_values import SUBSCRIBE_ALL, SUBSCRIBE_USER_MSG
