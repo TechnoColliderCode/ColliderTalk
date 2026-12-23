@@ -436,6 +436,10 @@ class AudioPlayer:
         if not ffmpeg:
             raise RuntimeError("ffmpeg was not found.")
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
+        if self._pcm_sink is not None:
+            # Independent bot playback accepts only locally selected audio.
+            cmd += ["-protocol_whitelist", "file,pipe", "-format_whitelist",
+                    "wav,mp3,flac,mov,mp4,m4a,3gp,3g2,mj2,ogg,aac"]
         headers = track.get("headers") or {}
         if headers:
             lines = "".join(f"{k}: {v}\r\n" for k, v in headers.items() if k and v)

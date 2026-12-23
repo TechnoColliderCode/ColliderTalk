@@ -58,7 +58,15 @@ Use **ColliderTalk-Independent-Setup.exe** for the preview. It installs alongsid
 
 The preview uses the same three-column view, keyboard shortcuts, voice grid and chat history. Use a private test server and disposable account. Plaintext connections expose credentials and messages on the network. With auto-join enabled, leaving Channel blank joins the root room. The microphone starts off each time you join a room or reconnect. For voice tests use headphones and an Opus room with a 10, 20, 40 or 60 ms frame size. Multi-frame Opus, Speex and Speex VBR are experimental. Only independent peers have been tested with those packet formats. Mono and stereo rooms are supported at 8, 12, 16, 24 and 48 kHz. Capture uses a 48 kHz device and sends the same microphone signal to both channels in stereo rooms.
 
-**Keep the regular client for features the preview lacks.** Encrypted voice, camera, screen sharing, desktop audio, media streaming, the media bot and several audio processing controls are unavailable. File transfers are limited to one file at a time, up to 8 MiB. Physical devices and live NVDA speech still need testing. See the [compatibility report and test instructions](native/collider_transport/README.md).
+**Keep the regular client for features the preview lacks.** Encrypted voice, camera, screen sharing, desktop audio, the dedicated media stream protocol and several audio processing controls are unavailable. File transfers are limited to one file at a time, up to 8 MiB. Physical devices and live NVDA speech still need testing. See the [compatibility report and test instructions](native/collider_transport/README.md).
+
+### Test the independent media bot
+
+In **Settings > Media Bot**, add a separate test account, select its saved server and connect. A blank channel joins the root. Choose **Play local audio** and select a file. The bot transmits over its own voice session. Muting your own microphone does not silence the bot. Use the bot's volume, Pause or Stop playback controls. Disconnecting the bot stops playback.
+
+Room members can send `help` or `status`. For remote control, list exact TeamTalk account names in **Bot Admins**, separated by commas. Those accounts can send `pause`, `resume` or `stop` from the same room. A blank list keeps control local. Remote file paths, online sources, downloads and the regular client's other bot commands are unavailable. Encrypted bot connections are declined because encrypted voice is unavailable.
+
+### Build the preview
 
 To build the preview, install the Python requirements, PyInstaller, the Python package `libclang`, 64-bit Rust MSVC, Visual C++ build tools, CMake and Inno Setup 6. From an activated project environment run the following commands.
 

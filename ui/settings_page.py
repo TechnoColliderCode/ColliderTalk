@@ -409,10 +409,7 @@ class SettingsPage(QWidget):
         self._add_nav_item("Monitor", self.monitor_page)
 
         # 4c. Media Bot (built-in music bot)
-        if getattr(self.main_window, "independent", False):
-            self.media_bot_page = QLabel("The media bot is unavailable in this preview.")
-        else:
-            self.media_bot_page = MediaBotPage(self.main_window)
+        self.media_bot_page = MediaBotPage(self.main_window)
         self._add_nav_item("Media Bot", self.media_bot_page)
 
         shortcuts_widget = QWidget()

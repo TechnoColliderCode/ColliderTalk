@@ -110,6 +110,7 @@ class Interop(unittest.TestCase):
             ("Multiple", [3,48000,2,2049,10,1,0,64000,1,0,960,2], 3840),
             ("Speech", [1,1,6,2,0], 1920),
             ("Variable", [2,2,7,0,0,0,3,1], 2880),
+            ("Bot", None, 1920),
         ]
         for room, codec, length in cases:
             cid = root
@@ -121,7 +122,8 @@ class Interop(unittest.TestCase):
             self.wait(peer, "joined")
             self.wait(peer, "end")
             env = dict(os.environ, COLLIDER_CHECK_PORT=str(self.port), COLLIDER_CHECK_PASSWORD=self.password,
-                       COLLIDER_CHECK_ROOM=f"/{room}/" if room else "")
+                       COLLIDER_CHECK_ROOM=f"/{room}/" if room else "",
+                       COLLIDER_CHECK_BOT="1" if room == "Bot" else "0")
             command = [exe] if os.environ["COLLIDER_CHECK_EXE"] == "packaged" else [
                 sys.executable, DLL.parents[4] / "independent.py"]
             child = subprocess.Popen([*command, "--loopback-voice-check"], env=env, cwd=self.temp,
@@ -271,6 +273,71 @@ class Interop(unittest.TestCase):
                     self.assertGreater(max(pcm), 500)
                     crossings = sum(x < 0 <= y for x,y in zip(pcm, pcm[1:]))
                     self.assertAlmostEqual(crossings * 48000 / samples, 500, delta=110)
+
+    def test_bot_rejects_encrypted_voice_before_connect(self):
+        from media_bot.independent_bot import IndependentBot
+        manager = Mock()
+        bot = IndependentBot(dict(id="test", encrypted="yes"), None, None, manager)
+        with patch("media_bot.independent_bot.IndependentSession") as session:
+            self.assertFalse(bot.start_bot())
+            session.assert_not_called()
+        self.assertIn("Encrypted voice", manager._log.call_args.args[0])
+
+    def test_bot_account_and_commands(self):
+        import wave
+        import numpy as np
+        from media_bot.manager import MediaBotManager
+        from media_bot.store import MediaBotStore, MediaBotLibrary
+        manager = MediaBotManager(MediaBotStore(str(self.temp / "test.json")),
+                                  MediaBotLibrary(str(self.temp / "media.json")), independent=True)
+        entry = manager.add_server(dict(host="127.0.0.1", port=self.port, username="tester",
+            password=self.password, nickname="Test bot", admins="manager", volume=0))
+        sid = entry["id"]
+        self.addCleanup(manager.shutdown)
+        admin = self.enterContext(IndependentSession(DLL))
+        admin.connect("127.0.0.1", self.port, encrypted=False)
+        admin.open_voice(self.port)
+        admin.do_login("Controller", "manager", self.password)
+        self.wait(admin, "end")
+        admin.join_channel_by_path("/")
+        self.wait(admin, "end")
+        guest = self.login("manager")  # nickname must never grant admin rights
+        manager._do_start(sid)
+        bot = manager.runtime(sid)
+        deadline = time.monotonic() + 5
+        while bot.state == "connecting" and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(bot.state, "connected", bot.last_error)
+        self.assertEqual(bot.playback.player.volume(), 0)
+        uid = bot.playback.session.user_id
+        guest.send_user_message("stop", uid)
+        self.assertIn("requires", self.wait(guest, "text_message")["message"])
+        self.assertIsNone(bot.current)
+        source = self.temp / "tone.wav"
+        with wave.open(str(source), "wb") as audio:
+            audio.setparams((1,2,48000,0,"NONE",""))
+            audio.writeframes((9000*np.sin(np.arange(48000*6)*math.tau/96)).astype("<i2").tobytes())
+        self.assertTrue(bot.control("play", str(source)))
+        def collect(audible):
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                packet = admin.receive_voice()
+                if packet and packet["user_id"] == uid and (max(packet["pcm"]) > 500) == audible:
+                    return
+                time.sleep(0.005)
+            self.fail("Missing expected media audio")
+        collect(False)
+        bot.set_live_volume(100)
+        collect(True)
+        for command, response in (("pause", "paused"), ("resume", "resumed"), ("stop", "stopped")):
+            admin.send_user_message(command, uid)
+            self.assertIn(response, self.wait(admin, "text_message")["message"])
+            time.sleep(0.45)
+        self.assertIsNone(bot.current)
+        manager._do_stop(sid)
+        self.assertFalse(bot._thread.is_alive())
+        self.assertNotIn("TeamTalk5", sys.modules)
+        self.assertNotIn(self.password, str(manager.drain_logs()))
 
     def test_media_bot_pcm(self):
         import wave

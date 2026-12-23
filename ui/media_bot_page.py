@@ -210,7 +210,8 @@ class MediaBotPage(QWidget):
         self.setAccessibleDescription(tr(
             self._tr_store,
             "Configure and run media bots. Each saved server has its own bot that plays music to a TeamTalk channel and updates its status."))
-        self.manager = MediaBotManager()
+        self.independent = getattr(main_window, "independent", False)
+        self.manager = MediaBotManager(independent=self.independent)
         self._loading = False
         self._server_items = {}
         self._build_ui()
@@ -237,6 +238,11 @@ class MediaBotPage(QWidget):
             'The media bot joins a TeamTalk channel as "ColliderTalk Media Box" and plays music. '
             'Type H in a private message to the bot for the command list. Audio goes straight into TeamTalk, '
             'so no VAC or VB-Cable is needed.'))
+        if self.independent:
+            self.desc.setText("Connect a separate bot account, then choose a local audio file. "
+                              "This sends audio over the bot's voice channel independently of your microphone. "
+                              "Only accounts listed in Bot Admins in the same room can pause, resume or stop. "
+                              "Leave Bot Admins empty for local control only. Encrypted voice is unavailable.")
         self.desc.setWordWrap(True)
         self.desc.setStyleSheet(f"color: {TEXT_DIM}; font-size: 12px;")
         layout.addWidget(self.desc)
@@ -297,10 +303,22 @@ class MediaBotPage(QWidget):
         options_row.addWidget(self.volume_value)
         layout.addLayout(options_row)
 
+        if self.independent:
+            controls = QHBoxLayout()
+            for action, label in (("play", "Play local audio..."), ("pause", "Pause"),
+                                  ("resume", "Resume"), ("stop", "Stop playback")):
+                button = QPushButton(label)
+                button.setAccessibleName("Media bot " + label)
+                button.setStyleSheet(_BTN_PLAIN)
+                button.clicked.connect(lambda checked=False, cmd=action: self._playback_control(cmd))
+                controls.addWidget(button)
+            layout.addLayout(controls)
+
         # EAS alert sounds: short MP3/WAV files played for EAS alerts.
         self.eas_label = QLabel(tr(self._tr_store, "EAS Alert Sounds (short MP3/WAV files):"))
         self.eas_label.setStyleSheet(f"color: {TEXT}; font-size: 13px; font-weight: bold;")
         layout.addWidget(self.eas_label)
+        self.eas_label.setVisible(not self.independent)
         self.eas_edits = {}
         self.eas_browse_btns = {}
         self.eas_clear_btns = {}
@@ -333,6 +351,9 @@ class MediaBotPage(QWidget):
             clear.setAccessibleName(tr(self._tr_store, "Clear {name}", name=accessible))
             clear.setAccessibleDescription(tr(self._tr_store, "Remove the selected alert sound"))
             clear.clicked.connect(lambda _checked=False, lv=level: self._on_clear_eas_sound(lv))
+            if self.independent:
+                for control in (lab, edit, browse, clear):
+                    control.hide()
             lab.setBuddy(browse)
             row.addWidget(lab)
             row.addWidget(edit, 1)
@@ -397,6 +418,8 @@ class MediaBotPage(QWidget):
         self.import_cookies_btn.setAccessibleDescription(tr(self._tr_store, "Import a cookies.txt file for YouTube"))
         self.import_cookies_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.import_cookies_btn.clicked.connect(self._on_import_cookies)
+        if self.independent:
+            self.import_cookies_btn.hide()
 
         for btn in (self.add_btn, self.edit_btn, self.delete_btn,
                     self.import_tt_btn, self.export_tt_btn, self.import_cookies_btn):
@@ -411,7 +434,7 @@ class MediaBotPage(QWidget):
             status = str(self.manager.store.get("default_status") or DEFAULT_STATUS)
             self.default_status_edit.setText(status)
             try:
-                vol = max(0, min(250, int(self.manager.store.get("volume") or DEFAULT_VOLUME)))
+                vol = max(0, min(250, int(self.manager.store.get("volume", DEFAULT_VOLUME))))
             except Exception:
                 vol = DEFAULT_VOLUME
             self.volume_slider.setValue(vol)
@@ -482,6 +505,20 @@ class MediaBotPage(QWidget):
                 self.manager._enqueue(rt.set_live_volume, value)
             except Exception:
                 pass
+
+    def _playback_control(self, action):
+        bot = self.manager.runtime(self._selected_server_id())
+        if bot is None or bot.state != "connected":
+            QMessageBox.information(self, "Media Bot", "Connect the selected bot first.")
+            return
+        path = None
+        if action == "play":
+            path, _ = QFileDialog.getOpenFileName(self, "Play audio through this bot", "",
+                "Audio (*.wav *.mp3 *.flac *.m4a *.ogg *.opus *.aac)")
+            if not path:
+                return
+        if not bot.control(action, path):
+            QMessageBox.warning(self, "Media Bot", "This bot is no longer connected.")
 
     def _selected_server_id(self):
         item = self.server_list.currentItem()
@@ -679,6 +716,9 @@ class MediaBotPage(QWidget):
     def _tick(self):
         logs = self.manager.drain_logs()
         if logs:
+            if self.independent:
+                from .accessibility import announce
+                announce(logs[-1])
             self.log_view.append("\n".join(logs))
             bar = self.log_view.verticalScrollBar()
             bar.setValue(bar.maximum())

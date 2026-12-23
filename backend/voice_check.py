@@ -27,6 +27,8 @@ def run(app, window_type):
         start=lambda: reader, stop=lambda: None, deleteLater=lambda: None)
     window = window_type(independent=True)
     window.show()
+    if os.environ.get("COLLIDER_CHECK_BOT") == "1":
+        return bot_check(app, window, port, password)
     window.connect_to_server(ServerEntry(name="Local check", host="127.0.0.1",
         tcp_port=port, udp_port=port, username="tester", password=password,
         channel=os.environ.get("COLLIDER_CHECK_ROOM", "/Stereo/")))
@@ -66,3 +68,42 @@ def run(app, window_type):
     result = app.exec()
     window.stop_backend()
     return result
+
+def bot_check(app, window, port, password):
+    import tempfile
+    import wave
+    from pathlib import Path
+
+    manager = window.settings_page.media_bot_page.manager
+    started = time.monotonic()
+    played = active = False
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "synthetic.wav"
+        with wave.open(str(source), "wb") as audio:
+            audio.setparams((1, 2, 48000, 0, "NONE", ""))
+            audio.writeframes(independent_audio.pcm16(
+                [9000 * math.sin(math.tau * i / 96) for i in range(24000)]))
+        entry = manager.add_server(dict(host="127.0.0.1", port=port, username="tester",
+                                        password=password, nickname="Loopback bot", volume=75))
+        manager.start_server(entry["id"])
+
+        def step():
+            nonlocal played, active
+            if time.monotonic() - started > 10:
+                app.exit(5)
+                return
+            bot = manager.runtime(entry["id"])
+            if bot and bot.state == "connected":
+                if not played:
+                    played = bot.control("play", str(source))
+                elif active and bot.current is None:
+                    app.exit(0)
+                elif bot.current:
+                    active = True
+
+        timer = QTimer(window)
+        timer.timeout.connect(step)
+        timer.start(20)
+        result = app.exec()
+        manager.shutdown()
+        return result

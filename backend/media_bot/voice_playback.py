@@ -45,9 +45,17 @@ class VoicePlayback:
         with self._lock:
             if self._blocked or len(self._buffer) >= SAMPLE_RATE:
                 return False
+            if self.player.volume() == 0:
+                self._buffer.extend(bytes(FRAME_BYTES // 2))
+                return True
             stereo = np.frombuffer(pcm, dtype="<i2").reshape(-1, 2)
             self._buffer.extend(stereo.mean(axis=1).astype("<i2").tobytes())
             return True
+
+    def silence(self):
+        # Prevent queued audio escaping after a live mute.
+        with self._lock:
+            self._buffer[:] = bytes(len(self._buffer))
 
     def clear(self):
         with self._lock:
@@ -59,6 +67,10 @@ class VoicePlayback:
     def _finish(self, track):
         with self._lock:
             self._finished = True
+
+    def drained(self):
+        with self._lock:
+            return self._finished and not self._buffer
 
     def pump(self):
         """Send at most one due packet, padding the final partial block."""

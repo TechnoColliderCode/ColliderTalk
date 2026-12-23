@@ -14,7 +14,9 @@ from media_bot.store import MediaBotStore, MediaBotLibrary, DEFAULT_STATUS
 
 
 class MediaBotManager:
-    def __init__(self, store=None, library=None):
+    def __init__(self, store=None, library=None, independent=False):
+        self.independent = independent
+        self._closing = threading.Event()
         self.store = store or MediaBotStore()
         self.library = library or MediaBotLibrary()
         self._log_lock = threading.Lock()
@@ -59,6 +61,8 @@ class MediaBotManager:
                 fn, args = self._jobs.get()
             except Exception:
                 continue
+            if fn is None:
+                return
             try:
                 fn(*args)
             except Exception as exc:
@@ -106,6 +110,8 @@ class MediaBotManager:
         self._enqueue(self._do_start, str(server_id))
 
     def _do_start(self, server_id):
+        if self._closing.is_set():
+            return
         existing = self.runtime(server_id)
         if existing is not None and existing.state in ("connecting", "connected"):
             return
@@ -113,10 +119,13 @@ class MediaBotManager:
         if cfg is None:
             self._log("Server not found.")
             return
-        from media_bot.runtime import MediaBotRuntime
+        if self.independent:
+            from media_bot.independent_bot import IndependentBot as MediaBotRuntime
+        else:
+            from media_bot.runtime import MediaBotRuntime
         runtime = MediaBotRuntime(cfg, self.store, self.library, self)
         self.runtimes[str(server_id)] = runtime
-        ok = runtime.start_bot()
+        ok = not self._closing.is_set() and runtime.start_bot()
         if not ok:
             self.runtimes.pop(str(server_id), None)
             try:
@@ -137,6 +146,12 @@ class MediaBotManager:
             self.stop_server(server_id)
         else:
             self.start_server(server_id)
+
+    def shutdown(self):
+        self._closing.set()
+        for server_id in list(self.runtimes):
+            self._do_stop(server_id)
+        self._enqueue(None)
 
     def stop_all(self):
         for server_id in list(self.runtimes.keys()):

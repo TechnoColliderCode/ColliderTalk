@@ -1,6 +1,6 @@
 # Independent TeamTalk transport
 
-This experimental Windows DLL implements a subset of TeamTalk 5 using its own API. The source is in [src](src) and the Python adapter is [IndependentSession](../../backend/independent_session.py). The [preview entry point](../../independent.py) runs the existing Qt interface through [IndependentClient](../../backend/independent_client.py). The regular build and media bot still use BearWare. Do not rename this DLL or copy it over TeamTalk5.dll.
+This experimental Windows DLL implements a subset of TeamTalk 5 using its own API. The source is in [src](src) and the Python adapter is [IndependentSession](../../backend/independent_session.py). The [preview entry point](../../independent.py) runs the existing Qt interface through [IndependentClient](../../backend/independent_client.py). The regular build still uses BearWare. The preview includes a separate local-file media bot. Do not rename this DLL or copy it over TeamTalk5.dll.
 
 ## Build and verify
 
@@ -44,7 +44,7 @@ The loopback server reported version 5.23.0.5209 and protocol 5.14. The test sui
 | Encryption | A TLS request fails against a plaintext endpoint and an untrusted loopback certificate. File connections reuse the selected TLS mode and hostname | Successful TLS sessions and file transfers with a trusted server. Encrypted voice is unavailable |
 | Administration | Read account list without returning passwords, query statistics, create, edit and delete rooms, move, restrict, unrestrict, ban, unban and kick a participant, change subscriptions | Full permissions matrix, persistent configuration changes and account lifecycle through the UI |
 | Accessibility | Live local messages, chat caret and selection stability, keyboard navigation, accessible parent of participant tiles and focus order | Actual NVDA speech, braille, live call announcements and sustained use on Windows |
-| Other features | Existing three-column Qt window retained | Camera, screen sharing, desktop audio, media streams and the media bot |
+| Other features | Existing three-column Qt window retained | Camera, screen sharing, desktop audio, dedicated media streams and the bot's online sources |
 
 ### Experimental voice compatibility
 
@@ -67,9 +67,11 @@ A separate one-time comparison used a stock SDK peer with a virtual output devic
 - File registration runs on the control connection. A separate worker exchanges bytes with the same peer. Downloads require a new local path. The worker checks for session closure before creating a file or sending more upload data.
 - To verify a packaged build, run `tests/smoke_independent.ps1` from PowerShell with the build environment active. It checks the packaged DLL hash, native imports and Python archive before starting the preview offscreen with a temporary profile. It does not install software or launch the regular client.
 
-## Media bot development
+## Independent media bot
 
-The [source-only voice playback adapter](../../backend/media_bot/voice_playback.py) accepts the existing player's FFmpeg stereo PCM, mixes it to mono, and sends paced packets on a dedicated independent voice session. The loopback test uses a generated one-second WAV file and verifies that leaving the channel blocks queued audio. This exercises the voice path only. The media bot runtime, remote commands, media stream protocol, and user controls are still outside the preview.
+The [bot runtime](../../backend/media_bot/independent_bot.py) connects a separate account, joins a configured room, and checks transmission rights. The [playback adapter](../../backend/media_bot/voice_playback.py) mixes the FFmpeg player's stereo PCM to mono and sends paced voice packets. The packaged test plays a generated WAV file on loopback. Tests cover a zero-volume start, a live volume change, authorized playback commands and rejection of a user whose nickname matches an authorized account. File selection remains local. This path does not implement TeamTalk's separate media stream protocol.
+
+The background monitor follows the explicit encryption setting. Loopback certificate tests use an ephemeral test-only trust context to check success, a wrong hostname and an untrusted issuer. Neither the machine's certificate store nor the default verification policy is changed.
 
 ## Requirements before switching the application
 

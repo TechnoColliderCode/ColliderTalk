@@ -262,6 +262,8 @@ class MainWindow(QMainWindow):
             pass
 
     def closeEvent(self, event):
+        if self.independent and self._settings_page is not None:
+            self._settings_page.media_bot_page.manager.shutdown()
         try:
             self.monitor_service.stop_service()
         except Exception:

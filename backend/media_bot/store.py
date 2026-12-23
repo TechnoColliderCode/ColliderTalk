@@ -97,7 +97,7 @@ def _clean_server(raw):
     data["chan_password"] = str(data.get("chan_password") or "")
     data["admins"] = str(data.get("admins") or "").strip()
     try:
-        data["volume"] = max(0, min(250, int(float(data.get("volume") or DEFAULT_VOLUME))))
+        data["volume"] = max(0, min(250, int(float(data.get("volume", DEFAULT_VOLUME)))))
     except Exception:
         data["volume"] = DEFAULT_VOLUME
     try:
