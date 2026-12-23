@@ -3,11 +3,13 @@ import select
 import socket
 import ssl
 import threading
+import time
 
 
 class Relay:
     def __init__(self, context, server_port):
         self.context = context
+        self.delay = 0
         self.server_port = server_port
         self.listener = socket.socket()
         self.listener.bind(("127.0.0.1", 0))
@@ -50,6 +52,8 @@ class Relay:
                             block = src.recv(65536)
                             if not block:
                                 return
+                            if self.delay and len(block) >= 8192:
+                                time.sleep(self.delay)
                             (server if src is secure else secure).sendall(block)
             except (ConnectionError, ssl.SSLError, socket.timeout):
                 return

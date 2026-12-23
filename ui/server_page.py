@@ -192,6 +192,8 @@ class ServerPage(QWidget):
         self.refresh_translations()
 
     def set_current_server(self, entry):
+        if getattr(self.main_window, "independent", False):
+            self.chat_panel.update_transfer("reset", {})
         self.current_server = entry
         self.header_title.setText(entry.name or entry.host)
         self.header_sub.setText(f"{entry.host}:{entry.tcp_port}")

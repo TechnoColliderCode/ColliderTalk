@@ -128,6 +128,11 @@ class IndependentClient:
                     result = getattr(session, method)(*args, **kwargs)
                     if method == "command" and args[0] in ("listaccounts", "listbans", "querystats"):
                         queries.add(result)
+                    if method in ("send_file", "recv_file"):
+                        self.events.put(("transfer_progress", dict(command_id=result, transferred=0,
+                                         size=0, inbound=method == "recv_file")))
+                    if method == "cancel_transfer" and result:
+                        self.events.put(("transfer_cancelled", dict(command_id=args[0])))
                     if method == "do_login":
                         login = result
                     elif method == "join_channel_by_path" and not result:
@@ -199,8 +204,8 @@ class IndependentClient:
                     self.events.put(("text_message", {"message": data}))
             elif event in ("useraccount", "userbanned", "stats"):
                 self.events.put((event, data))
-            elif event == "transfer_failed":
-                self.notice("File transfer failed. Check the destination and server limits.")
+            elif event in ("transfer_failed", "transfer_cancelled", "transfer_progress"):
+                self.events.put((event, data))
             elif event == "serverupdate":
                 self.events.put(("properties", dict(session.server)))
 
@@ -313,7 +318,14 @@ class IndependentClient:
             if name == "addfile":
                 self._files.append(data)
             name, data = ("file_new" if name == "addfile" else "file_remove"), {"file": data}
-        elif name == "file_complete":
+        elif name in ("transfer_progress", "transfer_failed", "transfer_cancelled", "file_complete"):
+            self.window.server_page.chat_panel.update_transfer(name, data)
+            if name == "transfer_failed":
+                self.notice("File transfer failed. " + data.get("reason", "Check the destination and server limits."))
+            elif name == "transfer_cancelled":
+                self.notice("File transfer cancelled.")
+            if name != "file_complete":
+                return
             name, data = "file_transfer", {"transfer": data}
         self.handle(dict(_name=name, **data))
 
@@ -528,6 +540,9 @@ class IndependentClient:
 
     def send_broadcast_message(self, content):
         return self._enqueue("send_broadcast_message", content)
+
+    def cancel_transfer(self, command_id):
+        return self._enqueue("cancel_transfer", command_id)
 
     def send_file(self, local_path, channel_id=0):
         return self._enqueue("send_file", local_path, channel_id)

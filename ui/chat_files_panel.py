@@ -3,7 +3,7 @@
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QTextEdit, QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView,
-    QAbstractItemView, QFileDialog, QMenu, QMessageBox
+    QAbstractItemView, QFileDialog, QMenu, QMessageBox, QProgressBar
 )
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import (
@@ -296,6 +296,15 @@ class ChatFilesPanel(QWidget):
         file_btn_row.addWidget(delete_btn)
 
         files_layout.addLayout(file_btn_row)
+        if getattr(self.server_page.main_window, "independent", False):
+            row = QHBoxLayout()
+            self.transfer_progress = QProgressBar()
+            self.cancel_transfer = QPushButton("Cancel transfer")
+            self.cancel_transfer.clicked.connect(self._cancel_transfer)
+            row.addWidget(self.transfer_progress, 1)
+            row.addWidget(self.cancel_transfer)
+            files_layout.addLayout(row)
+            self.update_transfer("reset", {})
 
         stream_row = QHBoxLayout()
         stream_row.setContentsMargins(12, 0, 12, 12)
@@ -611,6 +620,37 @@ class ChatFilesPanel(QWidget):
             self.files_table.setItem(i, 0, name_item)
             self.files_table.setItem(i, 1, size_item)
             self.files_table.setItem(i, 2, owner_item)
+
+    def update_transfer(self, event, data):
+        active = event == "transfer_progress"
+        bar = self.transfer_progress
+        button = self.cancel_transfer
+        if not active:
+            if button.hasFocus():
+                self.files_table.setFocus()
+            self._transfer_id = None
+        else:
+            if self._transfer_id != data["command_id"]:
+                button.setEnabled(True)
+                self._transfer_id = data["command_id"]
+            label = "Download" if data["inbound"] else "Upload"
+            bar.setAccessibleName(label + " progress")
+            size = data["size"]
+            done = data["transferred"]
+            bar.setRange(0, 100 if size else 0)
+            if size:
+                bar.setValue(min(99, done * 100 // size))
+            bar.setFormat(label + " %p%")
+            bar.setAccessibleDescription(f"{done:,} of {size:,} bytes" if size else "Waiting for the server")
+        bar.setVisible(active)
+        button.setVisible(active)
+
+    def _cancel_transfer(self):
+        client = self.server_page.main_window.client
+        if client and self._transfer_id is not None:
+            client.cancel_transfer(self._transfer_id)
+            self.files_table.setFocus()
+            self.cancel_transfer.setEnabled(False)
 
     def _upload_file(self):
         path, _ = QFileDialog.getOpenFileName(self, tr(self.server_page.main_window.settings_store, "Upload File"))

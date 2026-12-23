@@ -6,6 +6,7 @@ The preview supplies credentials at login. This module never reads saved profile
 import ctypes
 import json
 import secrets
+import time
 from pathlib import Path
 from threading import Lock
 
@@ -178,8 +179,8 @@ class IndependentSession:
     def _register_file(self, path, name, size, cid, upload):
         if self._pending or self._transfer:
             raise TransportError("Wait for the current transfer to finish.")
-        if not cid or not 0 < size <= 8 * 1024 * 1024:
-            raise TransportError("requires a channel and a file of 1 byte to 8 MiB")
+        if not cid or not 0 < size < 2**63:
+            raise TransportError("Select a nonempty file and join a channel first.")
         key = secrets.token_hex(16)
         fields = dict(filename=name, chanid=cid, filetxkey=key)
         if upload:
@@ -187,6 +188,13 @@ class IndependentSession:
         cmd = self.command("regsendfile" if upload else "regrecvfile", **fields)
         self._pending[cmd] = dict(key=key, path=str(path.absolute()), size=size, upload=upload, channel=cid, remote=name)
         return cmd
+
+    def cancel_transfer(self, command_id):
+        if self._pending.pop(command_id, None) is not None:
+            return True
+        if self._transfer and self._transfer[0] == command_id:
+            self._request(op="cancel_transfer")
+        return False
 
     def send_file(self, local_path, channel_id=0):
         path = Path(local_path)
@@ -216,10 +224,17 @@ class IndependentSession:
             command_id, params = self._transfer
             try:
                 size = self._request(op="transfer_result")
-            except TransportError:
+            except TransportError as exc:
                 self._transfer = None
-                return "transfer_failed", {"command_id": command_id}
-            if size is not None:
+                event = "transfer_cancelled" if str(exc) == "transfer cancelled" else "transfer_failed"
+                return event, dict(command_id=command_id, reason=str(exc))
+            if isinstance(size, dict):
+                now = time.monotonic()
+                if now >= self._next_progress:
+                    self._next_progress = now + 0.2
+                    return "transfer_progress", dict(command_id=command_id, size=params["size"],
+                        transferred=size["bytes"], inbound=not params["upload"])
+            elif size is not None:
                 self._transfer = None
                 return "file_complete", dict(command_id=command_id, size=size,
                     local_path=params["path"], remote_name=params["remote"],
@@ -253,14 +268,16 @@ class IndependentSession:
         elif event == "begin":
             self._block_id = int(fields["id"])
         elif event == "end":
-            self._pending.pop(self._block_id, None)
-            self._block_id = None
+            block, self._block_id = self._block_id, None
+            if self._pending.pop(block, None) is not None:
+                return "transfer_failed", dict(command_id=block, reason="Registration refused")
         elif event == "fileaccepted" and self._block_id in self._pending:
             params = self._pending.pop(self._block_id)
             try:
                 self._request(op="transfer", id=int(fields["transferid"]), **params)
             except TransportError:
                 return "transfer_failed", {"command_id": self._block_id}
+            self._next_progress = 0
             self._transfer = self._block_id, params
         elif event == "addfile":
             fid = int(fields["fileid"])

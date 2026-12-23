@@ -8,10 +8,7 @@ use serde_json::{json, Map, Value};
 use std::ffi::{c_char, CStr, CString};
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    mpsc, Arc,
-};
+use std::sync::{atomic::Ordering, mpsc, Arc};
 use std::time::{Duration, Instant};
 
 const LIMIT: usize = 64 * 1024;
@@ -23,7 +20,7 @@ struct Connection {
     peer: std::net::SocketAddr,
     tls: Option<(String, TlsConnector)>,
     transfers: Option<mpsc::Receiver<Result<Value>>>,
-    cancelled: Arc<AtomicBool>,
+    progress: Arc<files::Progress>,
     voice: Option<voice::Voice>,
     user_id: u16,
     channel: u16,
@@ -175,7 +172,7 @@ impl Connection {
             peer,
             tls,
             transfers: None,
-            cancelled: Arc::new(AtomicBool::new(false)),
+            progress: Default::default(),
             voice: None,
             user_id: 0,
             channel: 0,
@@ -315,7 +312,7 @@ impl Connection {
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Release);
+        self.progress.cancel();
     }
 }
 
@@ -339,26 +336,40 @@ impl Session {
                 }
                 let peer = conn.peer;
                 let tls = conn.tls.clone();
-                let cancelled = conn.cancelled.clone();
+                conn.progress = Default::default();
+                let progress = conn.progress.clone();
                 let (send, receive) = mpsc::channel();
                 std::thread::Builder::new()
                     .name("file transfer".into())
                     .spawn(move || {
-                        let _ = send.send(files::transfer(peer, tls.as_ref(), &req, &cancelled));
+                        let _ = send.send(files::transfer(peer, tls.as_ref(), &req, &progress));
                     })
                     .map_err(|_| "file worker unavailable")?;
                 conn.transfers = Some(receive);
+                Ok(Value::Null)
+            }
+            Some("cancel_transfer") => {
+                let conn = self.0.as_mut().ok_or("not connected")?;
+                if conn.transfers.is_some() {
+                    conn.progress.cancel();
+                }
                 Ok(Value::Null)
             }
             Some("transfer_result") => {
                 let conn = self.0.as_mut().ok_or("not connected")?;
                 let rx = conn.transfers.as_ref().ok_or("no file transfer")?;
                 let result = match rx.try_recv() {
-                    Err(mpsc::TryRecvError::Empty) => return Ok(Value::Null),
+                    Err(mpsc::TryRecvError::Empty) => {
+                        return Ok(json!({"bytes":conn.progress.bytes.load(Ordering::Relaxed)}))
+                    }
                     Err(mpsc::TryRecvError::Disconnected) => Err("file worker failed"),
                     Ok(result) => result,
                 };
                 conn.transfers = None;
+                let progress = std::mem::take(&mut conn.progress);
+                if result.is_err() {
+                    progress.check()?;
+                }
                 result
             }
             Some("poll") => self.0.as_mut().ok_or("not connected")?.poll(),

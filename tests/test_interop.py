@@ -38,8 +38,8 @@ class Interop(unittest.TestCase):
         # Temporary default user with multi-login and text rights. No UPnP.
         Path(tmp, "test.xml").write_text(f"""<teamtalk version="5.3">
           <general><auto-save>false</auto-save><upnp>false</upnp></general>
-          <file-storage><files-root>files</files-root><max-diskusage>10000000</max-diskusage>
-          <channel-diskquota>5000000</channel-diskquota></file-storage>
+          <file-storage><files-root>files</files-root><max-diskusage>100000000</max-diskusage>
+          <channel-diskquota>50000000</channel-diskquota></file-storage>
           <users><user><username>tester</username><password>{self.password}</password>
           <user-type>1</user-type><user-rights>12842503</user-rights></user>
           <user><username>listener</username><password>{self.password}</password>
@@ -585,6 +585,22 @@ class Interop(unittest.TestCase):
         until(lambda: save.called)
         save.assert_called_once_with("tester", image)
         self.assertNotIn("CTPFP|", page.chat_panel.chat_display.toPlainText())
+        panel = page.chat_panel
+        panel._switch_tab("Files")
+        panel.files_table.setFocus()
+        panel.update_transfer("transfer_progress", dict(command_id=99, transferred=5, size=10, inbound=True))
+        self.assertIs(self.app.focusWidget(), panel.files_table)
+        progress = QAccessible.queryAccessibleInterface(panel.transfer_progress)
+        self.assertEqual(progress.valueInterface().currentValue(), 50)
+        self.assertEqual(panel.transfer_progress.accessibleName(), "Download progress")
+        with patch.object(client, "cancel_transfer") as cancel:
+            panel.cancel_transfer.setFocus()
+            QTest.keyClick(panel.cancel_transfer, Qt.Key_Space)
+            cancel.assert_called_once_with(99)
+            self.assertIs(self.app.focusWidget(), panel.files_table)
+        panel.update_transfer("transfer_cancelled", {})
+        self.assertTrue(panel.cancel_transfer.isHidden())
+        panel._switch_tab("Chat")
         page.leave_btn.setFocus()
         QTest.keyClick(page.leave_btn, Qt.Key_Tab)
         self.assertIs(self.app.focusWidget(), page.voice_grid._tiles[0])
@@ -639,6 +655,46 @@ class Interop(unittest.TestCase):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(self.temp / "temp.crt", self.temp / "temp.key")
         return context
+
+    def test_large_tls_transfer_cancel_and_retry(self):
+        from tls_relay import Relay
+        relay = Relay(self.local_tls_server(), self.port)
+        self.addCleanup(relay.close)
+        client = self.enterContext(IndependentSession(DLL))
+        client.connect("127.0.0.1", relay.port, encrypted=True, ca_pem=(self.temp / "temp.crt").read_text())
+        client.do_login("Transfer", "tester", self.password)
+        self.wait(client, "end")
+        client.join_channel_by_path("/")
+        self.wait(client, "joined")
+        self.wait(client, "end")
+        src = self.temp / "large.bin"
+        with src.open("wb") as stream:
+            for i in range(192):
+                stream.write(bytes([i]) * 65536)
+        client.send_file(src)
+        self.wait(client, "file_complete")
+        if not client.channel_files():
+            self.wait(client, "addfile")
+        fid = client.channel_files()[0]["file_id"]
+        dst = self.temp / "copy.bin"
+        relay.delay = 0.004
+        command = client.recv_file(fid, dst)
+        progress = self.wait(client, "transfer_progress")
+        if not progress["transferred"]:
+            progress = self.wait(client, "transfer_progress")
+        self.assertTrue(0 < progress["transferred"] < src.stat().st_size)
+        self.assertFalse(dst.exists())
+        client.cancel_transfer(command)
+        self.wait(client, "transfer_cancelled")
+        self.assertFalse(dst.exists())
+        self.assertFalse(list(self.temp.glob(".collidertalk-*")))
+        relay.delay = 0
+        client.change_nickname("Retry")
+        self.wait(client, "updateuser")
+        client.recv_file(fid, dst)
+        self.wait(client, "file_complete")
+        import filecmp
+        self.assertTrue(filecmp.cmp(src, dst, shallow=False))
 
     def test_authenticated_control_and_file_tls(self):
         from tls_relay import Relay

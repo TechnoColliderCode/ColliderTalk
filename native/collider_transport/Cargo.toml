@@ -13,6 +13,7 @@ opus = "0.4"
 serde_json = "1"
 speex-sys = "0.4.0"
 speexdsp-resampler = "0.1.0"
+tempfile = "3.27.0"
 
 [profile.release]
 strip = true
