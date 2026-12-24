@@ -54,6 +54,9 @@ def run(app, window_type):
         return 17
     if not viewer.signer.verify_owner(grant.identity.code):
         return 19
+    signed = grant.screen(1, 51, 20, picture[:20, :51].tobytes())
+    if not viewer.signer.accept_screen(unpack(signed)[1]) or viewer.presentation().get("data") != picture[:20, :51].tobytes():
+        return 21
     proof = unpack(viewer.signer.proof(1, 42, 10, 5))[1]
     marker = struct.pack("<BBHHII", 1, 42, 10, 5, 0xffffffff, 0)
     if grant.match(proof, proof=True) is not None or grant.match(marker) != marker:

@@ -968,15 +968,20 @@ class Interop(unittest.TestCase):
             self.assertIsNone(desktop.controller)
             self.assertTrue(chat.hasFocus())
             grid._tiles[1].setFocus()
-            from marker_auth import MarkerGrant, MarkerSigner, unpack
-            signer = MarkerSigner()
+            from marker_auth import MarkerGrant, unpack
+            signer = viewer.signer
             self.assertTrue(desktop.grant(uid, signer.code))
             invitation = self.wait(peer, "text_message")
             self.assertEqual(invitation["msg_type"], 4)
             tag, data = unpack(invitation["message"])
             self.assertEqual(tag, "challenge")
             self.assertTrue(signer.challenge(data, client.my_channel_id, client.my_user_id, uid, desktop.session))
+            tag, signed = unpack(self.wait(peer, "text_message")["message"])
+            self.assertEqual(tag, "screen")
+            self.assertTrue(signer.accept_screen(signed))
+            self.assertIn("blocked", viewer.presentation())
             self.assertTrue(signer.verify_owner(desktop.auth.identity.code))
+            self.assertEqual(viewer.presentation()["data"], screen.tobytes())
             peer.desktop_input_packet(client.my_user_id, desktop.session, 61, [(10, 5, 0xffffffff, 0)])
             until(lambda: 61 in desktop.auth.marks)
             self.assertIsNone(desktop.marker)
@@ -1011,6 +1016,13 @@ class Interop(unittest.TestCase):
             self.wait(peer, "end")
             until(lambda: view.signer.context is not None)
             self.assertTrue(view.signer.verify_owner(grant.identity.code))
+            self.assertIn("blocked", client.take_desktop_frame(uid))
+            self.assertFalse(desktop.point(uid, view, 2, 3))
+            proof = grant.screen(710, 102, 40, screen.tobytes())
+            peer.command("message", type=4, destuserid=client.my_user_id, content=proof)
+            self.wait(peer, "end")
+            until(lambda: client.take_desktop_frame(uid).get("verification") == "Verified screen")
+            self.assertEqual(client.take_desktop_frame(uid)["data"], screen.tobytes())
             self.assertTrue(desktop.point(uid, desktop.views[uid], 2, 3))
             tag, evidence = unpack(self.wait(peer, "text_message")["message"])
             self.assertEqual(tag, "proof")
@@ -1032,7 +1044,21 @@ class Interop(unittest.TestCase):
             peer.command("message", type=4, destuserid=client.my_user_id, content=grant.end_notice)
             self.wait(peer, "end")
             until(lambda: view.signer.ended)
+            self.assertIn("blocked", client.take_desktop_frame(uid))
             self.assertFalse(desktop.point(uid, view, 2, 3))
+            desktop.receive(dict(kind=15, user_id=uid))
+            for body in encode(screen, 6, None):
+                desktop.receive(dict(kind=11, user_id=uid, timestamp=800, body=body))
+            self.assertIn("blocked", client.take_desktop_frame(uid))
+            with (patch.object(window.server_page, "selected_desktop_sharer", return_value=uid),
+                  patch("ui.desktop_viewer.QMessageBox.question") as confirm):
+                from PySide6.QtWidgets import QMessageBox
+                confirm.return_value = QMessageBox.StandardButton.No
+                controls._resume_unsigned()
+                self.assertIn("blocked", client.take_desktop_frame(uid))
+                confirm.return_value = QMessageBox.StandardButton.Yes
+                controls._resume_unsigned()
+                self.assertEqual(client.take_desktop_frame(uid)["verification"], "Unsigned screen")
             with patch("desktop_audio.DesktopAudioCapture") as factory:
                 source = factory.return_value
                 source.error = None

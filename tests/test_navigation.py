@@ -94,6 +94,31 @@ class ServerNavigation(unittest.TestCase):
             widget.refresh()
             self.assertFalse(ok.isEnabled())
 
+    def test_keyboard_verify_without_marking(self):
+        from PySide6.QtWidgets import QPushButton, QDialog, QVBoxLayout
+        from marker_auth import MarkerSigner, MarkerGrant, unpack
+        from ui.desktop_viewer import PointVerification
+        signer = MarkerSigner()
+        grant = MarkerGrant(signer.code, 1, 2, 3, 4)
+        self.assertTrue(signer.challenge(unpack(grant.challenge)[1], 1, 2, 3, 4))
+        dialog = QDialog(self.page)
+        self.addCleanup(dialog.close)
+        button = QPushButton("Send pointer")
+        widget = PointVerification(signer, button)
+        widget.pin.setText(grant.identity.code)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(widget)
+        layout.addWidget(button)
+        dialog.show()
+        widget.verify.setFocus()
+        self.app.processEvents()
+        self.assertTrue(widget.verify.hasFocus())
+        QTest.keyClick(widget.verify, Qt.Key.Key_Space)
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Rejected)
+        self.assertTrue(signer.verified)
+        self.assertEqual(signer.counter, 0)
+
     def test_voice_grid_reference_colors(self):
         from ui.style import MAIN_STYLESHEET
 
@@ -108,6 +133,58 @@ class ServerNavigation(unittest.TestCase):
         for tile in grid._tiles:
             point = tile.mapTo(grid, QPoint(40, 40))
             self.assertEqual(image.pixelColor(point * scale).name(), "#252525")
+
+    def test_signed_screen_reassembly_and_tamper(self):
+        import numpy as np
+        from unittest.mock import patch
+        from independent_desktop import Viewer, encode
+        from marker_auth import MarkerGrant, unpack
+        pixels = np.random.default_rng(19).integers(0, 256, (40, 102, 4), dtype=np.uint8)
+        view = Viewer()
+        parts = encode(pixels, 9, None)
+        view.receive(2, 100, parts[0])
+        signer = view.signer
+        grant = MarkerGrant(signer.code, 1, 2, 3, 9)
+        self.assertTrue(signer.challenge(unpack(grant.challenge)[1], 1, 2, 3, 9))
+        self.assertTrue(signer.verify_owner(grant.identity.code))
+        def sign(stamp, image):
+            return unpack(grant.screen(stamp, 102, 40, image.tobytes()))[1]
+        proof = sign(100, pixels)
+        self.assertFalse(signer.accept_screen(proof[:-1] + bytes([proof[-1] ^ 1])))
+        self.assertTrue(signer.accept_screen(proof))
+        self.assertFalse(signer.accept_screen(proof))
+        for part in reversed(parts[2:]):
+            view.receive(2, 100, part)
+        self.assertIn("blocked", view.presentation())
+        view.receive(2, 100, parts[1])
+        self.assertEqual(view.presentation()["data"], pixels.tobytes())
+        changed = pixels.copy()
+        changed[0, 0, 0] ^= 1
+        for part in encode(changed, 9, pixels):
+            view.receive(2, 101, part)
+        self.assertIn("blocked", view.presentation())
+        self.assertTrue(signer.accept_screen(sign(101, pixels)))
+        self.assertIn("failed", view.presentation()["blocked"])
+        canvas = self.page.desktop_viewer
+        with patch("ui.accessibility.announce") as announce:
+            canvas.update_frame(view.presentation())
+            self.assertIsNone(canvas.canvas._image)
+            self.assertIn("failed", canvas.canvas.accessibleName())
+            announce.assert_called_once()
+        for part in encode(pixels, 9, changed):
+            view.receive(2, 102, part)
+        self.assertTrue(signer.accept_screen(sign(102, pixels)))
+        self.assertFalse(signer.accept_screen(proof))
+        self.assertEqual(view.presentation()["data"], pixels.tobytes())
+        self.assertIsNone(view.receive(2, 100, parts[0]))
+        self.assertEqual(view.timestamp, 102)
+        with patch("independent_desktop.time.monotonic", return_value=signer.deadline - 40):
+            self.assertIn("blocked", view.presentation())
+        other = MarkerGrant(signer.code, 1, 2, 3, 9)
+        self.assertFalse(signer.accept_screen(unpack(other.screen(103, 102, 40, pixels.tobytes()))[1]))
+        self.assertTrue(signer.end(unpack(grant.end_notice)[1]))
+        self.assertFalse(signer.accept_screen(sign(104, pixels)))
+        self.assertIn("blocked", view.presentation())
 
     def test_dense_screen_progress_and_timeout(self):
         import numpy as np

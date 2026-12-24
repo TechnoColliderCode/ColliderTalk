@@ -66,14 +66,16 @@ The preview keeps completed chat and the current draft during automatic reconnec
 
 **New media controls are experimental.** The Camera button uses the chosen Qt camera. Share Screen asks for confirmation before broadcasting the primary screen. Screen audio defaults to off. The Files panel's Stream Media button sends a local audio or video file separately from voice. Muting the microphone does not stop a file stream. Use Stop Stream to end it. For audio with a screen share, enable **Ask about desktop audio when sharing a screen** in Sound Settings. Each share defaults to **Screen only**. Choose **Single Application** for better privacy. **Entire Desktop** can send calls, notifications and speech. Exclusion filters one detected screen reader process tree and cannot cover speech from other processes. If Windows cannot apply the filter, audio stops. The microphone and screen audio have separate controls. Use **Stop shared audio** to keep sharing the screen silently. Stop audio before streaming a file.
 
-### Signed pointing
+### Signed screen images and pointing
 
-Use the same updated ColliderTalk independent preview at both ends. Signed pointing marks a location in the sharer's preview. Windows clicks and typing remain disabled.
+Use the updated ColliderTalk independent preview at both ends. A screen share starts as **Unsigned screen**. Signing covers the viewer selected for the 60-second pointing grant. Other participants continue to see the ordinary unsigned share. Signatures do not hide the screen from them. Windows clicks and typing remain disabled.
 
 1. The viewer opens **Send pointer**. The sharer opens **Allow pointing** and chooses the viewer by name and ID. Both people have a read-only public code they can read with the arrow keys.
 2. Verify both complete codes through a trusted route, for example in person. Each person enters the other person's 32 hexadecimal characters. Spaces and capitalization do not matter. A code delivered solely by an untrusted server cannot establish the person's identity. All pointing messages travel through TeamTalk.
-3. The sharer tabs to **Allow pointing** and presses Space. Escape cancels. Once the invitation arrives and the code matches, the viewer chooses horizontal and vertical percentages and presses **Send pointer**. The sharer sees the marker and can hear its position. The viewer receives a signed confirmation.
+3. The sharer tabs to **Allow pointing** and presses Space. Escape cancels. Once the invitation arrives and the code matches, the viewer can choose **Verify screen without pointing**. This checks the screen without sending a marker. The underlying permission still allows pointing. To mark a location, choose horizontal and vertical percentages and press **Send pointer**. The viewer receives a signed confirmation.
 4. To end the 60-second grant early, choose **Revoke pointing** or press **Ctrl+Shift+F12** while ColliderTalk has focus, including in chat or a ColliderTalk dialog. The sharer stops accepting markers immediately. Updated viewers also stop sending signed points when the end notice arrives. If the notice cannot reach the viewer, the grant still expires locally.
+
+Look for **Verified screen**. If the image is incomplete, stale or fails verification, the viewer hides it and blocks pointing. A signed session ends with the grant. To continue viewing, request another grant or deliberately choose **View unsigned** and confirm. That choice only affects the local viewer.
 
 This needs both desktop input and private custom messages. If either is unavailable, signed pointing fails. Earlier previews cannot verify the updated protocol. The optional unverified checkboxes skip identity checks for markers. Leave both unchecked for signed pointing.
 

@@ -79,7 +79,7 @@ class MarkerAuthentication(unittest.TestCase):
         client = Mock(my_channel_id=5)
         client.my_account_info.return_value = {"user_type": 2}
         media = Media(client)
-        view = SimpleNamespace(session=7, signer=self.signer, updated=0,
+        view = SimpleNamespace(session=7, signer=self.signer, updated=0, presentation=lambda: {"data": b"test"},
                                surface=SimpleNamespace(width=100, height=100))
         media.desktop.views[10] = view
         session = Mock(channel_id=5)

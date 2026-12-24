@@ -136,6 +136,7 @@ class Media:
         if self.desktop.awaiting and self.desktop.awaiting[0] == uid:
             self.desktop.awaiting = None
         self.desktop.views.pop(uid, None)
+        self.desktop.signed_views.discard(uid)
         self.frames.pop(uid, None)
         for kind in (5, 9):
             self.decoders.pop((uid, kind), None)
@@ -147,6 +148,7 @@ class Media:
         self.send.clear()
         self.desktop.awaiting = None
         self.desktop.views.clear()
+        self.desktop.signed_views.clear()
         self.frames.clear()
         self.decoders.clear()
 

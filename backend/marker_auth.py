@@ -4,6 +4,7 @@ import hashlib
 import secrets
 import struct
 import time
+from typing import NamedTuple
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
@@ -12,6 +13,16 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 PREFIX = "CTPOINT2|"
 _CONTEXT = struct.Struct(">IHHB16s")  # channel, owner, viewer, desktop, grant nonce
 _MARK = struct.Struct("<BBHHII")
+_SCREEN = struct.Struct(">IIHH32s")  # grant sequence, UDP timestamp, width, height, digest
+
+
+class ScreenProof(NamedTuple):
+    counter: int
+    stamp: int
+    width: int
+    height: int
+    digest: bytes
+    received: float
 
 
 def fingerprint(public):
@@ -56,6 +67,7 @@ class MarkerSigner:
         self.verified = False
         self.ended = False
         self.seen = set()
+        self.screen = None
 
     def challenge(self, data, channel, owner, viewer, sid):
         if len(data) != _CONTEXT.size + 16 + 32 + 64:
@@ -74,6 +86,7 @@ class MarkerSigner:
             return False
         self.verified = False
         self.owner = public
+        self.screen = None
         self.seen.add(context)
         self.context = context
         self.ended = False
@@ -99,6 +112,22 @@ class MarkerSigner:
             return True
         except InvalidSignature:
             return False
+
+    def accept_screen(self, data):
+        """Track only the newest signed update. Pinning is checked again at display."""
+        if (not self.context or self.ended or time.monotonic() >= self.deadline
+                or len(data) != _SCREEN.size + 64):
+            return False
+        payload = data[:-64]
+        try:
+            self.owner.verify(data[-64:], owner_bytes(b"screen-rgb32", self.context, payload))
+        except InvalidSignature:
+            return False
+        counter, stamp, width, height, digest = _SCREEN.unpack(payload)
+        if not counter or (self.screen and counter <= self.screen.counter):
+            return False
+        self.screen = ScreenProof(counter, stamp, width, height, digest, time.monotonic())
+        return True
 
     def end(self, signature=None):
         if not self.context or self.ended:
@@ -139,6 +168,7 @@ class MarkerGrant:
         self.challenge = pack("challenge", self.context + key.sign(owner_bytes(b"grant", self.context)))
         self.end_notice = pack("end", key.sign(owner_bytes(b"end", self.context)))
         self.last = 0
+        self.screen_counter = 0
         self.deadline = time.monotonic() + 60
         self.marks = {}
         self.proofs = {}
@@ -147,6 +177,14 @@ class MarkerGrant:
         payload = bytes([self.last, seq])
         signature = self.identity.key.sign(owner_bytes(b"receipt", self.context, payload))
         return pack("receipt", payload + signature)
+
+    def screen(self, stamp, width, height, pixels):
+        if len(pixels) != width * height * 4 or not width or not height:
+            raise ValueError("Expected tightly packed RGB32 pixels")
+        self.screen_counter += 1
+        payload = _SCREEN.pack(self.screen_counter, stamp, width, height, hashlib.sha256(pixels).digest())
+        signature = self.identity.key.sign(owner_bytes(b"screen-rgb32", self.context, payload))
+        return pack("screen", payload + signature)
 
     def match(self, data, proof=False):
         now = time.monotonic()

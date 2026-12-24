@@ -3,7 +3,7 @@
 import time
 
 from PySide6.QtWidgets import (
-    QPushButton, QDialog, QDialogButtonBox, QSpinBox, QFormLayout,
+    QPushButton, QDialog, QDialogButtonBox, QSpinBox, QFormLayout, QMessageBox,
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QComboBox, QLineEdit, QCheckBox
 )
 from PySide6.QtCore import Qt, QRectF, QEvent, QTimer
@@ -151,6 +151,10 @@ class PointVerification(QWidget):
         self.pin.setAccessibleName("Sharer verification code, 32 hexadecimal characters")
         self.pin.setAccessibleDescription("Enter the full code you verified with the sharer through a trusted route.")
         form.addRow("&Sharer code", self.pin)
+        self.verify = QPushButton("Verify screen &without pointing")
+        self.verify.setAutoDefault(False)
+        self.verify.clicked.connect(self.verify_only)
+        form.addRow(self.verify)
         self.legacy = QCheckBox("Send an &unverified marker to an older client")
         form.addRow(self.legacy)
         self.status = QLabel()
@@ -161,6 +165,10 @@ class PointVerification(QWidget):
         self.timer.timeout.connect(self.refresh)
         self.timer.start(200)
         self.refresh()
+
+    def verify_only(self):
+        if isinstance(self.window(), QDialog) and self.signer.verify_owner("".join(self.pin.text().lower().split())):
+            self.window().reject()
 
     def refresh(self):
         signer = self.signer
@@ -187,6 +195,7 @@ class PointVerification(QWidget):
                 from .accessibility import announce
                 announce(message)
         self.ok.setEnabled(legacy or ((signer.verified or signer.matches_owner(code)) and not signer.ended))
+        self.verify.setEnabled(not signer.verified and signer.matches_owner(code))
 
 
 class DesktopViewer(QWidget):
@@ -211,6 +220,9 @@ class DesktopViewer(QWidget):
         header_layout.setSpacing(8)
 
         title = QLabel(tr(server_page.main_window.settings_store, "Screen Share"))
+        self.title = title
+        self._display_uid = None
+        self._last_status = ""
         title.setStyleSheet(f"color: {ACCENT}; font-weight: bold; font-size: 12px;")
         header_layout.addWidget(title)
 
@@ -237,9 +249,13 @@ class DesktopViewer(QWidget):
             QApplication.instance().installEventFilter(self)
             self.point = QPushButton("Send pointer")
             self.point.clicked.connect(self._point)
+            self.resume = QPushButton("View unsigned")
+            self.resume.setAccessibleDescription("Stop requiring signed images from this participant after the grant ends.")
+            self.resume.clicked.connect(self._resume_unsigned)
+            self.resume.hide()
             self.stop_sound = QPushButton("Stop shared audio")
             self.stop_sound.clicked.connect(self._stop_sound)
-            for button in (self.grant, self.point, self.stop_sound):
+            for button in (self.grant, self.point, self.resume, self.stop_sound):
                 header_layout.addWidget(button)
         layout.addWidget(header)
 
@@ -263,6 +279,13 @@ class DesktopViewer(QWidget):
 
     def sync_controls(self, client, uid):
         desktop = client.media.desktop
+        if uid != self._display_uid:
+            self._display_uid = uid
+            self._last_status = ""
+            self._last_seq.clear()
+            self.title.setText("Screen Share")
+            self.canvas.setAccessibleName("Screen Share")
+            self.canvas.set_placeholder("Waiting for screen")
         self.grant.setVisible(bool(desktop.session))
         self.grant.setText("Revoke pointing" if desktop.controller else "Allow pointing")
         if desktop.controller:
@@ -277,16 +300,19 @@ class DesktopViewer(QWidget):
         self.stop_sound.setVisible(client.is_desktop_audio_sharing())
         self.point.setVisible(uid in desktop.views)
         view = desktop.views.get(uid)
+        self.resume.setVisible(bool(view and view.signed_only and view.signer
+                                    and (view.signer.ended or not view.signer.context)))
         if view and view.signer:
             if view.signer.ended:
                 status = "Signed pointing ended. Open to read your code for a new grant."
             elif view.signer.verified:
-                status = "Signed pointing is active."
+                status = self._last_status or "Waiting for signed screen."
             elif view.signer.context:
                 status = "Open and verify the sharer's code."
             else:
                 status = "Open to read your verification code."
-            self.point.setAccessibleDescription(status)
+            if self.point.accessibleDescription() != status:
+                self.point.setAccessibleDescription(status)
         marker = desktop.marker
         self.canvas.marker = marker if uid == -1 and marker and marker[2] > time.monotonic() else None
         index = self.sharer_combo.findData(uid)
@@ -294,6 +320,29 @@ class DesktopViewer(QWidget):
             self.sharer_combo.blockSignals(True)
             self.sharer_combo.setCurrentIndex(index)
             self.sharer_combo.blockSignals(False)
+
+    def _resume_unsigned(self):
+        window = self.server_page.main_window
+        client = window.client
+        uid = self.server_page.selected_desktop_sharer()
+        view = client.media.desktop.views.get(uid) if client else None
+        if not view or not view.signed_only:
+            return
+        signer, context = view.signer, view.signer.context
+        if context and not signer.ended:
+            return
+        answer = QMessageBox.question(self, "View unsigned screen",
+            "Show this participant's screen without checking image signatures? This does not grant pointing.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        if (answer == QMessageBox.StandardButton.Yes and window.client is client
+                and uid == self.server_page.selected_desktop_sharer()
+                and client.media.desktop.views.get(uid) is view and view.signer is signer
+                and signer.context == context):
+            client.media.desktop.signed_views.discard(uid)
+            view.signed_only = False
+            from marker_auth import MarkerSigner
+            view.signer = MarkerSigner()
+            client.notice("Unsigned screen viewing enabled.")
 
     def _stop_sound(self):
         client = self.server_page.main_window.client
@@ -353,6 +402,7 @@ class DesktopViewer(QWidget):
         send.setAutoDefault(False)
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
         verification = PointVerification(signer, send)
+        verification.legacy.setHidden(view.signed_only)
         form.addRow(verification)
         coords = []
         for label in ("Percent &across", "Percent &down"):
@@ -379,7 +429,9 @@ class DesktopViewer(QWidget):
                 return
             x = coords[0].value() * (view.surface.width - 1) // 100
             y = coords[1].value() * (view.surface.height - 1) // 100
-            if not desktop.point(uid, view, x, y, legacy=not signer.context and verification.legacy.isChecked()):
+            if signer.context and (frame := view.presentation()) and frame.get("blocked"):
+                client.notice(frame["blocked"] + " No marker sent.")
+            elif not desktop.point(uid, view, x, y, legacy=not signer.context and verification.legacy.isChecked()):
                 client.notice("Cannot send pointer. Check desktop input rights and the active share.")
         dialog.deleteLater()
 
@@ -409,6 +461,23 @@ class DesktopViewer(QWidget):
         if not frame:
             return
         uid = self.server_page.selected_desktop_sharer()
+        state = frame.get("blocked") or frame.get("verification")
+        if state and state != self._last_status:
+            self._last_status = state
+            self.canvas.setAccessibleName(state)
+            if "verification failed" in state:
+                from .accessibility import announce
+                announce(state)
+        if frame.get("blocked"):
+            self._last_seq.pop(uid, None)
+            self.canvas.set_placeholder(frame["blocked"])
+            self.title.setText("Screen hidden")
+            return
+        if frame.get("verification"):
+            status = frame["verification"]
+            if self.title.text() != status:
+                self.title.setText(status)
+                self._last_seq.pop(uid, None)
         seq = frame.get("seq", 0)
         if uid is not None and self._last_seq.get(uid) == seq:
             return
@@ -447,6 +516,9 @@ class DesktopViewer(QWidget):
             pass
 
     def reset(self):
+        self._display_uid = None
+        self._last_status = ""
+        self.title.setText("Screen Share")
         self._last_seq.clear()
         self.sharer_combo.blockSignals(True)
         self.sharer_combo.clear()

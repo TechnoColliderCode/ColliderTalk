@@ -691,7 +691,7 @@ class IndependentClient:
     def take_desktop_frame(self, uid):
         view = self.media.desktop.views.get(uid)
         if view and view.surface:
-            return dict(view.surface.frame(), seq=view.seq)
+            return view.presentation()
 
     def get_video_capture_devices(self):
         return self.media.devices()

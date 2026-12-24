@@ -1,4 +1,5 @@
 """Bounded RGB32 desktop updates over the existing media socket."""
+import hashlib
 import secrets
 import struct
 import time
@@ -68,13 +69,45 @@ def encode(image, session, previous):
 
 
 class Viewer:
-    def __init__(self):
+    def __init__(self, signed_only=False):
+        self.signed_only = signed_only
         self.signer = None
         self.surface = self.session = self.timestamp = None
         self.updated = time.monotonic()
         self.parts = {}
         self.seen = set()
         self.seq = 0
+        self.count = 0
+        self._checked = self._snapshot = None
+
+    def presentation(self):
+        """Only return a complete immutable snapshot during a signed grant."""
+        signer = self.signer
+        if not self.surface or not signer:
+            return None
+        if not signer.context:
+            if self.signed_only:
+                return {"blocked": "Screen session changed. Verify a new grant."}
+            return dict(self.surface.frame(), seq=self.seq, verification="Unsigned screen")
+        now = time.monotonic()
+        if signer.ended or now >= signer.deadline:
+            return {"blocked": "Signed viewing ended. Request a new grant."}
+        if not signer.verified:
+            return {"blocked": "Screen hidden. Verify the sharer's code in Send pointer."}
+        descriptor = signer.screen
+        if (not descriptor or descriptor.stamp != self.timestamp or len(self.seen) != self.count
+                or self.parts or now - descriptor.received >= 8):
+            return {"blocked": "Waiting for a complete signed screen."}
+        key = (signer.context, self.timestamp, self.seq, descriptor)
+        if key != self._checked:
+            frame = self.surface.frame()
+            self._checked, self._snapshot = key, None
+            if (frame["width"] == descriptor.width and frame["height"] == descriptor.height
+                    and hashlib.sha256(frame["data"]).digest() == descriptor.digest):
+                self._snapshot = dict(frame, seq=self.seq, verification="Verified screen")
+        if self._snapshot is None:
+            return {"blocked": "Screen verification failed. Image hidden."}
+        return dict(self._snapshot)
 
     def receive(self, uid, stamp, body):
         parts = fields(body)
@@ -85,6 +118,8 @@ class Viewer:
             if fmt != 4 or not (0 < width <= 1920 and 0 < height <= 1080) or index:
                 return
             if sid != self.session:
+                if self.signer and self.signer.context:
+                    return
                 self.signer = MarkerSigner()
             if sid != self.session or self.timestamp != stamp:
                 self.surface = DesktopSurface(width, height)
@@ -99,6 +134,9 @@ class Viewer:
             self.parts.clear()
             self.seen.clear()
             self.timestamp = stamp
+            self.count = count
+        elif count != self.count:
+            return
         if index not in self.seen:
             for tag, length in ((3, 3), (5, 4)):
                 if tag not in parts:
@@ -134,6 +172,7 @@ class Desktop:
     def __init__(self, media):
         self.media = media
         self.views = {}
+        self.signed_views = set()
         self.session = 0
         self.previous = None
         self.pending = {}
@@ -163,7 +202,14 @@ class Desktop:
             if not client._command("message", type=4, destuserid=uid, content=self.auth.challenge):
                 self.revoke()
                 return False
+            if self.previous is not None:
+                self._sign_screen()
         return True
+
+    def _sign_screen(self):
+        height, width, _ = self.previous.shape
+        proof = self.auth.screen(self.stamp, width, height, self.previous.tobytes())
+        self.media.client._command("message", type=4, destuserid=self.controller, content=proof)
 
     def revoke(self):
         self.permission_generation += 1
@@ -193,6 +239,10 @@ class Desktop:
             return False
         if legacy != (view.signer.context is None):
             return False
+        if legacy and view.signed_only:
+            return False
+        if not legacy and not (view.presentation() or {}).get("data"):
+            return False
         self.sequence = (self.sequence + 1) % 256
         if not legacy:
             proof = view.signer.proof(view.session, self.sequence, x, y)
@@ -219,6 +269,9 @@ class Desktop:
         if tag == "proof" and uid == self.controller and self.auth:
             if client.window.server_page.user_subscriptions(user) & 128:
                 self._marker(uid, data, proof=True)
+        elif tag == "screen" and (view := self.views.get(uid)) and view.signer:
+            if client.window.server_page.user_subscriptions(user) & 64:
+                view.signer.accept_screen(data)
         elif tag == "end" and (view := self.views.get(uid)) and view.signer:
             self.end_viewer_grant(uid, view, data)
         elif tag == "receipt" and (view := self.views.get(uid)) and view.signer:
@@ -228,6 +281,8 @@ class Desktop:
                 client.notice("Sharer confirmed the signed pointer.")
         elif tag == "challenge" and (view := self.views.get(uid)) and view.signer:
             if view.signer.challenge(data, client.my_channel_id, uid, client.my_user_id, view.session):
+                self.signed_views.add(uid)
+                view.signed_only = True
                 client.notice("Pointing invitation received. Verify the sharer's code in Send pointer.")
 
     def pointer_input(self, uid, kind, body):
@@ -324,7 +379,6 @@ class Desktop:
                 self.stop()
                 self.media.client.notice("Screen capture unavailable.")
                 return
-            self.stamp = clock()
             if now - self.last_full >= 5:
                 self.previous = None
                 self.last_full = now
@@ -332,7 +386,10 @@ class Desktop:
             if not self.pending:
                 self.next_send = now + .5
                 return
+            self.stamp = clock()
             self.previous = image
+            if self.auth:
+                self._sign_screen()
             self.last_progress = now
         if now - self.last_progress > 8:
             self.stop()
@@ -350,7 +407,9 @@ class Desktop:
             elif kind == 11 and uid:
                 if uid not in self.views and len(self.views) >= 4:
                     return
-                viewer = self.views.setdefault(uid, Viewer())
+                if uid not in self.views:
+                    self.views[uid] = Viewer(uid in self.signed_views)
+                viewer = self.views[uid]
                 ack = viewer.receive(uid, packet["timestamp"], packet["body"])
                 if ack:
                     self.media.send.append((self.media.client.my_channel_id, self, 13, clock(), [ack]))
