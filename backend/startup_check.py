@@ -21,6 +21,18 @@ def run(app, window_type):
     assert reader_name() == reader_backend()[1]
     assert {"vp8", "libvpx", "ffv1", "pcm_s16le"} <= av.codecs_available
     assert not {"h264", "hevc", "aac", "av1", "vp9"} & av.codecs_available, "Unexpected media decoder"
+    if sys.platform == "darwin" and getattr(sys, "frozen", False):
+        from PySide6.QtCore import QCameraPermission, QMicrophonePermission, Qt, qInstallMessageHandler
+        diagnostics = []
+        previous = qInstallMessageHandler(lambda kind, context, message: diagnostics.append(message))
+        try:
+            for permission in (QCameraPermission(), QMicrophonePermission()):
+                assert app.checkPermission(permission) in tuple(Qt.PermissionStatus)
+        finally:
+            qInstallMessageHandler(previous)
+        assert not any("could not find permission plugin" in item.lower() or
+                       "usage description" in item.lower() for item in diagnostics), diagnostics
+        print("Bundled macOS camera and microphone permission backends checked without requesting access.")
     window = window_type(independent=True)
     window.show()
 
