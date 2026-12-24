@@ -20,6 +20,10 @@ class WebLoginError(Exception):
     """Only fixed, user-facing messages. Never include a URL or response."""
 
 
+class TokenRejected(WebLoginError):
+    """The identity provider rejected client authorization."""
+
+
 def _request(action, **params):
     # BearWare's WebLogin API uses query parameters. Never redirect a request
     # or expose HTTP exceptions, which can contain the request target.
@@ -33,6 +37,8 @@ def _request(action, **params):
         connection.request("GET", "/teamtalk/weblogin.php?" + query,
                            headers={"Cache-Control": "no-store", "Accept": "application/xml, text/xml"})
         response = connection.getresponse()
+        if action == "clientauth" and response.status == 401:
+            raise TokenRejected("BearWare.dk rejected the sign-in token. Sign in again in Settings or use a one-time sign-in.")
         if response.status != 200:
             raise WebLoginError("BearWare.dk did not accept the sign-in request.")
         raw = response.read(16385)
@@ -46,7 +52,7 @@ def _request(action, **params):
         token = (account.findtext("token") or "").strip()
         if not username or (action == "auth" and not token):
             raise WebLoginError("BearWare.dk sign-in failed. Check your account details and the server's WebLogin settings.")
-        if len(username) > 255 or not username.isprintable() or len(token) > 4096:
+        if len(username) > 255 or not username.isprintable() or len(token) > 4096 or (token and not token.isprintable()):
             raise ValueError()
         return username, token
     except ssl.SSLError:
@@ -67,17 +73,19 @@ class WebLogin:
         self._username = username.strip()
         self._password = password
         self._token = None
+        self.remembered = False
+
+    @property
+    def username(self):
+        return self._username
 
     def clear(self):
         self._password = self._token = None
         self._username = ""
 
-    def authorize(self, access, cancelled):
+    def authenticate(self, cancelled):
         if cancelled.is_set():
             return
-        if not re.fullmatch(r"(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{64})", access or ""):
-            self.clear()
-            raise WebLoginError("This server did not provide a BearWare.dk WebLogin token. Ask the administrator about WebLogin support.")
         if not self._token:
             if not self._username or not self._password:
                 raise WebLoginError("Sign in to BearWare.dk again.")
@@ -88,7 +96,26 @@ class WebLogin:
             if cancelled.is_set() or not self._username:
                 return
             self._username, self._token = user, token
-        user, _ = _request("clientauth", username=self._username, token=self._token, accesstoken=access)
+        return True
+
+    def authorize(self, access, cancelled):
+        if cancelled.is_set():
+            return
+        if not re.fullmatch(r"(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{64})", access or ""):
+            self.clear()
+            raise WebLoginError("This server did not provide a BearWare.dk WebLogin token. Ask the administrator about WebLogin support.")
+        if not self.authenticate(cancelled) or cancelled.is_set():
+            return
+        try:
+            user, _ = _request("clientauth", username=self._username, token=self._token, accesstoken=access)
+        except TokenRejected:
+            if self.remembered:
+                import bearware_store
+                saved = bearware_store.load()
+                if saved and saved._token == self._token and not cancelled.is_set():
+                    bearware_store.forget()
+            self.clear()
+            raise
         if cancelled.is_set():
             return
         if not user.casefold().endswith("@bearware.dk") or len(user) <= len("@bearware.dk"):

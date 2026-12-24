@@ -523,6 +523,10 @@ class SettingsPage(QWidget):
         about_layout.addWidget(sdk_status)
         about_layout.addStretch()
         self._add_nav_item("About", about_widget)
+        if getattr(self.main_window, "independent", False):
+            from .bearware_dialog import BearWareSettings
+            self.bearware = BearWareSettings(self.main_window)
+            self._add_nav_item("BearWare.dk", self.bearware)
 
     def _build_sound_page(self):
         widget = QWidget()

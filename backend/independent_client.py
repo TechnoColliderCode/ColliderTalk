@@ -248,7 +248,7 @@ class IndependentClient:
                 accepted = True
             if event == "error":
                 if login is not None:
-                    self.events.put(("login_failed", {}))
+                    self.events.put(("login_failed", {"number": data.get("number")}))
                     return
                 self.notice(f"Server rejected command. TeamTalk error {data.get('number', 'unknown')}.")
                 continue

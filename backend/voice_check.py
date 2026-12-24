@@ -72,6 +72,20 @@ def run(app, window_type):
     if sign_in.submit.isEnabled() or sign_in.password.echoMode() != QLineEdit.EchoMode.Password:
         return 22
     sign_in.reject()
+    from ui.bearware_dialog import BearWareSettings
+    from bearware_login import WebLogin
+    import bearware_store
+    import secrets
+    account = WebLogin("fixture", None)
+    account._token = secrets.token_hex(16)
+    bearware_store.save(account)
+    try:
+        page = BearWareSettings(window)
+        if not page.forget.isEnabled() or bearware_store.load()._token != account._token:
+            return 23
+    finally:
+        bearware_store.forget()
+        account.clear()
     # Exercise the frozen audio chooser without enumerating real applications.
     import desktop_audio
     from ui import desktop_audio_dialog

@@ -694,6 +694,8 @@ class MainWindow(QMainWindow):
             reason = tr(self.settings_store, "The server rejected the login details.")
             if self._web_login is not None:
                 reason = event.get("message") or "The server rejected BearWare.dk login. Check that this account is allowed on the server."
+                if str(event.get("number")) == "3016":
+                    reason = "The server could not reach its login service. Try again later. Your saved sign-in has not changed."
                 self._forget_web_login()
             self._log_event(reason, "error")
             from PySide6.QtWidgets import QMessageBox
@@ -911,7 +913,26 @@ class MainWindow(QMainWindow):
         account = None
         if web:
             from .bearware_dialog import BearWareDialog
-            account = BearWareDialog.prompt(self, entry)
+            from bearware_login import WebLoginError
+            import bearware_store
+            from PySide6.QtWidgets import QMessageBox
+            try:
+                account = bearware_store.load()
+            except WebLoginError as exc:
+                QMessageBox.warning(self, "BearWare.dk", str(exc))
+            if account is None:
+                account = BearWareDialog.prompt(self, entry)
+            elif not entry.encrypted:
+                confirm = QMessageBox(self)
+                confirm.setWindowTitle("Unencrypted TeamTalk connection")
+                confirm.setTextFormat(Qt.TextFormat.PlainText)
+                confirm.setText(f"Use {account.username} on {entry.host}:{entry.tcp_port}? "
+                                "This server connection is unencrypted. Your BearWare.dk password and token stay private.")
+                confirm.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+                confirm.setDefaultButton(QMessageBox.StandardButton.No)
+                if confirm.exec() != QMessageBox.StandardButton.Yes:
+                    account.clear()
+                    return
             if account is None:
                 return
         if switching:

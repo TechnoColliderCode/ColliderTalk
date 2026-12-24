@@ -70,11 +70,12 @@ The preview keeps completed chat and the current draft during automatic reconnec
 
 The server administrator must enable WebLogin and allow your account. Check the server address and use TLS when the server supports it.
 
-- For one session, select a saved server and press **Ctrl+Enter** or choose **BearWare.dk** on its card. Your usual server login stays unchanged.
-- To ask for BearWare.dk every time, choose **Add Server**, enter the server details manually and check **Sign in with BearWare.dk**. Then save and connect. Imported entries with the username `bearware` or an address ending in `@bearware.dk` also prompt at connection time.
-- Enter your account details only in **Sign in with BearWare.dk**. Tab moves between the fields and buttons. Escape cancels. If the server supplies no WebLogin token, ColliderTalk stops before contacting BearWare. Ask the administrator whether WebLogin is available.
+- To remember your identity across restarts, open **Settings**, choose **BearWare.dk** and press **Sign in and remember this account**. Enter your BearWare.dk username and password. Tab moves between fields and buttons, and Escape cancels. Successful validation saves the username and token with Windows Data Protection for your Windows user. Other programs running as that user may also be able to decrypt them. Use a private Windows profile.
+- In **Saved Servers**, press **Ctrl+Enter** or choose **BearWare.dk** on a server card. This uses your remembered identity or asks for a one-time login if none is saved. Your usual server login stays unchanged.
+- To always use WebLogin for a server, choose **Add Server**, enter the server details manually and check **Sign in with BearWare.dk**. Then save and connect. Imported entries with the username `bearware` or an address ending in `@bearware.dk` also use WebLogin.
+- **Sign out and forget this account** removes the local record and disconnects a session using a remembered login. This does not revoke credentials on BearWare's website. Replacing a saved account affects future connections. If the provider rejects the saved token with HTTP 401 during authorization, sign in again. Network failures leave the saved account intact.
 
-ColliderTalk sends the account password to BearWare.dk over HTTPS. BearWare's API uses a query string, which the provider may log. The TeamTalk server receives the authorized username with an empty password. HTTPS for sign-in does not encrypt an otherwise unencrypted TeamTalk connection. ColliderTalk keeps the account token in memory for automatic reconnects and clears it on disconnect. Background monitors and the media bot need separate server accounts.
+ColliderTalk sends the account password to BearWare.dk over HTTPS. BearWare's API uses a query string, which the provider may log. The TeamTalk server receives the authorized username with an empty password. HTTPS for sign-in does not encrypt an otherwise unencrypted TeamTalk connection. Each reconnect requires a new server challenge. A server without a WebLogin token fails before server authorization. Background monitors and the media bot need separate server accounts.
 
 This preview has passed simulated sign-in tests. A real BearWare.dk account on a WebLogin-enabled server still needs testing.
 

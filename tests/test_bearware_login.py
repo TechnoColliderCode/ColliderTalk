@@ -4,7 +4,9 @@ from pathlib import Path
 import secrets
 import socket
 import ssl
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -13,12 +15,13 @@ from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLineEdit
+from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
 import bearware_login as bw
+import bearware_store as vault
 from store import ServerEntry
-from ui.bearware_dialog import BearWareDialog
+from ui.bearware_dialog import BearWareDialog, BearWareSettings
 from ui.home_page import AddServerDialog
 from ui.main_window import MainWindow
 
@@ -29,6 +32,8 @@ class BearWareLoginTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        self.profile = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(vault.config, "DATA_DIR", self.profile))
         self.https = self.enterContext(patch("bearware_login.http.client.HTTPSConnection"))
         self.response = self.https.return_value.getresponse.return_value
         self.response.status = 200
@@ -39,6 +44,86 @@ class BearWareLoginTests(unittest.TestCase):
         self.authorized = b"<teamtalk><bearware><username>sample@bearware.dk</username></bearware></teamtalk>"
         self.account = bw.WebLogin("sample", self.secret)
         self.cancel = threading.Event()
+
+    def remember(self):
+        self.response.read.return_value = self.auth
+        self.account.authenticate(self.cancel)
+        vault.save(self.account)
+
+    def test_protected_restart_and_expired_token(self):
+        self.remember()
+        raw = vault._path().read_bytes()
+        self.assertFalse(any(value.encode() in raw for value in ("sample", self.secret, self.token)))
+        # A new Python process must be able to read the same DPAPI record offline.
+        script = ("import sys, bearware_store as v; v.config.DATA_DIR=sys.argv[1]; "
+                  "a=v.load(); assert a.remembered and a.username=='sample' and a._token and a._password is None")
+        subprocess.run([sys.executable, "-c", script, self.profile], cwd=Path(vault.__file__).parent,
+                       check=True, timeout=10)
+        self.response.read.return_value = self.authorized
+        saved = vault.load()
+        self.assertEqual(saved.authorize(secrets.token_hex(32), self.cancel), "sample@bearware.dk")
+        self.assertEqual(self.https.call_count, 2)
+        self.response.status = 503
+        with self.assertRaises(bw.WebLoginError):
+            saved.authorize(secrets.token_hex(32), self.cancel)
+        self.assertIsNotNone(vault.load())
+        self.response.status = 401
+        with self.assertRaises(bw.TokenRejected):
+            saved.authorize(secrets.token_hex(32), self.cancel)
+        self.assertIsNone(vault.load())
+        self.assertIsNone(saved._token)
+
+    def test_failed_replacement_and_corrupt_record(self):
+        self.remember()
+        with patch.object(vault, "_dpapi", side_effect=OSError()):
+            with self.assertRaises(bw.WebLoginError):
+                vault.save(self.account)
+        self.assertTrue(vault.load()._token == self.token)
+        vault._path().write_bytes(b"damaged")
+        with self.assertRaises(bw.WebLoginError):
+            vault.load()
+        vault.forget()
+        self.assertIsNone(vault.load())
+
+    def test_settings_remember_and_logout(self):
+        window = Mock(_web_login=None)
+        page = BearWareSettings(window)
+        self.addCleanup(page.close)
+        page.show()
+        self.assertFalse(page.forget.isEnabled())
+        self.response.read.return_value = self.auth
+        with patch.object(BearWareDialog, "prompt", return_value=self.account), patch.object(
+                QMessageBox, "information") as success:
+            QTest.keyClick(page.sign_in, Qt.Key.Key_Space)
+            success.assert_called_once()
+        self.assertTrue(page.forget.isEnabled())
+        self.assertIn("sample", page.sign_in.accessibleDescription())
+        window._web_login = vault.load()
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+            page.forget.click()
+        self.assertIsNotNone(vault.load())
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            page.forget.click()
+        self.assertIsNone(vault.load())
+        window.navigate_home.assert_called_once()
+
+    def test_cancel_slow_validation_does_not_save(self):
+        wait = threading.Event()
+        finished = threading.Event()
+        def slow(size):
+            wait.wait(3)
+            finished.set()
+            return self.auth
+        self.response.read.side_effect = slow
+        page = BearWareSettings(Mock())
+        self.addCleanup(page.close)
+        with patch.object(BearWareDialog, "prompt", return_value=self.account):
+            QTimer.singleShot(60, lambda: QApplication.activeModalWidget().reject())
+            page.sign_in.click()
+        wait.set()
+        self.assertTrue(finished.wait(2))
+        self.assertIsNone(vault.load())
+        self.assertIsNone(self.account._password)
 
     def test_reconnect_uses_fresh_server_challenge(self):
         first, second = secrets.token_hex(32), secrets.token_hex(32)
@@ -116,7 +201,15 @@ class BearWareLoginTests(unittest.TestCase):
         self.assertEqual(dialog.result(), 0)
         self.https.assert_not_called()
 
+    def test_saved_foreground_loopback(self):
+        self.remember()
+        self.account.clear()
+        self._foreground_loopback(True)
+
     def test_foreground_loopback(self):
+        self._foreground_loopback(False)
+
+    def _foreground_loopback(self, remembered):
         self.enterContext(patch("PySide6.QtWidgets.QMessageBox.warning"))
         from independent_session import IndependentSession, TransportError
         self.enterContext(patch("ui.speech.speak"))
@@ -125,7 +218,7 @@ class BearWareLoginTests(unittest.TestCase):
         self.enterContext(patch("independent_client.sound_devices", return_value=([], 0, 0)))
         self.enterContext(patch("monitor.MonitorService.start_service"))
         self.enterContext(patch.object(IndependentSession, "open_voice", side_effect=TransportError("simulated")))
-        self.response.read.side_effect = [self.auth, self.authorized]
+        self.response.read.side_effect = [self.authorized] if remembered else [self.auth, self.authorized]
         listener = self.enterContext(socket.socket())
         listener.bind(("127.0.0.1", 0))
         listener.listen()
@@ -161,15 +254,18 @@ class BearWareLoginTests(unittest.TestCase):
         self.assertFalse(dialog.result_data["password"])
         self.assertTrue(dialog.result_data["encrypted"])
         with patch.object(window.server_store, "_servers", [entry]), patch.object(
+                QMessageBox, "exec", return_value=QMessageBox.StandardButton.No), patch.object(
                 BearWareDialog, "prompt", return_value=None) as prompt:
             window.home_page._refresh_server_list()
             servers = window.home_page.server_list
             servers.setCurrentRow(0)
             QTest.keyClick(servers, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
-            prompt.assert_called_once()
+            self.assertEqual(prompt.call_count, int(not remembered))
         self.assertIsNone(window.client)
-        with patch.object(BearWareDialog, "prompt", return_value=self.account):
+        with patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.Yes), patch.object(
+                BearWareDialog, "prompt", return_value=self.account) as prompt:
             window.home_page._connect_web(entry)
+            self.assertEqual(prompt.call_count, int(not remembered))
         deadline = time.monotonic() + 4
         while window.client and not window.client.logged_in and time.monotonic() < deadline:
             QTest.qWait(20)
@@ -183,3 +279,4 @@ class BearWareLoginTests(unittest.TestCase):
             self.assertFalse(value in window.server_page.chat_panel.chat_display.toPlainText())
         window.navigate_home()
         self.assertIsNone(self.account._token)
+        self.assertEqual(vault.load() is not None, remembered)
