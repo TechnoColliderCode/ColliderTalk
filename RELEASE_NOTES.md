@@ -5,6 +5,7 @@ Pending independent Windows release.
 - Independent TeamTalk transport, including Opus, Speex and VP8.
 - Portable platform services and a versioned native transport interface with a host-tested Android-facing JNI bridge.
 - Discord-inspired layout and Prismatoid screen reader notifications.
+- A single screen-sharing dialog with entire-desktop audio, single-application audio, screen-only mode and screen reader exclusion selected by default.
 - Saved servers choose BearWare.dk WebLogin in the add or edit dialog, with one Connect action and keyboard-accessible account management.
 - Classic Inno Setup with dynamic Windows theme, all original sound schemes installed by default, and optional desktop and Quick Launch shortcuts.
 - Windows Media Foundation for MP4 recording, camera integration, media streaming and bot audio, with separate FFmpeg compatibility decoding for additional media formats including HEVC Main 10 and advanced H.264 profiles. Setup detects a compatible existing FFmpeg or downloads and verifies the [upstream Gyan build](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) separately.

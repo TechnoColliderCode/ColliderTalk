@@ -47,9 +47,20 @@ class Interop(unittest.TestCase):
           <user><username>manager</username><password>{self.password}</password>
           <user-type>2</user-type><user-rights>12842503</user-rights></user></users>
         </teamtalk>""")
-        with socket.socket() as tcp:
-            tcp.bind(("127.0.0.1", 0))
-            self.port = tcp.getsockname()[1]
+        # TeamTalk binds both protocols on the same port. Avoid a TCP-only
+        # reservation selecting a port already occupied by a UDP peer.
+        for _ in range(12):
+            with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+                tcp.bind(("127.0.0.1", 0))
+                port = tcp.getsockname()[1]
+                try:
+                    udp.bind(("127.0.0.1", port))
+                except OSError:
+                    continue
+                self.port = port
+                break
+        else:
+            self.fail("No free local TCP/UDP test port.")
         self.server = subprocess.Popen(
             [SERVER, "-nd", "-ip", "127.0.0.1", "-c", "test.xml",
              "-tcpport", str(self.port), "-udpport", str(self.port)],
@@ -883,6 +894,8 @@ class Interop(unittest.TestCase):
         from ui.desktop_audio_dialog import DesktopAudioShareDialog
         with patch("ui.desktop_audio_dialog.list_audio_apps", return_value=[{"pid": 123, "title": "Tone"}]) as apps:
             dialog = DesktopAudioShareDialog(window.settings_store, window)
+            self.assertEqual(dialog.options(), {"mode": "desktop", "target_pid": None, "exclude_screen_reader": True})
+            dialog.silent.setChecked(True)
             self.assertIsNone(dialog.options())
             dialog.single_radio.setChecked(True)
             self.assertEqual(dialog.options()["target_pid"], 123)

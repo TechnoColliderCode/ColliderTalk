@@ -119,8 +119,13 @@ def run(app, window_type):
     from ui import desktop_audio_dialog
     desktop_audio_dialog.list_audio_apps = lambda: [{"pid": 123, "title": "Test tone"}]
     chooser = desktop_audio_dialog.DesktopAudioShareDialog(window.settings_store, window)
-    if chooser.options() is not None:
+    default_audio = chooser.options()
+    if (not default_audio or default_audio["mode"] != "desktop" or
+            not default_audio["exclude_screen_reader"]):
         return 13
+    chooser.silent.setChecked(True)
+    if chooser.options() is not None:
+        return 29
     chooser.single_radio.setChecked(True)
     options = chooser.options()
     chooser.reject()

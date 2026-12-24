@@ -642,10 +642,10 @@ class SettingsPage(QWidget):
         # Share Desktop Audio (TeamTalk X feature; sent as media-file audio)
         self.share_desktop_audio_cb = QCheckBox(tr(self.main_window.settings_store, "Share Desktop Audio"))
         independent = getattr(self.main_window, "independent", False)
-        self.audio_key = "independent_share_desktop_audio" if independent else "share_desktop_audio"
-        self.share_desktop_audio_cb.setChecked(bool(self.main_window.settings_store.get(self.audio_key, not independent)))
+        self.audio_key = "independent_desktop_audio_default" if independent else "share_desktop_audio"
+        self.share_desktop_audio_cb.setChecked(bool(self.main_window.settings_store.get(self.audio_key, True)))
         if independent:
-            self.share_desktop_audio_cb.setText("Ask about desktop audio when sharing a screen")
+            self.share_desktop_audio_cb.setText("Preselect desktop audio in the screen sharing dialog")
         self.share_desktop_audio_cb.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
         layout.addWidget(self.share_desktop_audio_cb)
 

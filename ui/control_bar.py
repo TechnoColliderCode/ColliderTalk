@@ -681,25 +681,14 @@ class ControlBar(QWidget):
         mw = self.server_page.main_window
         client = mw.client
         if sharing:
-            joined = False
             try:
-                joined = bool(client and client.my_channel())
+                room = client.my_channel() if client else 0
             except Exception:
-                joined = False
+                room = 0
+            joined = bool(room)
             audio_options = None
             independent = getattr(mw, "independent", False)
-            if joined and independent:
-                room = client.my_channel()
-                answer = QMessageBox.question(self, "Share primary screen",
-                    "Share everything visible on your primary screen with this channel? "
-                    "Audio is off unless selected separately. Remote control is off.",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No)
-                if answer != QMessageBox.StandardButton.Yes or client is not mw.client or room != client.my_channel():
-                    self.share_btn.setChecked(False)
-                    return
-            key = "independent_share_desktop_audio" if independent else "share_desktop_audio"
-            if joined and bool(mw.settings_store.get(key, not independent)):
+            if joined and (independent or bool(mw.settings_store.get("share_desktop_audio", True))):
                 from .desktop_audio_dialog import DesktopAudioShareDialog
                 dialog = DesktopAudioShareDialog(mw.settings_store, mw)
                 if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -708,11 +697,18 @@ class ControlBar(QWidget):
                     self.share_btn.setAccessibleDescription(
                         tr(mw.settings_store, "Enable or disable desktop sharing. Currently {state}.", state="off"))
                     return
-                if independent and (client is not mw.client or room != client.my_channel()):
-                    self.share_btn.setChecked(False)
-                    return
+                if independent:
+                    try:
+                        unchanged = client is mw.client and room == client.my_channel()
+                    except Exception:
+                        unchanged = False
+                    if not unchanged:
+                        self.share_btn.setChecked(False)
+                        self._style_share(False)
+                        self.share_btn.setAccessibleDescription("Screen sharing is off. The server or channel changed.")
+                        return
                 audio_options = dialog.options()
-            started = bool(client and client.start_desktop_share())
+            started = bool(joined and client and client.start_desktop_share())
             if not started:
                 self.share_btn.setChecked(False)
                 QMessageBox.warning(

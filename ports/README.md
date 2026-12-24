@@ -30,7 +30,7 @@ The C header exposes ct_abi_version (currently 1), ct_new, ct_request, ct_free a
 
 ## Feature parity and accessibility
 
-Windows is the existing baseline, with the distinctions documented in the [independent compatibility report](../native/collider_transport/README.md). Mac, Linux and Android have not yet been exercised on their real target OS or assistive technology.
+Windows is the existing baseline, with the distinctions documented in the [independent compatibility report](../native/collider_transport/README.md). The shared native transport, DSP and JNI bridge have passed hosted macOS (Apple Silicon) and Linux (x64) builds and loopback tests. Real macOS/Linux application UI, devices, screen readers and Android device builds still need validation.
 
 | Feature | Desktop macOS/Linux development | Android development |
 | --- | --- | --- |

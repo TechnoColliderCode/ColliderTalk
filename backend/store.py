@@ -323,6 +323,7 @@ DEFAULTS = {
     "voice_reverb_room_size": 100,
     # Share Desktop Audio (sent as media-file audio)
     "share_desktop_audio": True,
+    "independent_desktop_audio_default": True,
     "desktop_audio_volume": 100,
 }
 

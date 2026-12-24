@@ -27,4 +27,4 @@ On macOS the eventual application bundle needs microphone, camera and screen cap
 
 ## Verification
 
-The host-native build, audio-device handling, Qt accessibility, reader speech/braille, credential storage and capture permissions need verification on actual macOS and Linux hosts. The Windows suite and simulated platform-service checks are already exercised. Do not treat the developer commands as a release packaging procedure; see the shared [feature parity checklist](../README.md).
+The shared native transport, DSP and JNI loopback tests passed on hosted macOS and Linux runners. Audio-device handling, desktop media setup, Qt accessibility, reader speech/braille, credential storage and capture permissions still require verification with the full application on actual hosts. The Windows suite and simulated platform-service checks are already exercised. Do not treat the developer commands as a release packaging procedure; see the shared [feature parity checklist](../README.md).
