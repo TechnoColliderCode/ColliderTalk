@@ -630,13 +630,22 @@ class HomePage(QWidget):
         self.server_scroll.setWidgetResizable(True)
         self.server_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.server_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.server_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        self.server_scroll.setStyleSheet(f"""
+            QScrollArea {{ background: transparent; border: none; }}
+            QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+            QScrollBar::handle:vertical {{ background: #666; min-height: 32px; border-radius: 4px; }}
+            QScrollBar::handle:vertical:hover {{ background: {ACCENT}; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+        """)
+        self.server_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.server_scroll.viewport().setStyleSheet("background: transparent;")
         self.server_scroll.setAccessibleName(tr(self.main_window.settings_store, "Your servers"))
         server_scroll_content = QWidget()
         server_scroll_content.setStyleSheet("background: transparent;")
         self.server_card_list = QVBoxLayout(server_scroll_content)
         self.server_card_list.setContentsMargins(0, 0, 8, 0)
         self.server_card_list.setSpacing(8)
+        self.server_card_list.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinimumSize)
         self.server_scroll.setWidget(server_scroll_content)
         content_layout.addWidget(self.server_scroll, 1)
 
@@ -872,6 +881,8 @@ class HomePage(QWidget):
             self.server_list.addItem(item)
             card = QFrame()
             card.setObjectName("serverCard")
+            card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            card.setMinimumHeight(88)
             card.setStyleSheet(f"""
                 QFrame#serverCard {{
                     background: {BG_TERTIARY}; border: 1px solid #3a3a3a;
