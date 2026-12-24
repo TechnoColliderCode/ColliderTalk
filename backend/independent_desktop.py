@@ -10,6 +10,7 @@ from PySide6.QtGui import QGuiApplication, QImage
 
 from independent_frames import DesktopSurface
 from independent_video import field, fields
+from marker_auth import MarkerGrant, MarkerSigner, unpack
 
 
 def clock():
@@ -68,6 +69,7 @@ def encode(image, session, previous):
 
 class Viewer:
     def __init__(self):
+        self.signer = None
         self.surface = self.session = self.timestamp = None
         self.updated = time.monotonic()
         self.parts = {}
@@ -82,6 +84,8 @@ class Viewer:
             sid, width, height, fmt, index, count = struct.unpack("<BHHBHH", parts[1])
             if fmt != 4 or not (0 < width <= 1920 and 0 < height <= 1080) or index:
                 return
+            if sid != self.session:
+                self.signer = MarkerSigner()
             if sid != self.session or self.timestamp != stamp:
                 self.surface = DesktopSurface(width, height)
                 self.session = sid
@@ -137,11 +141,14 @@ class Desktop:
         self.preview = None
         self.controller = self.marker = self.last_sequence = self.awaiting = None
         self.permission_generation = 0
+        self.auth = None
         self.sequence = secrets.randbelow(256)
 
-    def grant(self, uid):
+    def grant(self, uid, code):
         client = self.media.client
         user = client.get_user(uid)
+        if code is not None and (len(code) != 32 or any(c not in "0123456789abcdef" for c in code)):
+            return False
         if (not self.session or not user or uid == client.my_user_id or self.controller
                 or user["channel_id"] != client.my_channel_id
                 or not client.window.server_page.user_subscriptions(user) & 128
@@ -151,11 +158,17 @@ class Desktop:
         self.permission_generation += 1
         self.expires = time.monotonic() + 60
         self.next_point = 0
+        if code is not None:
+            self.auth = MarkerGrant(code, client.my_channel_id, client.my_user_id, uid, self.session)
+            if not client._command("message", type=4, destuserid=uid, content=self.auth.challenge):
+                self.revoke()
+                return False
         return True
 
     def revoke(self):
         self.permission_generation += 1
         uid, self.controller = self.controller, None
+        self.auth = None
         self.marker = self.last_sequence = None
         if uid:
             self.media.client.unsubscribe_user(uid, 128)
@@ -170,10 +183,34 @@ class Desktop:
                 or (account.get("user_type") != 2 and not account.get("user_rights", 0) & 32768)):
             return False
         self.sequence = (self.sequence + 1) % 256
+        if view.signer and view.signer.context:
+            proof = view.signer.proof(view.session, self.sequence, x, y)
+            if not proof or not client._command("message", type=4, destuserid=uid, content=proof):
+                client.notice("Signed pointing expired. Ask for a new grant.")
+                return False
         self.awaiting = (uid, view.session, self.sequence, time.monotonic() + 3)
         self.media.send.append((client.my_channel_id, view, 19, clock(),
                                 (uid, view.session, self.sequence, [(x, y, 0xffffffff, 0)])))
         return True
+
+    def custom(self, message):
+        client = self.media.client
+        uid = message["from_user_id"]
+        user = client.get_user(uid)
+        if (message.get("more") or not user or not client.my_channel_id
+                or message["to_user_id"] != client.my_user_id or uid == client.my_user_id
+                or user["channel_id"] != client.my_channel_id):
+            return
+        try:
+            tag, data = unpack(message["message"])
+        except ValueError:
+            return
+        if tag == "proof" and uid == self.controller and self.auth:
+            if client.window.server_page.user_subscriptions(user) & 128:
+                self._marker(uid, data, proof=True)
+        elif tag == "challenge" and (view := self.views.get(uid)) and view.signer:
+            if view.signer.challenge(data, client.my_channel_id, uid, client.my_user_id, view.session):
+                client.notice("Signed pointing ready for this screen.")
 
     def pointer_input(self, uid, kind, body):
         data = fields(body)[1]
@@ -184,8 +221,19 @@ class Desktop:
                 self.awaiting = None
                 client.notice("Pointer acknowledged.")
             return
+        self._marker(uid, data)
+
+    def _marker(self, uid, data, proof=False):
+        now = time.monotonic()
+        client = self.media.client
         if (uid != self.controller or not self.session or now >= self.expires
                 or self.previous is None or now < self.next_point):
+            return
+        if self.auth:
+            data = self.auth.match(data, proof)
+            if not data:
+                return
+        elif proof:
             return
         sid, seq, x, y, key, state = struct.unpack("<BBHHII", data)
         if (sid != self.session or key != 0xffffffff or state or x >= self.previous.shape[1]
@@ -196,7 +244,8 @@ class Desktop:
         self.next_point = now + .25
         self.marker = (x, y, now + 4)
         self.media.send.append((client.my_channel_id, self, 21, clock(), (uid, sid, seq)))
-        client.notice(f"Shared pointer at {x * 100 // self.previous.shape[1]} percent across, "
+        label = "Signed pointer" if self.auth else "Unverified pointer"
+        client.notice(f"{label} at {x * 100 // self.previous.shape[1]} percent across, "
                       f"{y * 100 // self.previous.shape[0]} percent down.")
 
     def start(self):

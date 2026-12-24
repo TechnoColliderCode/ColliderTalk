@@ -914,6 +914,7 @@ class Interop(unittest.TestCase):
                 dialog = self.app.activeModalWidget()
                 if isinstance(dialog, PointerPermission):
                     QTest.keyClick(dialog.people, Qt.Key.Key_Down)
+                    dialog.legacy.setChecked(True)
                     dialog.allow.setFocus()
                     QTest.keyClick(dialog.allow, Qt.Key.Key_Space)
             timeout = QTimer()
@@ -922,6 +923,7 @@ class Interop(unittest.TestCase):
             timeout.start(1500)
             def stale(dialog):
                 dialog.people.setCurrentIndex(1)
+                dialog.legacy.setChecked(True)
                 client.media.forget(uid + 1)
                 return True
             with patch.object(PointerPermission, "exec", stale):
@@ -954,10 +956,10 @@ class Interop(unittest.TestCase):
             desktop.expires = 0
             until(lambda: desktop.controller is None)
             self.assertIsNone(desktop.marker)
-            self.assertTrue(desktop.grant(uid))
+            self.assertTrue(desktop.grant(uid, None))
             controls.grant.click()
             self.assertIsNone(desktop.controller)
-            self.assertTrue(desktop.grant(uid))
+            self.assertTrue(desktop.grant(uid, None))
             chat = window.server_page.chat_panel.chat_input
             window.activateWindow()
             chat.setFocus()
@@ -966,12 +968,39 @@ class Interop(unittest.TestCase):
             self.assertIsNone(desktop.controller)
             self.assertTrue(chat.hasFocus())
             grid._tiles[1].setFocus()
+            from marker_auth import MarkerGrant, MarkerSigner, unpack
+            signer = MarkerSigner()
+            self.assertTrue(desktop.grant(uid, signer.code))
+            invitation = self.wait(peer, "text_message")
+            self.assertEqual(invitation["msg_type"], 4)
+            tag, data = unpack(invitation["message"])
+            self.assertEqual(tag, "challenge")
+            self.assertTrue(signer.challenge(data, client.my_channel_id, client.my_user_id, uid, desktop.session))
+            peer.desktop_input_packet(client.my_user_id, desktop.session, 61, [(10, 5, 0xffffffff, 0)])
+            until(lambda: 61 in desktop.auth.marks)
+            self.assertIsNone(desktop.marker)
+            proof = signer.proof(desktop.session, 61, 10, 5)
+            peer.command("message", type=4, destuserid=client.my_user_id, content=proof)
+            self.wait(peer, "end")
+            until(lambda: desktop.marker is not None)
+            self.assertEqual(desktop.marker[:2], (10, 5))
+            desktop.revoke()
+            self.assertNotIn("CTPOINT1|", window.server_page.chat_panel.chat_display.toPlainText())
             peer.command("subscribe", userid=client.my_user_id, sublocal=128)
             self.wait(peer, "end")
+            view = desktop.views[uid]
+            grant = MarkerGrant(view.signer.code, client.my_channel_id, uid, client.my_user_id, view.session)
+            peer.command("message", type=4, destuserid=client.my_user_id, content=grant.challenge)
+            self.wait(peer, "end")
+            until(lambda: view.signer.context is not None)
             self.assertTrue(desktop.point(uid, desktop.views[uid], 2, 3))
+            tag, evidence = unpack(self.wait(peer, "text_message")["message"])
+            self.assertEqual(tag, "proof")
+            self.assertIsNone(grant.match(evidence, proof=True))
             def pointed():
                 packet = peer.receive_packet()
                 if packet and packet.get("kind") == 19:
+                    self.assertEqual(grant.match(fields(packet["body"])[1]), fields(packet["body"])[1])
                     self.assertEqual(struct.unpack("<BBHHII", fields(packet["body"])[1]),
                                      (4, desktop.sequence, 2, 3, 0xffffffff, 0))
                     peer.desktop_input_packet(client.my_user_id, 4, desktop.sequence)

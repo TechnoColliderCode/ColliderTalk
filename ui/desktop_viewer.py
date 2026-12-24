@@ -4,7 +4,7 @@ import time
 
 from PySide6.QtWidgets import (
     QPushButton, QDialog, QDialogButtonBox, QSpinBox, QFormLayout,
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QComboBox
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QComboBox, QLineEdit, QCheckBox
 )
 from PySide6.QtCore import Qt, QRectF
 from PySide6.QtGui import QImage, QPainter, QColor, QKeySequence, QShortcut
@@ -82,16 +82,46 @@ class PointerPermission(QDialog):
         for user in users:
             self.people.addItem(f"{user.get('nickname') or 'User'} (ID {user['user_id']})", user["user_id"])
         form.addRow("&Participant", self.people)
+        self.code = QLineEdit()
+        self.code.setMaxLength(64)
+        self.code.setAccessibleName("Viewer verification code, 32 hexadecimal characters")
+        hint = ("Ask the viewer to open Send pointer. Verify their code through a trusted source. "
+                "A code from this server alone cannot confirm their identity.")
+        self.code.setAccessibleDescription(hint)
+        explanation = QLabel(hint)
+        explanation.setWordWrap(True)
+        form.addRow(explanation)
+        form.addRow("Verification &code", self.code)
+        self.legacy = QCheckBox("Allow &unverified pointing for older clients")
+        form.addRow(self.legacy)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         self.allow = buttons.addButton("Allow &pointing", QDialogButtonBox.ButtonRole.AcceptRole)
         self.allow.setAutoDefault(False)
         self.allow.setEnabled(False)
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
-        self.people.currentIndexChanged.connect(lambda index: self.allow.setEnabled(index > 0))
+        self.people.currentIndexChanged.connect(self._changed_person)
+        self.code.textChanged.connect(self._update)
+        self.legacy.toggled.connect(self._update)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
         self.people.setFocus()
+
+    def _changed_person(self):
+        self.code.clear()
+        self.legacy.setChecked(False)
+        self._update()
+
+    def verification_code(self):
+        if self.legacy.isChecked():
+            return None
+        return "".join(self.code.text().lower().split())
+
+    def _update(self):
+        code = self.verification_code()
+        self.code.setEnabled(code is not None)
+        valid = code is None or (len(code) == 32 and all(c in "0123456789abcdef" for c in code))
+        self.allow.setEnabled(self.people.currentIndex() > 0 and valid)
 
 
 class DesktopViewer(QWidget):
@@ -157,7 +187,8 @@ class DesktopViewer(QWidget):
         if desktop.controller:
             person = client.get_user(desktop.controller) or {}
             name = person.get("nickname") or "User"
-            self.grant.setAccessibleName(f"Revoke pointing for {name}, ID {desktop.controller}")
+            mode = "signature required" if desktop.auth else "unverified"
+            self.grant.setAccessibleName(f"Revoke pointing for {name}, ID {desktop.controller}, {mode}")
             self.grant.setAccessibleDescription("Press Ctrl+Shift+F12 in ColliderTalk to revoke immediately.")
         else:
             self.grant.setAccessibleName("Allow pointing")
@@ -199,13 +230,15 @@ class DesktopViewer(QWidget):
         dialog = PointerPermission(self, choices)
         ok = dialog.exec()
         uid, label = dialog.people.currentData(), dialog.people.currentText()
+        code = dialog.verification_code()
         dialog.deleteLater()
         if ok and client is window.client:
             if generation != desktop.permission_generation:
                 client.notice("Participants or screen share changed. Pointing was not granted.")
-            elif uid and desktop.grant(uid):
+            elif uid and desktop.grant(uid, code):
                 self.sync_controls(client, self.server_page.selected_desktop_sharer())
-                client.notice(f"Pointing allowed for {label} for 60 seconds. Ctrl+Shift+F12 revokes pointing.")
+                mode = "Signature required" if code else "Unverified pointing"
+                client.notice(f"{mode} for {label} for 60 seconds. Ctrl+Shift+F12 revokes pointing.")
             else:
                 client.notice("Cannot allow pointing. Check the participant and desktop input subscription.")
 
@@ -221,6 +254,13 @@ class DesktopViewer(QWidget):
         dialog = QDialog(self)
         dialog.setWindowTitle("Send pointer to sharer's preview")
         form = QFormLayout(dialog)
+        if view.signer:
+            code = view.signer.code
+            public = QLineEdit(" ".join(code[i:i+4] for i in range(0, len(code), 4)))
+            public.setReadOnly(True)
+            public.setAccessibleName("Your public verification code for this screen")
+            public.setAccessibleDescription("Use the arrow keys to read the code. Give it to the sharer through a trusted route.")
+            form.addRow("&Verification code", public)
         coords = []
         for label in ("Percent &across", "Percent &down"):
             spin = QSpinBox()

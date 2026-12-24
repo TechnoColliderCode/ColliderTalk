@@ -47,6 +47,15 @@ def run(app, window_type):
         viewer.receive(1, 1, body)
     if not viewer.surface or viewer.surface.frame()["data"] != picture[:20, :51].tobytes():
         return 11
+    from marker_auth import MarkerGrant, unpack
+    import struct
+    grant = MarkerGrant(viewer.signer.code, 1, 2, 3, 1)
+    if not viewer.signer.challenge(unpack(grant.challenge)[1], 1, 2, 3, 1):
+        return 17
+    proof = unpack(viewer.signer.proof(1, 42, 10, 5))[1]
+    marker = struct.pack("<BBHHII", 1, 42, 10, 5, 0xffffffff, 0)
+    if grant.match(proof, proof=True) is not None or grant.match(marker) != marker:
+        return 18
     window = window_type(independent=True)
     window.show()
     # Exercise the frozen audio chooser without enumerating real applications.

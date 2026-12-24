@@ -272,7 +272,9 @@ class IndependentClient:
             elif event in ("loggedout", "removeuser", "addfile", "removefile", "file_complete"):
                 self.events.put((event, data))
             elif event == "text_message":
-                if data["message"].lstrip().startswith("CTPFP|"):
+                if data["msg_type"] == 4 and data["message"].startswith("CTPOINT1|"):
+                    self.events.put(("pointer_auth", data))
+                elif data["message"].lstrip().startswith("CTPFP|"):
                     if data["msg_type"] == 4:
                         self.events.put(("avatar_chunk", data))
                 elif data["msg_type"] in (1, 2, 3):
@@ -345,6 +347,9 @@ class IndependentClient:
             users, channels, self._account, self._server = data
             self._users = {u["user_id"]: u for u in users}
             self._channels = {c["channel_id"]: c for c in channels}
+            return
+        elif name == "pointer_auth":
+            self.media.desktop.custom(data)
             return
         elif name == "avatar_chunk":
             self._receive_avatar(data)

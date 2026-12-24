@@ -66,9 +66,16 @@ The preview keeps completed chat and the current draft during automatic reconnec
 
 **New media controls are experimental.** The Camera button uses the chosen Qt camera. Share Screen asks for confirmation before broadcasting the primary screen. Screen audio defaults to off. The Files panel's Stream Media button sends a local audio or video file separately from voice. Muting the microphone does not stop a file stream. Use Stop Stream to end it. For audio with a screen share, enable **Ask about desktop audio when sharing a screen** in Sound Settings. Each share defaults to **Screen only**. Choose **Single Application** for better privacy. **Entire Desktop** can send calls, notifications and speech. Exclusion filters one detected screen reader process tree and cannot cover speech from other processes. If Windows cannot apply the filter, audio stops. The microphone and screen audio have separate controls. Use **Stop shared audio** to keep sharing the screen silently. Stop audio before streaming a file.
 
-**Allow pointing** lets one participant mark a location in your preview for 60 seconds. Choose their name and user ID with the arrow keys, then Tab to **Allow pointing** and press Space. Escape cancels the dialog. To end access early, choose **Revoke pointing** or press **Ctrl+Shift+F12** while ColliderTalk has focus. The shortcut works from chat and is local to ColliderTalk.
+### Signed pointing
 
-The viewer uses **Send pointer** to enter horizontal and vertical percentages. The sharer receives a visible marker and a position announcement. This preview cannot control Windows, click, or type remotely.
+Two independent previews can use TeamTalk to mark a location in the sharer's preview. Windows clicks and typing remain disabled.
+
+1. The viewer opens **Send pointer** and reads the public verification code with the arrow keys. It changes with the viewing session.
+2. The sharer opens **Allow pointing**, chooses a name and ID with the arrow keys, and enters the viewer's 32 hexadecimal characters. Spaces are optional. Verify the complete code with the person through a trusted route, for example in person. A code delivered solely by the same untrusted server cannot establish someone's identity.
+3. Tab to **Allow pointing** and press Space. Escape cancels. The viewer waits for the signed pointing announcement, then sends horizontal and vertical percentages. The sharer sees a marker and hears its location when announcements are available.
+4. To end the 60-second grant early, choose **Revoke pointing** or press **Ctrl+Shift+F12** while ColliderTalk has focus. The shortcut works from chat and is local to ColliderTalk.
+
+This needs both desktop input and private custom messages. If either is unavailable, signed pointing fails. **Allow unverified pointing for older clients** explicitly skips signature checks for preview markers. Leave it unchecked for signed sessions.
 
 Encrypted voice has only passed a synthetic TLS and UDP test. An encrypted TeamTalk Pro server and a separate reference client are still needed. The preview keeps voice disabled when the server supplies no usable channel key. Do not turn off encryption to work around a failed connection.
 
