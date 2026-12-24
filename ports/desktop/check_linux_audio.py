@@ -2,6 +2,7 @@
 from pathlib import Path
 import argparse
 from collections import deque
+import json
 import os
 import signal
 import subprocess
@@ -71,6 +72,7 @@ class FixtureProtectedCapture:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pipewire", action="store_true")
+    parser.add_argument("--private-bus", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--protected-capture", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.protected_capture:
@@ -78,6 +80,9 @@ def main():
         return
     if sys.platform != "linux":
         raise SystemExit("This fixture requires Linux PulseAudio tools.")
+    if args.pipewire and not args.private_bus:
+        os.execvp("dbus-run-session", ["dbus-run-session", "--", sys.executable, __file__,
+                                      "--pipewire", "--private-bus"])
     with tempfile.TemporaryDirectory(prefix="collider-pulse-") as folder:
         # No hardware modules, host audio routing, or shared server socket.
         runtime = Path(folder)
@@ -86,35 +91,64 @@ def main():
         os.environ["PULSE_STATE_PATH"] = folder
         os.environ["PULSE_SERVER"] = "unix:" + str(socket)
         servers = []
+        server_logs = []
         players = []
         capture = None
         stop = threading.Event()
         try:
             def launch(command, **kwargs):
                 return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kwargs)
+
+            def server(command):
+                log = runtime / f"{command[0]}.log"
+                server_logs.append(log)
+                with log.open("wb") as stream:
+                    servers.append(subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT))
+
+            def wait_for(description, condition):
+                end = time.monotonic() + 12
+                while time.monotonic() < end:
+                    if any(process.poll() is not None for process in servers):
+                        raise RuntimeError("Disposable audio server failed to start")
+                    try:
+                        if condition():
+                            return
+                    except (OSError, ValueError, subprocess.SubprocessError):
+                        pass
+                    time.sleep(.1)
+                raise RuntimeError(f"Timed out waiting for {description}")
+
             if args.pipewire:
                 os.environ["XDG_RUNTIME_DIR"] = folder
                 os.environ["PIPEWIRE_RUNTIME_DIR"] = folder
                 os.environ["PIPEWIRE_REMOTE"] = "pipewire-0"
                 os.environ["PULSE_RUNTIME_PATH"] = str(runtime / "pulse")
-                servers.append(launch(["pipewire"]))
-                servers.append(launch(["pipewire-pulse"]))
-                servers.append(launch(["dbus-run-session", "--", "wireplumber"]))
+                server(["pipewire"])
+                wait_for("the private PipeWire socket", (runtime / "pipewire-0").exists)
+                server(["wireplumber"])
+
+                def manager_ready():
+                    inventory = json.loads(subprocess.check_output(["pw-dump"], timeout=2))
+                    return any("wireplumber" in str(item.get("info", {}).get("props", {}).get("application.name", "")).lower()
+                               for item in inventory if item.get("type") == "PipeWire:Interface:Client")
+
+                wait_for("the private WirePlumber session manager", manager_ready)
+                server(["pipewire-pulse"])
             else:
-                servers.append(launch(["pulseaudio", "-n", "--daemonize=no", "--use-pid-file=no",
+                server(["pulseaudio", "-n", "--daemonize=no", "--use-pid-file=no",
                     "--exit-idle-time=-1", "--log-level=error",
                     "-L", f"module-native-protocol-unix socket={socket} auth-anonymous=1",
-                    "-L", "module-null-sink sink_name=collider_fixture"]))
-            end = time.monotonic() + 10
-            while not socket.exists() and time.monotonic() < end:
-                if any(server.poll() is not None for server in servers):
-                    raise RuntimeError("Disposable audio server failed to start")
-                time.sleep(.05)
-            assert socket.exists()
+                    "-L", "module-null-sink sink_name=collider_fixture"])
+            wait_for("the private PulseAudio socket", socket.exists)
             if args.pipewire:
                 subprocess.run(["pactl", "load-module", "module-null-sink", "sink_name=collider_fixture"],
                                check=True, timeout=10, stdout=subprocess.DEVNULL)
-            assert exclusion_available(), "Isolated local server did not establish protected capture capability"
+            wait_for("the isolated server's protected capture capability", exclusion_available)
+
+            def inventory(kind):
+                return json.loads(subprocess.check_output(["pactl", "--format=json", "list", kind], timeout=3))
+
+            wait_for("the fixture null sink", lambda: any(item["name"] == "collider_fixture" for item in inventory("sinks")))
 
             def play(process, value):
                 block = np.full(1920, value, dtype="<i2").tobytes()
@@ -135,15 +169,15 @@ def main():
                 return process
 
             def wait_players(*selected):
-                end = time.monotonic() + 8
-                while time.monotonic() < end:
-                    try:
-                        if {p.pid for p in selected} <= {app["pid"] for app in list_audio_apps()}:
-                            return
-                    except subprocess.TimeoutExpired:
-                        pass
-                    time.sleep(.1)
-                raise RuntimeError("Synthetic players did not appear in the isolated audio inventory")
+                def linked():
+                    sink = next(item["index"] for item in inventory("sinks") if item["name"] == "collider_fixture")
+                    linked_ids = {str(item.get("properties", {}).get("application.process.id"))
+                                  for item in inventory("sink-inputs") if item.get("sink") == sink}
+                    return {str(process.pid) for process in selected} <= linked_ids
+
+                wait_for("the synthetic playback streams to link to the null sink", linked)
+                wait_for("the application chooser inventory", lambda:
+                         {process.pid for process in selected} <= {app["pid"] for app in list_audio_apps()})
 
             blocks = deque(maxlen=200)
 
@@ -191,6 +225,10 @@ def main():
             capture.stop()
             assert not capture.is_running()
             print("Isolated playback passed selected-app capture, reader exclusion, new streams and stream removal.")
+        except Exception:
+            for log in server_logs:
+                print(f"{log.name}:\n{log.read_text(errors='replace')[-4000:]}", file=sys.stderr)
+            raise
         finally:
             if capture is not None:
                 capture.stop()
