@@ -137,8 +137,11 @@ def main():
             def wait_players(*selected):
                 end = time.monotonic() + 8
                 while time.monotonic() < end:
-                    if {p.pid for p in selected} <= {app["pid"] for app in list_audio_apps()}:
-                        return
+                    try:
+                        if {p.pid for p in selected} <= {app["pid"] for app in list_audio_apps()}:
+                            return
+                    except subprocess.TimeoutExpired:
+                        pass
                     time.sleep(.1)
                 raise RuntimeError("Synthetic players did not appear in the isolated audio inventory")
 

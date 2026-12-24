@@ -18,7 +18,8 @@ class LinuxAudioTests(unittest.TestCase):
             "sink-inputs": [{"index": 5, "sink": 2, "properties": {"application.process.id": "90001"}},
                             {"index": 6, "sink": 2, "properties": {"application.process.id": "90002"}}],
         }
-        self.enterContext(patch.object(linux_audio, "_list", side_effect=self.inventory.__getitem__))
+        self.list_inventory = self.enterContext(patch.object(linux_audio, "_list",
+                                                side_effect=lambda kind, timeout=1: self.inventory[kind]))
 
     def test_application_monitor_does_not_capture_other_streams(self):
         commands = linux_audio.capture_commands("application", 90001, False)
@@ -26,6 +27,7 @@ class LinuxAudioTests(unittest.TestCase):
         self.assertIn("--monitor-stream=5", commands[0])
         self.assertIn("--device=fixture.monitor", commands[0])
         self.assertNotIn("--monitor-stream=6", commands[0])
+        self.assertTrue(all(call.kwargs.get("timeout") == 3 for call in self.list_inventory.call_args_list))
         self.inventory["sink-inputs"].clear()
         with self.assertRaisesRegex(RuntimeError, "playback streams"):
             linux_audio.capture_commands("application", 90001, False)
