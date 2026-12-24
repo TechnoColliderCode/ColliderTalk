@@ -12,8 +12,8 @@ func readerAudioName(_ value: String) -> Bool {
         return true
     }
     return ["voiceover", "speechsynth", "speech-synth", "speechdispatcher", "speech-dispatcher",
-            "speechsynthesis", "texttospeech", "speechserver", "universalaccess", "accessibility",
-            "com.apple.speech", "com.apple.siri", "assistantd", "com.apple.assistant",
+            "speechsynthesis", "texttospeech", "speechserver", "voiceservices", "corespeech", "axvisualsupportagent",
+            "universalaccess", "accessibility", "com.apple.speech", "com.apple.siri", "assistantd", "com.apple.assistant",
             "vocalizer", "infovox", "acapela", "espeak", "rhvoice"].contains { lower.contains($0) }
 }
 
@@ -97,10 +97,11 @@ private func eligibleProcess(_ pid: pid_t, bundle: String, object: UInt32) -> Pr
 }
 
 @available(macOS 14.2, *)
-private func eligibleObjects() throws -> Set<ProcessIdentity> {
+private func eligibleObjects(only fixturePids: Set<pid_t>? = nil) throws -> Set<ProcessIdentity> {
     var result = Set<ProcessIdentity>()
     for object in try processObjects() {
         guard let pid = property(object, kAudioProcessPropertyPID, pid_t(0)) else { continue }
+        if let fixturePids, !fixturePids.contains(pid) { continue }
         let bundle: CFString? = property(object, kAudioProcessPropertyBundleID, "" as CFString)
         if let process = eligibleProcess(pid, bundle: bundle.map { $0 as String } ?? "", object: object) {
             result.insert(process)
@@ -229,7 +230,15 @@ func protectedAudioAvailable() -> Bool {
 }
 
 @available(macOS 14.2, *)
-func runProtectedAudio() async throws {
+func fixtureInventory(_ pids: Set<pid_t>) throws -> [String: [pid_t]] {
+    let seen = try processObjects().compactMap { property($0, kAudioProcessPropertyPID, pid_t(0)) }
+        .filter { pids.contains($0) }
+    let allowed = try eligibleObjects(only: pids).map(\.pid)
+    return ["seen": Array(Set(seen)).sorted(), "allowed": Array(Set(allowed)).sorted()]
+}
+
+@available(macOS 14.2, *)
+func runProtectedAudio(only fixturePids: Set<pid_t>? = nil) async throws {
     let writer = PCMWriter()
     signal(SIGTERM, SIG_IGN)
     let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: DispatchQueue.global())
@@ -242,14 +251,14 @@ func runProtectedAudio() async throws {
     // A new playback process cannot enter an existing inclusion tap. Rebuild
     // from the checked inventory so restarting speech services stay excluded.
     while !writer.failed {
-        let next = try eligibleObjects()
+        let next = try eligibleObjects(only: fixturePids)
         if next != current {
             tap?.close()
             tap = nil
             current = next
             if !next.isEmpty {
                 let replacement = ProtectedTap()
-                guard try eligibleObjects() == next else { current = []; continue }
+                guard try eligibleObjects(only: fixturePids) == next else { current = []; continue }
                 try replacement.start(next, writer: writer)
                 tap = replacement
             }

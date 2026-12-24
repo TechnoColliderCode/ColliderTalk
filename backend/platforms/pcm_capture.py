@@ -62,7 +62,7 @@ class ProcessAudioCapture:
             if process.poll() is None:
                 process.terminate()
             try:
-                process.wait(timeout=.5)
+                process.wait(timeout=.5 if self.refresh_seconds is not None else 2)
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()

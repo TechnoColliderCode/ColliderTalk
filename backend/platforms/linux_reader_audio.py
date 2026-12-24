@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import socket
 
 
 _READER = re.compile(r"(?:^|[^a-z0-9])(?:orca|fenrir|brltty|yasr|emacspeak|speakup|espeak(?:-ng|up)?|"
@@ -43,6 +44,16 @@ def playback_identity(stream, own_pid=None):
     """
     own_pid = os.getpid() if own_pid is None else own_pid
     properties = stream.get("properties", {})
+    host = properties.get("application.process.host")
+    if host and str(host).casefold() != socket.gethostname().casefold():
+        return None
+    machine = properties.get("application.process.machine_id")
+    if machine:
+        try:
+            if str(machine).strip() != Path("/etc/machine-id").read_text().strip():
+                return None
+        except OSError:
+            return None
     try:
         pid = int(properties.get("application.process.id", 0))
     except (TypeError, ValueError):

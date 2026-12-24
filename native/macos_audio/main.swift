@@ -54,7 +54,9 @@ struct ColliderAudio {
                 return
             }
             if arguments == ["self-test"] {
-                let excluded = ["com.apple.VoiceOver", "/usr/bin/say", "com.apple.speech.speechsynthesisd",
+                let excluded = ["com.apple.VoiceOver", "com.apple.VoiceOverQuickstart", "/usr/bin/say",
+                                "com.apple.speech.speechsynthesisd", "com.apple.accessibility.AXVisualSupportAgent",
+                                "com.apple.CoreSpeech", "com.apple.sirittsd", "com.apple.UniversalAccessControl",
                                 "/System/Library/PrivateFrameworks/VoiceOver.framework/VoiceOver", "Vocalizer"]
                 let allowed = ["com.apple.Music", "com.apple.Safari", "/Applications/Player.app/Player"]
                 guard excluded.allSatisfy(readerAudioName), !allowed.contains(where: readerAudioName) else {
@@ -66,6 +68,17 @@ struct ColliderAudio {
             if arguments == ["capture", "protected"] {
                 if #available(macOS 14.2, *) { try await runProtectedAudio() }
                 else { throw CaptureError.unavailable }
+                return
+            }
+            if arguments.first == "fixture-capture" || arguments.first == "fixture-inventory" {
+                let fixturePids = arguments.dropFirst().compactMap { Int32($0) }
+                guard !fixturePids.isEmpty, fixturePids.count == arguments.count - 1,
+                      fixturePids.allSatisfy({ $0 > 1 }) else { throw CaptureError.invalidSelection }
+                if #available(macOS 14.2, *) {
+                    if arguments.first == "fixture-inventory" {
+                        try FileHandle.standardOutput.write(contentsOf: JSONSerialization.data(withJSONObject: fixtureInventory(Set(fixturePids))))
+                    } else { try await runProtectedAudio(only: Set(fixturePids)) }
+                } else { throw CaptureError.unavailable }
                 return
             }
             if arguments == ["list"] {

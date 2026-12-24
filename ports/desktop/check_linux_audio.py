@@ -167,8 +167,13 @@ def main():
             assert len(values) >= 10 and np.median(values[-10:]) > 3000, values
             capture.stop()
             assert not capture.is_running()
+            music.terminate()
+            music.wait(timeout=3)
             blocks.clear()
             capture = FixtureProtectedCapture(blocks)
+            assert not values_for(2), "A reader-only desktop must remain silent"
+            music = player(5000, "ColliderTalk normal playback fixture restarted")
+            wait_players(music)
             values = values_for(4)
             assert len(values) >= 10 and np.median(values[-10:]) > 3000, values
             late_reader = player(-10000, "Speech Dispatcher restarted fixture")

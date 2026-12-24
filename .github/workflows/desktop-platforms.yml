@@ -73,6 +73,9 @@ jobs:
       - name: macOS playback helper discovery
         if: runner.os == 'macOS'
         run: python -c 'from backend.platforms import macos_audio; assert macos_audio.available(); assert isinstance(macos_audio.list_audio_apps(), list); assert macos_audio.exclusion_available()'
+      - name: macOS synthetic protected PCM isolation
+        if: runner.os == 'macOS'
+        run: python ports/desktop/check_macos_audio.py --allow-unavailable
       - name: Assemble and start the local development bundle
         run: python ports/desktop/build_app.py
   pipewire:

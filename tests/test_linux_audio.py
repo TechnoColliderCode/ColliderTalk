@@ -72,6 +72,11 @@ class LinuxAudioTests(unittest.TestCase):
                 patch.object(linux_reader_audio, "_owner", side_effect=OSError):
             self.assertIsNone(linux_reader_audio.playback_identity(stream(7), own_pid=99))
 
+    def test_remote_playback_identity_is_not_treated_as_local(self):
+        stream = {"properties": {"application.process.id": "9", "application.process.host": "some-remote-host"}}
+        with patch.object(linux_reader_audio.socket, "gethostname", return_value="local-host"):
+            self.assertIsNone(linux_reader_audio.playback_identity(stream))
+
 
 class MacAudioTests(unittest.TestCase):
     def test_screen_reader_exclusion_requires_verified_support(self):
