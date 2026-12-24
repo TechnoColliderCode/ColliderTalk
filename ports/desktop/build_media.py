@@ -41,6 +41,20 @@ def main():
             for version_script in tree.glob("lib*/lib*.v"):
                 text = version_script.read_text()
                 version_script.write_text(re.sub(r"(?m)^(LIB[A-Z0-9_]+_MAJOR)\s*\{", r"COLLIDER_\1 {", text))
+        linker = []
+        if target() == "macos":
+            # Package managers may use @rpath install names for libvpx and
+            # zlib. Record their actual pkg-config library directories on the
+            # restricted libraries so PyAV and PyInstaller can resolve them.
+            directories = set()
+            for name in ("vpx", "zlib"):
+                result = subprocess.run(["pkg-config", "--variable=libdir", name],
+                                        capture_output=True, text=True, check=False)
+                directory = Path(result.stdout.strip())
+                if result.returncode == 0 and directory.is_absolute() and directory.is_dir():
+                    directories.add(str(directory))
+            if directories:
+                linker.append("--extra-ldflags=" + " ".join(f"-Wl,-rpath,{directory}" for directory in sorted(directories)))
         run(["./configure", f"--prefix={prefix}", "--build-suffix=-collider", "--disable-autodetect", "--disable-network",
              "--disable-doc", "--disable-debug", "--disable-programs", "--enable-shared",
              "--disable-static", "--enable-libvpx", "--enable-zlib", "--disable-indevs",
@@ -48,7 +62,7 @@ def main():
              "--disable-muxers", "--enable-muxer=wav,mp4,ogg,flac,rawvideo,matroska",
              "--disable-filters", "--enable-filter=scale,aformat,aresample,format,trim,atrim,null,anull,fps",
              "--disable-demuxers", "--enable-demuxer=matroska", "--disable-decoders",
-             "--enable-decoder=vp8,ffv1,pcm_s16le"], tree)
+             "--enable-decoder=vp8,ffv1,pcm_s16le", *linker], tree)
         run(["make", f"-j{min(os.cpu_count() or 1, 8)}"], tree)
         run(["make", "install"], tree)
         # PyAV queries canonical pkg-config package names. Alias the metadata
