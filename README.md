@@ -125,7 +125,7 @@ To build the preview, install the Python requirements, PyInstaller, the Python p
 
 The build writes `dist_installer\ColliderTalk-Independent-Setup.exe` and an adjacent SHA-256 checksum. To run from source after building the native transport, use `python independent.py`.
 
-For the independent preview, see [dependency notices and unresolved distribution requirements](installer/THIRD_PARTY.md). The build downloads hash-checked license texts from SPDX on first use and inventories the packaged files in `_internal\licenses\NOTICES.txt`. Open **Settings > About > Open third-party notices** to read the inventory. Keep this build for local evaluation. The FFmpeg codec licensing discrepancy and missing source packages still need resolution before release.
+For the independent preview, see [dependency notices and unresolved distribution requirements](installer/THIRD_PARTY.md). The build downloads hash-checked license texts from SPDX and three pinned Windows media wheels from PyPI on first use. Keep the verified copies in `build\media-wheels` for offline builds. Run `python installer/verify_media.py` to repeat the media comparison. Open **Settings > About > Open third-party notices** to read `_internal\licenses\NOTICES.txt`. The installer is for local evaluation. The build rejects `-Release` while codec rights and corresponding source packages remain unresolved.
 
 The inventory names distributions that own files used by PyInstaller. Multiple PySide6 wheels can own the same package initializer. Check the native file list for actual Qt modules and plugins. The tested preview includes Qt Core, Gui, Multimedia, MultimediaWidgets, Network, OpenGL, Svg and Widgets. It contains neither the WebEngine nor the PDF library.
 

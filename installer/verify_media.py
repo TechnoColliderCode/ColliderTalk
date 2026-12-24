@@ -1,0 +1,69 @@
+"""Compare frozen FFmpeg binaries to pinned upstream wheels without executing them."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import urllib.request
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+WHEELS = {
+    "av-19.1.0-cp312-abi3-win_amd64.whl": "08f65c244f6101d295d0562d7fccec842322c6835559054408d5a07a47b85bd7",
+    "pyside6_addons-6.12.1-cp310-abi3-win_amd64.whl": "14c5264550e47d0a0647cee989bb1568021c37c8cec976c39a492a14e9ca2bb7",
+    "imageio_ffmpeg-0.8.2-py3-none-win_amd64.whl": "c5d528e1daa9c17c71d7a600c31e1a0983ca739a20dd014159b2b7431b0b1ea7",
+}
+
+
+def wheel(filename, digest, fetch):
+    path = ROOT / "build/media-wheels" / filename
+    if not path.exists() and fetch:
+        package, version = filename.split("-")[:2]
+        with urllib.request.urlopen(f"https://pypi.org/pypi/{package}/{version}/json", timeout=20) as reply:
+            files = json.load(reply)["urls"]
+        url, = [f["url"] for f in files if f["filename"] == filename and f["digests"]["sha256"] == digest]
+        if not url.startswith("https://files.pythonhosted.org/"):
+            raise ValueError("Unexpected PyPI wheel host")
+        with urllib.request.urlopen(url, timeout=60) as reply:
+            data = reply.read(64 * 1024 * 1024)
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError("Unverified download " + filename)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        raise ValueError("Missing or incorrect wheel in build/media-wheels, run verify_media.py --fetch")
+    return path
+
+
+def media(name):
+    if name.startswith("av.libs/"):
+        return name.endswith(".dll")
+    if name.startswith("imageio_ffmpeg/"):
+        return name.endswith(".exe")
+    return (name.startswith("PySide6/") and name.endswith(".dll") and
+            Path(name).name.startswith(("avcodec-", "avformat-", "avutil-", "swscale-",
+                                        "swresample-", "avdevice-", "avfilter-", "ffmpegmedia")))
+
+
+def verify(base, fetch=False):
+    actual = {p.relative_to(base).as_posix() for p in base.rglob("*") if media(p.relative_to(base).as_posix())}
+    report = []
+    for filename, digest in WHEELS.items():
+        with zipfile.ZipFile(wheel(filename, digest, fetch)) as z:
+            names = sorted(n for n in z.namelist() if media(n))
+            if not names:
+                raise ValueError("Empty media wheel " + filename)
+            for name in names:
+                if name not in actual or (base / name).read_bytes() != z.read(name):
+                    raise ValueError("Missing or different packaged binary " + name)
+                actual.remove(name)
+            report.append(f"{filename} | SHA-256 {digest} | {len(names)} matching media files")
+    if actual:
+        raise ValueError("Unreviewed media files " + str(sorted(actual)))
+    return report
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--fetch", action="store_true", help="Fetch missing hash-pinned wheels from PyPI")
+    args = parser.parse_args()
+    print("\n".join(verify(ROOT / "dist/ColliderTalk-Independent/_internal", args.fetch)))

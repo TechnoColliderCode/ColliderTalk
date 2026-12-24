@@ -1,7 +1,11 @@
 param(
-    [string]$Iscc = "ISCC.exe"
+    [string]$Iscc = "ISCC.exe",
+    [switch]$Release
 )
 $ErrorActionPreference = "Stop"
+if ($Release) {
+    throw 'Release blocked. Resolve PyAV codec terms, corresponding source and asset rights in installer/THIRD_PARTY.md before enabling distribution.'
+}
 Push-Location $PSScriptRoot
 try {
     if (-not (Get-Command $Iscc -ErrorAction SilentlyContinue)) {
@@ -42,7 +46,7 @@ try {
     python installer/package_notices.py
     if ($LASTEXITCODE -ne 0) { throw 'Independent package inventory failed.' }
 
-    & $Iscc /Q "/DMyAppVersion=$version" installer\ColliderTalk-Independent.iss
+    & $Iscc /Q /DLocalEvaluation "/DMyAppVersion=$version" installer\ColliderTalk-Independent.iss
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed.' }
     $package = Join-Path $PSScriptRoot 'dist_installer\ColliderTalk-Independent-Setup.exe'
     $hash = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLower()

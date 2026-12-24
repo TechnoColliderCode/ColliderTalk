@@ -13,6 +13,7 @@ import tomllib
 import urllib.request
 
 import pefile
+from verify_media import verify
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "dist/ColliderTalk-Independent"
@@ -159,5 +160,7 @@ if __name__ == "__main__":
     python_packages(lines)
     crates(lines)
     multimedia(lines)
+    lines.append("Media wheel checks (byte identity only, not redistribution rights)")
+    lines.extend(verify(BIN, fetch=True))
     inventory(lines)
     (OUT / "NOTICES.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")

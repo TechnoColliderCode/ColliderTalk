@@ -1,3 +1,6 @@
+#ifndef LocalEvaluation
+  #error Redistribution review incomplete. Use build_independent.ps1 for a local evaluation build.
+#endif
 #define MyAppName "ColliderTalk-Independent"
 #define MyAppPublisher "Techno Collider/Blazy Enterprises"
 #define MyAppExeName "ColliderTalk-Independent.exe"
@@ -18,7 +21,7 @@ WizardStyle=modern
 PrivilegesRequired=lowest
 UninstallDisplayIcon={app}\{#MyAppExeName}
 VersionInfoCompany={#MyAppPublisher}
-VersionInfoDescription=ColliderTalk-Independent Installer
+VersionInfoDescription=ColliderTalk-Independent Local Evaluation Installer
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
 
