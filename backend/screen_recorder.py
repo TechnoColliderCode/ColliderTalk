@@ -13,6 +13,10 @@ import time
 
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
+# Shared with the synthetic recording check. Keep the production encoder and
+# pixel format identical when evaluating a different FFmpeg distribution.
+VIDEO_OPTIONS = ("-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p")
+
 
 def find_ffmpeg():
     """Return the path to a usable ffmpeg executable, or None."""
@@ -112,7 +116,7 @@ class ScreenRecorder:
             "-f", "gdigrab", "-framerate", str(self.fps),
         ] + capture_args + [
             "-i", "desktop",
-            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            *VIDEO_OPTIONS,
             "-an", self.out_path,
         ]
         self._proc = subprocess.Popen(
