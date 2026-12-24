@@ -37,8 +37,10 @@ class DesktopSurface:
         self.width, self.height = width, height
         self.sequence = 0
 
-    def update(self, x, y, width, height, compressed):
-        size = _size(width, height)
+    def update(self, x, y, width, height, compressed, fmt=4):
+        if fmt not in (1, 2, 3, 4):
+            raise ValueError("Invalid bitmap format")
+        size = _size(width, height) // 4 * fmt
         if x < 0 or y < 0 or x+width > self.width or y+height > self.height:
             raise ValueError("Rectangle outside desktop")
         if len(compressed) > size + size // 100 + 128:
@@ -50,10 +52,37 @@ class DesktopSurface:
             raise ValueError("Invalid compressed rectangle") from exc
         if not decoder.eof or decoder.unused_data or len(raw) != size:
             raise ValueError("Incomplete or oversized desktop rectangle")
+        if fmt != 4:
+            import numpy as np
+            pixels = np.full((width * height, 4), 255, dtype=np.uint8)
+            if fmt == 3:
+                pixels[:, :3] = np.frombuffer(raw, np.uint8).reshape(-1, 3)
+            elif fmt == 2:
+                values = np.frombuffer(raw, "<u2")
+                for channel in range(3):
+                    pixels[:, channel] = ((values >> (5 * channel)) & 31) * 8
+            else:
+                # TeamTalk's 6x6x6 palette reserves the remaining entries for white.
+                values = np.minimum(np.frombuffer(raw, np.uint8), 215)
+                for channel, divisor in enumerate((36, 6, 1)):
+                    pixels[:, channel] = values // divisor % 6 * 51
+            raw = pixels.tobytes()
         stride = width*4
         for row in range(height):
             offset = ((y+row)*self.width + x)*4
             self._pixels[offset:offset+stride] = raw[row*stride:(row+1)*stride]
+        self.sequence += 1
+
+    def duplicate(self, source, target):
+        x, y, width, height = source
+        dx, dy, w, h = target
+        if (width, height) != (w, h) or min(x, y, dx, dy) < 0 or (
+                max(x, dx) + w > self.width or max(y, dy) + h > self.height):
+            raise ValueError("Incompatible desktop blocks")
+        for row in range(height):
+            src = ((y + row) * self.width + x) * 4
+            dst = ((dy + row) * self.width + dx) * 4
+            self._pixels[dst:dst+w*4] = self._pixels[src:src+w*4]
         self.sequence += 1
 
     def frame(self):

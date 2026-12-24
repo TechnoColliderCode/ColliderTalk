@@ -1,4 +1,4 @@
-"""Bounded RGB32 desktop updates over the existing media socket."""
+"""Receive TeamTalk bitmap updates and send RGB32 over the media socket."""
 import hashlib
 import secrets
 import struct
@@ -18,12 +18,46 @@ def clock():
     return int(time.monotonic() * 1000) & 0xffffffff
 
 
-def rect(index, width, height):
-    row, col = divmod(index, (width + 50) // 51)
-    x, y = col * 51, row * 20
+BLOCKS = {1: (120, 34), 2: (102, 20), 3: (85, 16), 4: (51, 20)}
+
+
+def rect(index, width, height, fmt=4):
+    w, h = BLOCKS[fmt]
+    row, col = divmod(index, (width + w - 1) // w)
+    x, y = col * w, row * h
     if y >= height:
         raise ValueError("Block outside image")
-    return x, y, min(51, width-x), min(20, height-y)
+    return x, y, min(w, width-x), min(h, height-y)
+
+
+def _numbers(data):
+    if len(data) % 3 == 1:
+        raise ValueError("Incomplete desktop reference")
+    for i in range(0, len(data), 3):
+        pair = int.from_bytes(data[i:i+3], "little")
+        yield pair & 4095
+        if i + 2 < len(data):
+            yield pair >> 12
+
+
+def _copies(parts):
+    source = None
+    for value in _numbers(parts.get(7, b"")):
+        if value == 4095:
+            source = None
+        elif source is None:
+            source = value
+        else:
+            yield source, value
+    if source is not None:
+        raise ValueError("Unterminated desktop references")
+    values = list(_numbers(parts.get(8, b"")))
+    for i in range(0, len(values), 3):
+        source, start, end = values[i:i+3]
+        if end < start:
+            raise ValueError("Invalid duplicate range")
+        for target in range(start, end + 1):
+            yield source, target
 
 
 def encode(image, session, previous):
@@ -75,6 +109,8 @@ class Viewer:
         self.surface = self.session = self.timestamp = None
         self.updated = time.monotonic()
         self.parts = {}
+        self.copies = {}
+        self.fmt = 4
         self.seen = set()
         self.seq = 0
         self.count = 0
@@ -115,7 +151,9 @@ class Viewer:
             return
         if 1 in parts:
             sid, width, height, fmt, index, count = struct.unpack("<BHHBHH", parts[1])
-            if fmt != 4 or not (0 < width <= 1920 and 0 < height <= 1080) or index:
+            if fmt not in BLOCKS or not (0 < width <= 1920 and 0 < height <= 1080) or index:
+                return
+            if not sid or not 0 < count <= 4096:
                 return
             if sid != self.session:
                 if self.signer and self.signer.context:
@@ -123,6 +161,7 @@ class Viewer:
                 self.signer = MarkerSigner()
             if sid != self.session or self.timestamp != stamp:
                 self.surface = DesktopSurface(width, height)
+                self.fmt = fmt
                 self.session = sid
         elif 2 in parts:
             sid, index, count = struct.unpack("<BHH", parts[2])
@@ -132,12 +171,20 @@ class Viewer:
             return
         if stamp != self.timestamp:
             self.parts.clear()
+            self.copies.clear()
             self.seen.clear()
             self.timestamp = stamp
             self.count = count
         elif count != self.count:
             return
         if index not in self.seen:
+            pending = {}
+            for src, dst in _copies(parts):
+                a = rect(src, self.surface.width, self.surface.height, self.fmt)
+                b = rect(dst, self.surface.width, self.surface.height, self.fmt)
+                if a[2:] != b[2:] or dst in pending or dst in self.copies or src == dst:
+                    raise ValueError("Invalid duplicate desktop block")
+                pending[dst] = src
             for tag, length in ((3, 3), (5, 4)):
                 if tag not in parts:
                     continue
@@ -146,7 +193,7 @@ class Viewer:
                 for pos in range(0, len(parts[tag]), length):
                     info = int.from_bytes(parts[tag][pos:pos+length], "little")
                     block, size = info & 4095, (info >> 12) & 4095
-                    area = rect(block, self.surface.width, self.surface.height)
+                    area = rect(block, self.surface.width, self.surface.height, self.fmt)
                     data = payload[offset:offset+size]
                     offset += size
                     if len(data) != size:
@@ -161,9 +208,16 @@ class Viewer:
                             continue
                         data = b"".join(pieces[i] for i in range(total))
                         del self.parts[block]
-                    self.surface.update(*area, data)
+                    self.surface.update(*area, data, self.fmt)
                     self.seq += 1
+            self.copies.update(pending)
             self.seen.add(index)
+            if len(self.seen) == self.count and not self.parts:
+                for dst, src in sorted(self.copies.items(), key=lambda item: item[1]):
+                    args = self.surface.width, self.surface.height, self.fmt
+                    self.surface.duplicate(rect(src, *args), rect(dst, *args))
+                    self.seq += 1
+                self.copies.clear()
         self.updated = time.monotonic()
         return field(1, struct.pack("<BHI", sid, uid, stamp)) + field(2, struct.pack("<H", index))
 
