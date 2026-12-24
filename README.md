@@ -79,6 +79,8 @@ ColliderTalk sends the account password to BearWare.dk over HTTPS. BearWare's AP
 
 This preview has passed simulated sign-in tests. A real BearWare.dk account on a WebLogin-enabled server still needs testing.
 
+For a login rehearsal, check [BearWare's official directory](https://www.bearware.dk/teamtalk/tt5servers.php?client=ColliderTalk&version=1.2.0&dllversion=independent&os=Windows&official=1&unofficial=0). At the time of the check it listed **TeamTalk 5 Pro Official Server (EU) - Encrypted** at `tt5eu.bearware.dk`, with **10443** for both TCP and UDP and the WebLogin marker. Choose both **Use encrypted TeamTalk connection (TLS)** and **Sign in with BearWare.dk**. Keep the microphone muted. Stop if certificate verification fails. The listing does not establish current availability. A successful public login still leaves the radio server's permissions and audio to check privately before a show.
+
 ### Signed screen images and pointing
 
 Use the updated ColliderTalk independent preview at both ends. A screen share starts as **Unsigned screen**. Signing covers the viewer selected for the 60-second pointing grant. Other participants continue to see the ordinary unsigned share. Signatures do not hide the screen from them. Windows clicks and typing remain disabled.
@@ -122,6 +124,12 @@ To build the preview, install the Python requirements, PyInstaller, the Python p
 ```
 
 The build writes `dist_installer\ColliderTalk-Independent-Setup.exe` and an adjacent SHA-256 checksum. To run from source after building the native transport, use `python independent.py`.
+
+For the independent preview, see [dependency notices and unresolved distribution requirements](installer/THIRD_PARTY.md). The build downloads hash-checked license texts from SPDX on first use and inventories the packaged files in `_internal\licenses\NOTICES.txt`. Open **Settings > About > Open third-party notices** to read the inventory. Keep this build for local evaluation. The FFmpeg codec licensing discrepancy and missing source packages still need resolution before release.
+
+The inventory names distributions that own files used by PyInstaller. Multiple PySide6 wheels can own the same package initializer. Check the native file list for actual Qt modules and plugins. The tested preview includes Qt Core, Gui, Multimedia, MultimediaWidgets, Network, OpenGL, Svg and Widgets. It contains neither the WebEngine nor the PDF library.
+
+Run `tests\smoke_independent.ps1` for the frozen startup and license checks. With PowerShell 7 and Inno Setup, `tests\check_independent_payload.ps1` compiles a separate test wrapper using the installer's file rule, installs to a unique folder under `build` and compares every file. It leaves the test copy there. It does not exercise the production shortcuts, registry or uninstaller.
 
 ## Test accessibility
 

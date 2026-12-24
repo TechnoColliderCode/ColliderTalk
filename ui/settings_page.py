@@ -521,6 +521,20 @@ class SettingsPage(QWidget):
             Qt.TextInteractionFlag.TextSelectableByKeyboard |
             Qt.TextInteractionFlag.TextSelectableByMouse)
         about_layout.addWidget(sdk_status)
+        if getattr(self.main_window, "independent", False):
+            notice = QLabel("Includes Qt for Python, FFmpeg and other third-party components. Local test build only.")
+            notice.setWordWrap(True)
+            about_layout.addWidget(notice)
+            notices = QPushButton("Open third-party notices")
+            path = os.path.join(getattr(sys, "_MEIPASS", config.APP_DIR), "licenses", "NOTICES.txt")
+            notices.setEnabled(os.path.isfile(path))
+            def open_notices():
+                from PySide6.QtCore import QUrl
+                from PySide6.QtGui import QDesktopServices
+                if not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
+                    QMessageBox.warning(self, "Third-party notices", "Could not open " + path)
+            notices.clicked.connect(open_notices)
+            about_layout.addWidget(notices)
         about_layout.addStretch()
         self._add_nav_item("About", about_widget)
         if getattr(self.main_window, "independent", False):

@@ -29,24 +29,7 @@ try {
     $version = python -c "import sys; sys.path.insert(0, 'backend'); from config import APP_VERSION; print(APP_VERSION)"
     if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid app version.' }
 
-    $options = @(
-        '--noconfirm', '--noupx', '--onedir', '--windowed', '--name', 'ColliderTalk-Independent',
-        '--specpath', 'build', '--paths', "$PSScriptRoot\backend",
-        '--add-binary', "$PSScriptRoot\native\collider_transport\target\release\collider_transport.dll;.",
-        '--add-binary', "$PSScriptRoot/build/dsp/Release/collider_dsp.dll;.",
-        '--exclude-module', 'TeamTalk5', '--exclude-module', 'backend.TeamTalk5',
-        '--exclude-module', 'teamtalk_client', '--exclude-module', 'backend.teamtalk_client',
-        '--exclude-module', 'media_bot.runtime', '--exclude-module', 'media_bot.client',
-        '--add-data', "$PSScriptRoot\backend\sounds;backend/sounds",
-        '--add-data', "$PSScriptRoot\backend\sound_schemes;backend/sound_schemes",
-        '--add-data', "$PSScriptRoot\native\collider_transport\licenses;licenses",
-        '--collect-data', 'imageio_ffmpeg'
-    )
-    if (Test-Path backend\nvdaControllerClient.dll) {
-        $options += @('--add-binary', "$PSScriptRoot\backend\nvdaControllerClient.dll;backend",
-                      '--add-data', "$PSScriptRoot\backend\nvdaControllerClient_LICENSE.txt;backend")
-    }
-    python -m PyInstaller @options independent.py
+    python -m PyInstaller --noconfirm installer/ColliderTalk-Independent.spec
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
 
     $folder = 'dist\ColliderTalk-Independent'
@@ -55,6 +38,9 @@ try {
         (Select-String -Path 'build\ColliderTalk-Independent\PYZ-00.toc' -Pattern "'(backend\.)?(TeamTalk5|teamtalk_client)'")) {
         throw 'Unexpected client transport in independent package.'
     }
+
+    python installer/package_notices.py
+    if ($LASTEXITCODE -ne 0) { throw 'Independent package inventory failed.' }
 
     & $Iscc /Q "/DMyAppVersion=$version" installer\ColliderTalk-Independent.iss
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed.' }

@@ -17,6 +17,7 @@ __pycache__/
 dist/
 build/
 *.spec
+!installer/ColliderTalk-Independent.spec
 *.exe
 installer/output/
 

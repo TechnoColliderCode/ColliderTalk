@@ -19,14 +19,27 @@ import sys, pathlib, pefile
 from PyInstaller.archive.readers import CArchiveReader
 exe = pathlib.Path(sys.argv[1])
 modules = CArchiveReader(str(exe)).open_embedded_archive('PYZ.pyz').toc
-if 'independent_client' not in modules or any(
+if not {'independent_client', 'bearware_store', 'ui.bearware_dialog'}.issubset(modules) or any(
     name.lower().split('.')[-1] in ('teamtalk5', 'teamtalk_client') for name in modules
 ):
     sys.exit('Unexpected backend modules. Refusing to start.')
+licenses = exe.parent / '_internal/licenses'
+notice = (licenses / 'NOTICES.txt').read_text(encoding='utf-8')
+for required in ['PySide6_Essentials ', 'PySide6_Addons ', 'shiboken6 ', 'av ', 'numpy ',
+                 'Qt6Core.dll', 'qwindows.dll', 'ffmpegmediaplugin.dll', 'FFmpeg runtime reports',
+                 'NVDA Controller Client ', 'opusic-sys ', 'speex-sys ', 'speexdsp-resampler ']:
+    if required not in notice:
+        sys.exit('Missing inventory entry: ' + required)
+for name in ['LGPL-3.0.txt', 'GPL-3.0.txt', 'LGPL-2.1.txt', 'MPL-2.0.txt', 'cargo/Opus.txt',
+             'cargo/Speex.txt', 'SpeexDSP-upstream.txt', 'KissFFT.txt', 'python/CPython.txt']:
+    if not (licenses / name).stat().st_size:
+        sys.exit('Missing license: ' + name)
 count = 0
 for path in exe.parent.rglob('*'):
     if path.suffix.lower() not in ('.dll', '.exe', '.pyd'):
         continue
+    if 'virtualkeyboard' in path.name.lower() or path.relative_to(exe.parent).as_posix() not in notice:
+        sys.exit('Unexpected or unlisted component: ' + path.name)
     with pefile.PE(str(path), fast_load=True) as pe:
         pe.parse_data_directories(directories=[1, 13])
         for group in ('DIRECTORY_ENTRY_IMPORT', 'DIRECTORY_ENTRY_DELAY_IMPORT'):
