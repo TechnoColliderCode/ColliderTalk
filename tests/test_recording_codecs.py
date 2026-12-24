@@ -18,6 +18,35 @@ import external_media
 
 
 class RecordingCodecs(unittest.TestCase):
+    def test_qt_window_recorder_with_synthetic_frames(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QPixmap
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+        from types import SimpleNamespace
+
+        app = QApplication.instance() or QApplication([])
+        self.enterContext(patch.dict(os.environ, COLLIDERTALK_INDEPENDENT="1"))
+        ffmpeg = external_media.find_ffmpeg()
+        self.assertIsNotNone(ffmpeg)
+        self.enterContext(patch.object(screen_recorder, "find_ffmpeg", return_value=ffmpeg))
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        video = folder / "window.mp4"
+        image = QPixmap(96, 64)
+        image.fill(Qt.GlobalColor.red)
+        recorder = screen_recorder.WindowRecorder(SimpleNamespace(grab=lambda: image), video, fps=10)
+        recorder.start()
+        try:
+            QTest.qWait(550)
+        finally:
+            recorder.stop()
+        decoded = list(external_media.frames(video, False, True, threading.Event()))
+        self.assertGreaterEqual(len(decoded), 5)
+        self.assertEqual(len(decoded), recorder.frames)
+        pixel = decoded[-1][2].to_ndarray(format="rgb24")[0, 0]
+        self.assertGreater(int(pixel[0]), 200)
+        self.assertLess(int(pixel[1]), 30)
+
     def test_synthetic_h264_aac_recording(self):
         self.enterContext(patch.dict(os.environ, COLLIDERTALK_INDEPENDENT="1"))
         root = Path(__file__).resolve().parents[1] / "dist/ColliderTalk-Independent/_internal"
@@ -29,7 +58,8 @@ class RecordingCodecs(unittest.TestCase):
         # List compiled input formats only. Never open the gdigrab input.
         devices = subprocess.check_output([ffmpeg, "-hide_banner", "-devices"], timeout=10,
                                           creationflags=screen_recorder._CREATE_NO_WINDOW)
-        self.assertIn(b"gdigrab", devices)
+        if os.name == "nt":
+            self.assertIn(b"gdigrab", devices)
         frames = np.zeros((10, 64, 96, 3), np.uint8)
         frames[:, :, :, 0] = np.arange(10, dtype=np.uint8)[:, None, None] * 24
         subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "rawvideo",

@@ -495,7 +495,10 @@ class ControlBar(QWidget):
                     )
                 except Exception:
                     region = None
-            recorder = screen_recorder.ScreenRecorder(video_path, region=region)
+            if os.name == "nt":
+                recorder = screen_recorder.ScreenRecorder(video_path, region=region)
+            else:
+                recorder = screen_recorder.WindowRecorder(mw, video_path)
             try:
                 recorder.start()
             except Exception:
@@ -530,11 +533,12 @@ class ControlBar(QWidget):
                 pass
             recorder = self._screen_recorder
             self._screen_recorder = None
+            recording_ok = True
             if recorder:
                 try:
                     recorder.stop()
                 except Exception:
-                    pass
+                    recording_ok = False
             self._stop_recording_indicator()
             self._style_record()
             self.record_btn.setAccessibleDescription(tr(store, "Record a video of this window with channel audio. Currently not recording."))
@@ -549,7 +553,7 @@ class ControlBar(QWidget):
             self._record_audio_path = None
             self._record_temp_dir = None
             src = None
-            if video_path and audio_path:
+            if recording_ok and video_path and audio_path:
                 dest = self._new_recording_path()
                 if screen_recorder.mux_video_audio(video_path, audio_path, dest):
                     src = dest
@@ -624,11 +628,12 @@ class ControlBar(QWidget):
             except Exception:
                 pass
         self._screen_recorder = None
+        recording_ok = True
         if recorder:
             try:
                 recorder.stop()
             except Exception:
-                pass
+                recording_ok = False
         self._reset_recording_ui()
         video_path = self._record_video_path
         audio_path = self._record_audio_path
@@ -636,7 +641,7 @@ class ControlBar(QWidget):
         self._record_video_path = None
         self._record_audio_path = None
         self._record_temp_dir = None
-        if video_path and audio_path:
+        if recording_ok and video_path and audio_path:
             try:
                 dest = self._new_recording_path()
                 screen_recorder.mux_video_audio(video_path, audio_path, dest)

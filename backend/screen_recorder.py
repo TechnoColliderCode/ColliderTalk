@@ -171,6 +171,94 @@ class ScreenRecorder:
                 pass
 
 
+class WindowRecorder:
+    """Record only the application's Qt window on Unix desktop systems."""
+
+    def __init__(self, window, out_path, fps=15):
+        from PySide6.QtCore import QProcess, QTimer
+        self.window = window
+        self.out_path = os.fspath(out_path)
+        self.fps = int(fps)
+        self.process = QProcess()
+        self.timer = QTimer()
+        self.timer.timeout.connect(self._capture)
+        self.error = None
+        self.frames = 0
+
+    def _image(self):
+        from PySide6.QtGui import QImage
+        return self.window.grab().toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+
+    def start(self):
+        from PySide6.QtCore import QProcess, Qt
+        ffmpeg = find_ffmpeg()
+        if not ffmpeg:
+            raise RuntimeError("The separate FFmpeg installation is missing or incomplete.")
+        image = self._image()
+        self.width = image.width() & ~1
+        self.height = image.height() & ~1
+        if self.width < 2 or self.height < 2 or self.fps < 1:
+            raise RuntimeError("The application window is unavailable for recording.")
+        self.frame_bytes = self.width * self.height * 4
+        self.process.setStandardOutputFile(QProcess.nullDevice())
+        self.process.setStandardErrorFile(QProcess.nullDevice())
+        self.process.start(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo",
+            "-pix_fmt", "rgba", "-video_size", f"{self.width}x{self.height}",
+            "-framerate", str(self.fps), "-i", "pipe:0", *recording_video_options(), "-an", self.out_path])
+        if not self.process.waitForStarted(3000):
+            raise RuntimeError("Screen recording encoder could not start.")
+        self.started = time.monotonic()
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._capture()
+        if self.error:
+            self.stop()
+            raise RuntimeError(self.error)
+        self.timer.start(max(1, 500 // self.fps))
+
+    def _capture(self):
+        from PySide6.QtCore import QProcess, Qt
+        count = 1 + int((time.monotonic() - self.started) * self.fps) - self.frames
+        if count <= 0:
+            return
+        # Bound the encoder queue and account for elapsed time to keep channel
+        # audio and window video aligned. Stop if the encoder cannot keep up.
+        if (self.process.state() != QProcess.ProcessState.Running or count > 4 or
+                self.process.bytesToWrite() + count * self.frame_bytes > 4 * self.frame_bytes):
+            self.error = "The window recording encoder could not keep up."
+            self.timer.stop()
+            self.process.closeWriteChannel()
+            return
+        image = self._image()
+        if image.isNull():
+            self.error = "The application window is unavailable for recording."
+            self.timer.stop()
+            self.process.closeWriteChannel()
+            return
+        image = image.scaled(self.width, self.height, Qt.AspectRatioMode.IgnoreAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation)
+        data = bytes(image.constBits())
+        if len(data) != self.frame_bytes or self.process.write(data * count) != len(data) * count:
+            self.error = "Could not write window recording frames."
+            self.timer.stop()
+            self.process.closeWriteChannel()
+            return
+        self.frames += count
+
+    def stop(self, timeout=20):
+        from PySide6.QtCore import QProcess
+        self.timer.stop()
+        self.process.closeWriteChannel()
+        if (self.process.state() != QProcess.ProcessState.NotRunning and
+                not self.process.waitForFinished(int(timeout * 1000))):
+            self.process.kill()
+            self.process.waitForFinished(3000)
+            self.error = "The window recording encoder did not finish."
+        if self.process.exitCode() or self.process.exitStatus() != QProcess.ExitStatus.NormalExit:
+            self.error = "The window recording encoder failed."
+        if self.error:
+            raise RuntimeError(self.error)
+
+
 def mux_video_audio(video_path, audio_path, out_path):
     """Combine the screen video and channel audio into one MP4 file."""
     ffmpeg = find_ffmpeg()

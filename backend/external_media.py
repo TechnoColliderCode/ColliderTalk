@@ -46,7 +46,7 @@ def find_ffmpeg():
             # The recorder, advanced decoder and bot all depend on these features.
             required = {
                 "-encoders": ("ffv1", "pcm_s16le", "h264_mf", "aac_mf") if os.name == "nt"
-                             else ("ffv1", "pcm_s16le"),
+                             else ("ffv1", "pcm_s16le", "libx264", "aac"),
                 "-decoders": ("h264", "hevc", "aac", "vp8"),
                 "-filters": ("atempo", "scale"),
             }

@@ -14,6 +14,7 @@ python3.14 -m venv build/desktop-env
 python -m pip install -r ports/desktop/requirements-dev.txt
 python ports/desktop/build_native.py
 python ports/desktop/build_media.py
+python ports/desktop/check_desktop.py
 python independent.py
 ```
 
@@ -23,8 +24,8 @@ The native builder uses the same locked Rust crate and pinned SpeexDSP source as
 
 Mac uses the VoiceOver backend in Prismatoid and the platform accessibility tree from Qt. Linux uses Orca and Qt's AT-SPI tree. No generic speech synthesizer is selected for private notifications. If the active reader backend is unavailable, the app posts the Qt announcement to the active window. The system credential store is Keychain on macOS and Secret Service on Linux; there is no plaintext fallback. On Linux the unlocked user session must supply a Secret Service implementation.
 
-On macOS the eventual application bundle needs microphone, camera and screen capture permission descriptions and normal user-granted permissions. On Linux, Wayland screen sharing should use the XDG ScreenCast portal and PipeWire, while maintaining the explicit screen-reader exclusion requirement where possible. Legacy Windows screen recording and selective desktop audio are still platform-specific work, and must have platform adapters before those ports are called complete.
+On macOS the eventual application bundle needs microphone, camera and screen capture permission descriptions and normal user-granted permissions. On Linux, Wayland screen sharing should use the XDG ScreenCast portal and PipeWire, while maintaining the explicit screen-reader exclusion requirement where possible. The Record control captures the Qt application window on macOS and Linux, then combines it with channel audio through the separately installed FFmpeg. That path requires FFmpeg with H.264 (libx264), AAC, FFV1 and PCM support. Selective desktop audio still requires platform adapters.
 
 ## Verification
 
-The shared native transport, DSP and JNI loopback tests passed on hosted macOS and Linux runners. Audio-device handling, desktop media setup, Qt accessibility, reader speech/braille, credential storage and capture permissions still require verification with the full application on actual hosts. The Windows suite and simulated platform-service checks are already exercised. Do not treat the developer commands as a release packaging procedure; see the shared [feature parity checklist](../README.md).
+The shared native transport, DSP and JNI loopback tests passed on hosted macOS and Linux runners. The Desktop application checks workflow additionally builds the restricted codec stack, starts the actual application with an isolated profile and verifies the accessible interface, keyboard navigation, codec and synthetic window recording. It does not open the microphone, camera or physical desktop. Actual reader speech/braille, credential service access, audio devices and capture permissions remain target-device checks. Do not treat the developer commands as a release packaging procedure; see the shared [feature parity checklist](../README.md).
