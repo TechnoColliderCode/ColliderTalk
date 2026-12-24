@@ -1,0 +1,13 @@
+# macOS/Linux development environment; a restricted PyAV build is installed separately.
+cryptography==51.0.1
+numpy==2.5.5
+pillow==13.0.0
+prismatoid==0.18.4
+pyside6-addons==6.12.1
+pyside6-essentials==6.12.1
+shiboken6==6.12.1
+yt-dlp==2026.12.12
+keyring>=25,<26
+setuptools==84.2.1
+cython==3.3.2
+wheel==0.48.0

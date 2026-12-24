@@ -10,6 +10,8 @@ if __package__:
 else:
     from config import APP_VERSION
 
+from backend.platforms.runtime import server_os_name
+
 
 def is_web_login(username):
     value = str(username or "").strip().casefold()
@@ -30,7 +32,7 @@ def _request(action, **params):
     connection = None
     try:
         query = urlencode(dict(client="ColliderTalk", version=APP_VERSION, dllversion="independent",
-                               os="Windows", service="bearware", action=action, **params), quote_via=quote)
+                               os=server_os_name(), service="bearware", action=action, **params), quote_via=quote)
         connection = http.client.HTTPSConnection("www.bearware.dk", timeout=5,
                                                  context=ssl.create_default_context())
         connection.set_debuglevel(0)

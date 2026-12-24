@@ -452,6 +452,11 @@ impl Session {
 }
 
 #[no_mangle]
+pub extern "C" fn ct_abi_version() -> u32 {
+    1
+}
+
+#[no_mangle]
 pub extern "C" fn ct_new() -> *mut Session {
     Box::into_raw(Box::new(Session::default()))
 }
@@ -501,6 +506,10 @@ pub unsafe extern "C" fn ct_close(s: *mut Session) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn versioned_abi() {
+        assert_eq!(ct_abi_version(), 1);
+    }
     #[test]
     fn quoted_text_round_trip() {
         let args = json!({"content":"hello \"Sam\" \\ café\r\nnext","chanid":1});

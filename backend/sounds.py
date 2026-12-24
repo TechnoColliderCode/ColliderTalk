@@ -1,12 +1,10 @@
 """Sound effects for ColliderTalk events with sound-scheme support."""
 
-import ctypes
 import os
 import sys
-import threading
-import winsound
 
 import config
+from backend.platforms.runtime import target
 
 if getattr(sys, 'frozen', False):
     _BUNDLED_SOUNDS_DIR = os.path.join(sys._MEIPASS, "backend", "sounds")
@@ -17,7 +15,7 @@ _USER_SOUND_SCHEMES_DIR = os.path.join(config.DATA_DIR, "sound_schemes")
 _PROJECT_SOUND_SCHEMES_DIR = config.PROJECT_SOUND_SCHEMES_DIR
 _SCHEME_DIRS = (_PROJECT_SOUND_SCHEMES_DIR, _USER_SOUND_SCHEMES_DIR,
                 os.path.join(os.path.dirname(_BUNDLED_SOUNDS_DIR), "sound_schemes"))
-for _dir in (_USER_SOUND_SCHEMES_DIR, _PROJECT_SOUND_SCHEMES_DIR):
+for _dir in (_USER_SOUND_SCHEMES_DIR,):
     try:
         os.makedirs(_dir, exist_ok=True)
     except OSError:
@@ -68,60 +66,38 @@ _SCHEME_EVENT_FILES = {
 }
 
 _ACTIVE_SCHEME = "bundled"
-_PLAY_LOCK = threading.Lock()
-_PLAY_GENERATION = 0
-
-_winmm = ctypes.windll.winmm
+_player = None
 
 
-def _mci_send(cmd):
-    buf = ctypes.create_unicode_buffer(512)
-    _winmm.mciSendStringW(cmd, buf, 512, 0)
-    return buf.value
+def initialize_player(app):
+    """Install the desktop notification player on the application's UI thread."""
+    global _player
+    if _player is not None:
+        return
+    if target() == "windows":
+        from backend.platforms import windows_notifications
+        _player = windows_notifications
+    else:
+        from backend.platforms.qt_notifications import QtNotifications
+        _player = QtNotifications(app)
+
+
+def _playback():
+    if _player is None and target() == "windows":
+        # Preserve the legacy Windows entry point.
+        initialize_player(None)
+    return _player
 
 
 def play_event(name, enabled=True):
     if not enabled:
         return
     path = _resolve_sound_path(name)
-    if not path or not os.path.exists(path):
+    if not path or not os.path.isfile(path):
         return
-
-    global _PLAY_GENERATION
-    with _PLAY_LOCK:
-        _PLAY_GENERATION += 1
-        generation = _PLAY_GENERATION
-
-    def _play():
-        try:
-            _stop_all_playback()
-            ext = os.path.splitext(path)[1].lower()
-            if ext == ".wav":
-                with _PLAY_LOCK:
-                    if generation != _PLAY_GENERATION:
-                        return
-                winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC)
-                return
-            alias = f"ct_{name}_{threading.current_thread().ident}"
-            with _PLAY_LOCK:
-                if generation != _PLAY_GENERATION:
-                    return
-            _mci_send(f'open "{path}" type mpegvideo alias {alias}')
-            _mci_send(f"play {alias}")
-            while True:
-                with _PLAY_LOCK:
-                    if generation != _PLAY_GENERATION:
-                        _mci_send(f"close {alias}")
-                        return
-                mode = _mci_send(f"status {alias} mode")
-                if mode.lower() == "stopped":
-                    break
-                threading.Event().wait(0.05)
-            _mci_send(f"close {alias}")
-        except Exception:
-            pass
-
-    threading.Thread(target=_play, daemon=True).start()
+    player = _playback()
+    if player is not None:
+        player.play(path, name)
 
 
 def has_event_sound(name):
@@ -130,21 +106,9 @@ def has_event_sound(name):
 
 
 def stop_all():
-    global _PLAY_GENERATION
-    with _PLAY_LOCK:
-        _PLAY_GENERATION += 1
-    _stop_all_playback()
-
-
-def _stop_all_playback():
-    try:
-        winsound.PlaySound(None, winsound.SND_PURGE)
-    except Exception:
-        pass
-    try:
-        _mci_send("close all")
-    except Exception:
-        pass
+    player = _playback()
+    if player is not None:
+        player.stop_all()
 
 
 def set_sound_scheme(name):

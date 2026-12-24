@@ -872,8 +872,12 @@ class SettingsPage(QWidget):
         from .accessibility import announce
         from . import speech
         s = self.main_window.settings_store
-        if checked and not speech.nvda_running():
-            announce(tr(s, "Text-to-speech events on. NVDA is not running, so events are only read while ColliderTalk is the active window."))
+        if checked and not speech.reader_running():
+            name = speech.reader_name()
+            if name == "NVDA":
+                announce(tr(s, "Text-to-speech events on. NVDA is not running, so events are only read while ColliderTalk is the active window."))
+            else:
+                announce(f"Text-to-speech events on. {name} is not available, so announcements use the active ColliderTalk window.")
         else:
             announce(tr(s, "Text-to-speech events on." if checked else "Text-to-speech events off."))
 

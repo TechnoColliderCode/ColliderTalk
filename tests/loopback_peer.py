@@ -65,7 +65,7 @@ def exercise(session, port, username, password, packaged=True):
                 raise RuntimeError("Join rejected. Server error " + str(frame[1].get("number")))
         env = dict(os.environ, APPDATA=tmp, COLLIDER_CHECK_PORT=str(port), COLLIDER_CHECK_PASSWORD=password,
                    COLLIDER_CHECK_USER=username, COLLIDER_CHECK_ROOM="/", COLLIDER_CHECK_BOT="0",
-                   COLLIDER_CHECK_PEER=str(uid))
+                   COLLIDER_CHECK_PEER=str(uid), COLLIDER_CHECK_LOG=str(Path(tmp) / "voice-check-error.log"))
         exe = root / "dist/ColliderTalk-Independent/ColliderTalk-Independent.exe"
         command = [exe] if packaged else [sys.executable, root / "independent.py"]
         child = subprocess.Popen([*command, "--loopback-voice-check"], cwd=tmp, env=env,
@@ -110,7 +110,9 @@ def exercise(session, port, username, password, packaged=True):
                         heard.append(packet[10:10+size])
             code = child.poll()
             if code != 0 or not received or not replied or len(heard) < 4:
-                raise RuntimeError(f"Check failed. Exit {code}, sent {sent}, received {len(heard)}, chat {received}")
+                log = Path(env["COLLIDER_CHECK_LOG"])
+                details = log.read_text(encoding="utf-8") if log.exists() else ""
+                raise RuntimeError(f"Check failed. Exit {code}, sent {sent}, received {len(heard)}, chat {received}\n{details}")
         finally:
             if child.poll() is None:
                 child.kill()

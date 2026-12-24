@@ -1,6 +1,8 @@
 import os
 import sys
 
+from backend.platforms.runtime import profile_directory
+
 APP_NAME = "ColliderTalk"
 APP_VERSION = "1.2.0"
 
@@ -16,12 +18,8 @@ APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IS_WINDOWS = sys.platform == "win32"
 
 def get_data_dir():
-    if IS_WINDOWS:
-        base = os.environ.get("APPDATA") or os.path.expanduser("~")
-    else:
-        base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     profile = "ColliderTalk-Independent" if os.environ.get("COLLIDERTALK_INDEPENDENT") == "1" else APP_NAME
-    data_dir = os.path.join(base, profile)
+    data_dir = str(profile_directory(profile))
     os.makedirs(data_dir, exist_ok=True)
     return data_dir
 
@@ -35,7 +33,8 @@ RECORDING_DIR = os.path.join(DATA_DIR, "recordings")
 PROJECT_SOUND_SCHEMES_DIR = os.path.join(APP_DIR, "backend", "sound_schemes")
 
 os.makedirs(RECORDING_DIR, exist_ok=True)
-os.makedirs(PROJECT_SOUND_SCHEMES_DIR, exist_ok=True)
+if not getattr(sys, "frozen", False):
+    os.makedirs(PROJECT_SOUND_SCHEMES_DIR, exist_ok=True)
 
 
 def read_license_file(path=None):

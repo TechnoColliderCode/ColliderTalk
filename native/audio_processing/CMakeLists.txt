@@ -9,8 +9,22 @@ FetchContent_Declare(speexdsp URL "${archive}" TLS_VERIFY TRUE
   URL_HASH SHA256=8c777343e4a6399569c72abc38a95b24db56882c83dbdb6c6424a5f4aeb54d3d)
 FetchContent_MakeAvailable(speexdsp)
 set(src "${speexdsp_SOURCE_DIR}/libspeexdsp")
-add_library(collider_dsp SHARED exports.def
+add_library(collider_dsp SHARED
   ${src}/preprocess.c ${src}/mdf.c ${src}/filterbank.c ${src}/fftwrap.c
   ${src}/kiss_fft.c ${src}/kiss_fftr.c)
+if(WIN32)
+  target_sources(collider_dsp PRIVATE exports.def)
+else()
+  target_link_libraries(collider_dsp PRIVATE m)
+  # Upstream normally generates these typedefs through Autoconf.
+  set(INCLUDE_STDINT "#include <stdint.h>")
+  set(SIZE16 int16_t)
+  set(USIZE16 uint16_t)
+  set(SIZE32 int32_t)
+  set(USIZE32 uint32_t)
+  configure_file("${speexdsp_SOURCE_DIR}/include/speex/speexdsp_config_types.h.in"
+                 "${CMAKE_CURRENT_BINARY_DIR}/speexdsp_config_types.h" @ONLY)
+  target_include_directories(collider_dsp PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
 target_include_directories(collider_dsp PRIVATE "${speexdsp_SOURCE_DIR}/include")
 target_compile_definitions(collider_dsp PRIVATE FLOATING_POINT USE_KISS_FFT EXPORT= _USE_MATH_DEFINES)

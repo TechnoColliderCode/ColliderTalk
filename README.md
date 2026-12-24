@@ -3,6 +3,10 @@ A TeamTalk5 client inspired by Discord's interface, while keeping things easy to
 
 For the separate SDK-free test build, see [Windows preview](#windows-preview-without-the-bearware-client-sdk).
 
+## Platform development
+
+The shared Rust transport now has a versioned native interface and an Android-facing JNI bridge. macOS and Linux can reuse the desktop Qt UI through platform services. See [multi-platform architecture and feature parity](ports/README.md), with developer setup for each target. Windows remains the verified client; the other ports need native host/device and screen-reader testing.
+
 ## Corresponding source downloads
 
 For each approved independent installer version, GitHub supplies ZIP and tar.gz archives of the tagged repository. Obtain the matching third-party corresponding sources and installer checksum from the [GitHub releases page](https://github.com/TechnoColliderCode/ColliderTalk/releases). The release notes identify the exact installer, tagged application source and third-party source downloads. The current independent build is a local evaluation build.

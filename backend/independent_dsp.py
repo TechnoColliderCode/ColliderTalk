@@ -7,6 +7,8 @@ import sys
 
 import numpy as np
 
+from backend.platforms.runtime import native_library_path
+
 RATE = 48000
 FRAME = RATE // 100
 # speex_preprocess.h and speex_echo.h
@@ -16,9 +18,9 @@ ECHO_RATE = 24
 
 @lru_cache(maxsize=1)
 def library():
-    base = (Path(sys._MEIPASS) if getattr(sys, "frozen", False)
-            else Path(__file__).resolve().parents[1] / "build/dsp/Release")
-    dll = ct.CDLL(str(base / "collider_dsp.dll"))
+    path = native_library_path("collider_dsp", Path(__file__).resolve().parents[1],
+                               getattr(sys, "_MEIPASS", None))
+    dll = ct.CDLL(str(path))
     p, i = ct.c_void_p, ct.c_int
     for name, result, args in (
         ("preprocess_state_init", p, [i, i]), ("echo_state_init", p, [i, i]),

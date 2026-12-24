@@ -33,7 +33,7 @@ def recording_audio_encoder():
 
 def find_ffmpeg():
     """Return the path to a usable ffmpeg executable, or None."""
-    if os.name == "nt" and os.environ.get("COLLIDERTALK_INDEPENDENT") == "1":
+    if os.environ.get("COLLIDERTALK_INDEPENDENT") == "1":
         from external_media import find_ffmpeg as find_external
         return find_external()
     candidates = []

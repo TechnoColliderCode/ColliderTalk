@@ -18,8 +18,8 @@ class BearWareDialog(QDialog):
         form = QFormLayout(self)
         if entry is None:
             self.setWindowTitle("Sign in and remember BearWare.dk")
-            prompt = ("Your password goes to BearWare.dk over HTTPS. Windows protects your saved "
-                      "username and token for this Windows user. Your password is never saved.")
+            prompt = ("Your password goes to BearWare.dk over HTTPS. Your system protects the saved "
+                      "username and token for your user account. Your password is never saved.")
         else:
             target = f"{entry.host}:{entry.tcp_port}"
             prompt = (f"Connect to {target} using BearWare.dk. Your password goes to BearWare.dk over HTTPS. "
@@ -161,7 +161,7 @@ class BearWareSettings(QWidget):
 
     def logout(self):
         active = getattr(self.window._web_login, "remembered", False)
-        message = "Remove the saved BearWare.dk sign-in from this Windows profile?"
+        message = "Remove the saved BearWare.dk sign-in from this profile?"
         if active:
             message += " This also disconnects the current WebLogin session."
         if QMessageBox.question(self, "Sign out of BearWare.dk", message,

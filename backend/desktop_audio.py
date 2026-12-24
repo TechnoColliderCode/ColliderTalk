@@ -22,6 +22,8 @@ import time
 
 import numpy as np
 
+from backend.platforms.runtime import profile_directory
+
 
 # ----------------------------------------------------------------------
 # Diagnostics log (helps find audio dropouts in real use)
@@ -32,9 +34,8 @@ _LOG_PATH = None
 def _log_path():
     global _LOG_PATH
     if _LOG_PATH is None:
-        base = os.environ.get("APPDATA") or os.path.expanduser("~")
         profile = "ColliderTalk-Independent" if os.environ.get("COLLIDERTALK_INDEPENDENT") == "1" else "ColliderTalk"
-        _LOG_PATH = os.path.join(base, profile, "desktop_audio.log")
+        _LOG_PATH = str(profile_directory(profile) / "desktop_audio.log")
     return _LOG_PATH
 
 

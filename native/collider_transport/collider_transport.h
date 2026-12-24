@@ -1,8 +1,12 @@
 #pragma once
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* ABI version 1: UTF-8 JSON requests and explicit response ownership. */
+uint32_t ct_abi_version(void);
 
 /* Opaque session. Serialize all calls, including destruction, per handle. */
 typedef struct ct_session ct_session;

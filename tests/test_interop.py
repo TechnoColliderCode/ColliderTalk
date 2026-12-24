@@ -123,13 +123,16 @@ class Interop(unittest.TestCase):
             self.wait(peer, "end")
             env = dict(os.environ, COLLIDER_CHECK_PORT=str(self.port), COLLIDER_CHECK_PASSWORD=self.password,
                        COLLIDER_CHECK_ROOM=f"/{room}/" if room else "",
-                       COLLIDER_CHECK_BOT="1" if room == "Bot" else "0")
+                       COLLIDER_CHECK_BOT="1" if room == "Bot" else "0",
+                       COLLIDER_CHECK_LOG=str(self.temp / "voice-check-error.log"))
             command = [exe] if os.environ["COLLIDER_CHECK_EXE"] == "packaged" else [
                 sys.executable, DLL.parents[4] / "independent.py"]
             child = subprocess.Popen([*command, "--loopback-voice-check"], env=env, cwd=self.temp,
                                      creationflags=subprocess.CREATE_NO_WINDOW)
             try:
-                self.assertEqual(child.wait(timeout=16), 0)
+                status = child.wait(timeout=16)
+                diagnostic = self.temp / "voice-check-error.log"
+                self.assertEqual(status, 0, diagnostic.read_text(encoding="utf-8") if diagnostic.exists() else "")
                 packets = [peer.receive_voice() for _ in range(12)]
                 audible = [p for p in packets if p and len(p["pcm"]) == length and max(p["pcm"]) > 500]
                 self.assertGreaterEqual(len(audible), 3, room)

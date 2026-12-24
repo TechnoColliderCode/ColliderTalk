@@ -58,9 +58,9 @@ class BearWareLoginTests(unittest.TestCase):
         raw = vault._path().read_bytes()
         self.assertFalse(any(value.encode() in raw for value in ("sample", self.secret, self.token)))
         # A new Python process must be able to read the same DPAPI record offline.
-        script = ("import sys, bearware_store as v; v.config.DATA_DIR=sys.argv[1]; "
+        script = ("import sys; sys.path.insert(0, 'backend'); import bearware_store as v; v.config.DATA_DIR=sys.argv[1]; "
                   "a=v.load(); assert a.remembered and a.username=='sample' and a._token and a._password is None")
-        subprocess.run([sys.executable, "-c", script, self.profile], cwd=Path(vault.__file__).parent,
+        subprocess.run([sys.executable, "-c", script, self.profile], cwd=Path(vault.__file__).resolve().parents[1],
                        check=True, timeout=10)
         self.response.read.return_value = self.authorized
         saved = vault.load()

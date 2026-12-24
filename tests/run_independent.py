@@ -19,6 +19,7 @@ if __name__ == "__main__":
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     with tempfile.TemporaryDirectory() as profile:
         os.environ["APPDATA"] = profile
+        os.environ["COLLIDERTALK_PROFILE_ROOT"] = profile
         suite = unittest.defaultTestLoader.discover(str(root / "tests"))
         result = unittest.TextTestRunner(verbosity=2).run(suite)
         sys.exit(not result.wasSuccessful())

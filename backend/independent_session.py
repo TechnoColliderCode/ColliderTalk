@@ -27,6 +27,9 @@ SERVER_INFO = dict(SERVER_FIELDS, szMOTD="motd", szServerVersion="version",
                    nTcpPort="tcpport", nUdpPort="udpport")
 
 
+ABI_VERSION = 1
+
+
 class TransportError(Exception):
     pass
 
@@ -37,6 +40,14 @@ class IndependentSession:
     def __init__(self, library):
         self._lock = Lock()
         dll = self._dll = ctypes.CDLL(str(Path(library).resolve(strict=True)))
+        try:
+            version = dll.ct_abi_version
+            version.argtypes = []
+            version.restype = ctypes.c_uint32
+            if version() != ABI_VERSION:
+                raise TransportError("The native transport ABI is incompatible. Rebuild matching libraries.")
+        except AttributeError:
+            raise TransportError("The native transport predates this ABI. Rebuild matching libraries.") from None
         ptr = ctypes.c_void_p
         dll.ct_new.argtypes = []
         dll.ct_new.restype = ptr

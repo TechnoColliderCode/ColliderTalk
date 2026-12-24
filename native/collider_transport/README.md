@@ -169,3 +169,7 @@ Screen audio uses the separate media track. The test feeds generated 48 kHz ster
 The existing bindings declare 153 native function references. A replacement needs to cover the behavior actually used by the application and media bot. The experimental ABI cannot satisfy the existing ctypes bindings. Preserve the current UI and establish equivalent events for the Windows message loop, the worker queue and reconnect flow before switching providers.
 
 Run the same scenarios against multiple existing server versions and configurations, with two participants, encrypted media, unreliable networks, device changes and administrator and non-administrator accounts. Compare voice latency, lost audio, event ordering, file integrity, announcements and keyboard focus. Test NVDA with the grid populated, incoming messages during text selection, a member leaving and reconnecting. Keep the full client in place until those checks pass. Review dependencies and redistribution terms separately before publishing.
+
+## Portable native interface
+
+The shared transport exposes ABI version 1 through ct_abi_version. The Python and JVM bindings check it before creating a session. The C header documents the UTF-8 JSON request/response ownership contract. The Android-facing bridge under native/android_bridge has been tested on a desktop JVM with local loopback traffic; Android compilation, native TLS trust, audio devices and TalkBack remain target validation work. See [multi-platform development](../../ports/README.md).

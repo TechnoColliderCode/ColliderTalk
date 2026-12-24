@@ -1,4 +1,4 @@
-"""Current-Windows-user storage for one opt-in independent WebLogin."""
+"""Current-user secure storage for one opt-in independent WebLogin."""
 import ctypes as ct
 import json
 import os
@@ -7,6 +7,8 @@ import tempfile
 
 import config
 from bearware_login import WebLogin, WebLoginError
+from backend.platforms.runtime import target
+from backend.platforms import credentials
 
 
 class _Blob(ct.Structure):
@@ -50,6 +52,9 @@ def save(account):
     temp = None
     try:
         data = json.dumps(["ColliderTalk.WebLogin.1", account.username, account._token]).encode()
+        if target() != "windows":
+            credentials.write(config.DATA_DIR, data)
+            return
         sealed = _dpapi(data, True)
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
             temp = Path(f.name)
@@ -61,16 +66,24 @@ def save(account):
                 temp.unlink(missing_ok=True)
             except OSError:
                 pass
-        raise WebLoginError("Windows could not save this sign-in. Your previous settings are unchanged.") from None
+        raise WebLoginError("The secure account store could not save this sign-in. Your previous settings are unchanged.") from None
 
 
 def load():
     try:
-        with _path().open("rb") as f:
-            data = f.read(65537)
+        if target() == "windows":
+            with _path().open("rb") as f:
+                data = f.read(65537)
+            if not data or len(data) > 65536:
+                raise ValueError()
+            data = _dpapi(data, False)
+        else:
+            data = credentials.read(config.DATA_DIR)
+            if data is None:
+                return None
         if not data or len(data) > 65536:
             raise ValueError()
-        values = json.loads(_dpapi(data, False).decode())
+        values = json.loads(data.decode())
         if (not isinstance(values, list) or len(values) != 3 or values[0] != "ColliderTalk.WebLogin.1"
                 or not all(isinstance(v, str) and v and v.isprintable() for v in values)
                 or len(values[1]) > 255 or len(values[2]) > 4096):
@@ -87,6 +100,9 @@ def load():
 
 def forget():
     try:
-        _path().unlink(missing_ok=True)
+        if target() == "windows":
+            _path().unlink(missing_ok=True)
+        else:
+            credentials.delete(config.DATA_DIR)
     except OSError:
-        raise WebLoginError("Windows could not remove the remembered account. Try again.") from None
+        raise WebLoginError("The secure account store could not remove the remembered account. Try again.") from None

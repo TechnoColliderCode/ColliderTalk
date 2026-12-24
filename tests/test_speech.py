@@ -11,12 +11,14 @@ from ui import speech
 class SpeechTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, QT_QPA_PLATFORM="windows"))
+        self.enterContext(patch.object(speech, "reader_backend", return_value=("NVDA", "NVDA")))
+        self.enterContext(patch.object(speech, "target", return_value="windows"))
         self.enterContext(patch.object(speech, "_state", SimpleNamespace()))
         self.context = self.enterContext(patch.object(prism, "Context")).return_value
         self.reader = self.context.create.return_value
         self.reader.features.is_supported_at_runtime = True
         self.reader.output.return_value = None
-        self.qt = self.enterContext(patch.object(speech, "_speak_uia", return_value=True))
+        self.qt = self.enterContext(patch.object(speech, "_speak_qt", return_value=True))
 
     def test_speech_and_braille_use_nvda_only(self):
         self.assertTrue(speech.nvda_running())

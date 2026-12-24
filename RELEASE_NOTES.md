@@ -3,6 +3,7 @@
 Pending independent Windows release.
 
 - Independent TeamTalk transport, including Opus, Speex and VP8.
+- Portable platform services and a versioned native transport interface with a host-tested Android-facing JNI bridge.
 - Discord-inspired layout and Prismatoid screen reader notifications.
 - Saved servers choose BearWare.dk WebLogin in the add or edit dialog, with one Connect action and keyboard-accessible account management.
 - Classic Inno Setup with dynamic Windows theme, all original sound schemes installed by default, and optional desktop and Quick Launch shortcuts.

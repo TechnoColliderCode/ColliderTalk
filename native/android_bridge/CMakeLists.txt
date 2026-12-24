@@ -1,0 +1,23 @@
+cmake_minimum_required(VERSION 3.24)
+project(collider_transport_jni CXX)
+
+# The Rust core is built for the same target and ABI as this JNI bridge.
+set(COLLIDER_TRANSPORT_LIBRARY "" CACHE FILEPATH "Path to the compiled collider_transport shared library")
+if(NOT EXISTS "${COLLIDER_TRANSPORT_LIBRARY}")
+  message(FATAL_ERROR "Set COLLIDER_TRANSPORT_LIBRARY to the matching Rust shared library")
+endif()
+add_library(collider_transport SHARED IMPORTED)
+set_target_properties(collider_transport PROPERTIES IMPORTED_LOCATION "${COLLIDER_TRANSPORT_LIBRARY}")
+if(WIN32)
+  set(COLLIDER_TRANSPORT_IMPORT_LIBRARY "${COLLIDER_TRANSPORT_LIBRARY}.lib" CACHE FILEPATH "MSVC import library")
+  set_target_properties(collider_transport PROPERTIES IMPORTED_IMPLIB "${COLLIDER_TRANSPORT_IMPORT_LIBRARY}")
+endif()
+
+add_library(collider_transport_jni SHARED bridge.cpp)
+target_compile_features(collider_transport_jni PRIVATE cxx_std_17)
+target_include_directories(collider_transport_jni PRIVATE ../collider_transport)
+target_link_libraries(collider_transport_jni PRIVATE collider_transport)
+if(NOT ANDROID)
+  find_package(JNI REQUIRED)
+  target_include_directories(collider_transport_jni PRIVATE ${JNI_INCLUDE_DIRS})
+endif()

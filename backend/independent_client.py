@@ -17,14 +17,14 @@ from independent_media import Media
 from marker_auth import PREFIX as MARKER_PREFIX
 from independent_session import IndependentSession, TransportError, SERVER_FIELDS
 from command_errors import describe
+from backend.platforms.runtime import native_library_path
 
 DEFAULT_OPUS = "[3,48000,1,2048,10,1,0,32000,1,0,1920,1]"
 
 
 def library_path():
-    if getattr(sys, "frozen", False):
-        return Path(sys._MEIPASS) / "collider_transport.dll"
-    return Path(__file__).resolve().parents[1] / "native/collider_transport/target/release/collider_transport.dll"
+    return native_library_path("collider_transport", Path(__file__).resolve().parents[1],
+                               getattr(sys, "_MEIPASS", None))
 
 
 class IndependentClient:

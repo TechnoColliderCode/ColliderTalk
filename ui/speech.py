@@ -1,7 +1,9 @@
-"""Send notifications through Prism's NVDA backend or Qt accessibility."""
+"""Send private notifications to the active platform screen reader or Qt accessibility."""
 
 import os
 from threading import local
+
+from backend.platforms.runtime import reader_backend, target
 
 _state = local()
 
@@ -12,21 +14,30 @@ def _reader():
     try:
         if getattr(_state, "reader", None) is None:
             import prism
-            _state.reader = prism.Context().create(prism.BackendId.NVDA)
+            backend_id = getattr(prism.BackendId, reader_backend()[0])
+            _state.reader = prism.Context().create(backend_id)
         if _state.reader.features.is_supported_at_runtime:
             return _state.reader
     except Exception:
         pass
-    # NVDA may have exited. Retry on the next announcement.
+    # The reader may have exited. Retry on the next announcement.
     _state.reader = None
     return None
 
 
-def nvda_running():
+def reader_running():
     return os.environ.get("QT_QPA_PLATFORM") != "offscreen" and _reader() is not None
 
 
-def _speak_nvda(text, interrupt):
+def nvda_running():
+    return target() == "windows" and reader_running()
+
+
+def reader_name():
+    return reader_backend()[1]
+
+
+def _speak_reader(text, interrupt):
     reader = _reader()
     if reader is None:
         return False
@@ -38,7 +49,7 @@ def _speak_nvda(text, interrupt):
         return False
 
 
-def _speak_uia(text, interrupt):
+def _speak_qt(text, interrupt):
     try:
         from PySide6 import QtGui
         from PySide6.QtGui import QAccessible
@@ -69,4 +80,4 @@ def speak(text, interrupt=False):
     text = str(text or "").strip()
     if not text or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
         return False
-    return _speak_nvda(text, interrupt) or _speak_uia(text, interrupt)
+    return _speak_reader(text, interrupt) or _speak_qt(text, interrupt)

@@ -10,7 +10,7 @@ if __name__ == "__main__":
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root))
     with tempfile.TemporaryDirectory() as profile:
-        os.environ.update(APPDATA=profile, QT_QPA_PLATFORM="offscreen",
+        os.environ.update(APPDATA=profile, COLLIDERTALK_PROFILE_ROOT=profile, QT_QPA_PLATFORM="offscreen",
                           COLLIDER_CHECK_EXE="packaged", COLLIDERTALK_INDEPENDENT="1")
         os.environ.pop("IMAGEIO_FFMPEG_EXE", None)
         suite = unittest.defaultTestLoader.loadTestsFromNames(
