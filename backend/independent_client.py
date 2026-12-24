@@ -628,6 +628,10 @@ class IndependentClient:
         if enabled and (reason := self._mic_blocker()):
             self.notice(reason)
             return False
+        if enabled:
+            from backend.platforms.media_permissions import allowed
+            if not allowed("microphone", self.notice):
+                return False
         if not enabled:
             self.outgoing.clear()
         if enabled and self.audio.activation and self.channel_details(self.my_channel_id).get("channel_type", 0) & 16:
@@ -759,7 +763,14 @@ class IndependentClient:
         return self.media.devices()
 
     def start_camera(self, device):
-        return self.media.start_camera(device)
+        return self.camera_permission() and self.media.start_camera(device)
+
+    def camera_permission(self):
+        from backend.platforms.media_permissions import allowed
+        if not self.media.allowed(8192, 2):
+            self.notice("Camera sharing is not available in this channel or for this account.")
+            return False
+        return allowed("camera", self.notice)
 
     def stop_camera(self):
         self.media.stop_camera()

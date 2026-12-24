@@ -322,6 +322,11 @@ class ControlBar(QWidget):
                     return
             except Exception:
                 pass
+            if getattr(mw, "independent", False) and not client.camera_permission():
+                self.camera_btn.setChecked(False)
+                self.camera_btn.setAccessibleDescription(tr(store, "Turn your camera on or off. Currently off."))
+                self._style_camera()
+                return
             try:
                 devices = client.get_video_capture_devices()
             except Exception:

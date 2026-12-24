@@ -13,6 +13,44 @@ from bearware_login import WebLogin, WebLoginError
 
 
 class PlatformTests(unittest.TestCase):
+    def test_macos_media_permission_requires_explicit_retry(self):
+        from PySide6.QtCore import Qt, QCameraPermission, QMicrophonePermission
+        from backend.platforms import media_permissions
+        for kind, permission_type in (("camera", QCameraPermission), ("microphone", QMicrophonePermission)):
+            with self.subTest(kind=kind), patch.object(media_permissions, "target", return_value="macos"), \
+                    patch.object(media_permissions.sys, "frozen", True, create=True), \
+                    patch.object(media_permissions, "QCoreApplication") as core, \
+                    patch.object(media_permissions, "_pending", set()):
+                app = core.instance.return_value
+                notice = Mock()
+                app.checkPermission.return_value = Qt.PermissionStatus.Undetermined
+                self.assertFalse(media_permissions.allowed(kind, notice))
+                self.assertIsInstance(app.requestPermission.call_args.args[0], permission_type)
+                self.assertFalse(media_permissions.allowed(kind, notice))
+                app.requestPermission.assert_called_once()
+                result = Mock()
+                result.status.return_value = Qt.PermissionStatus.Granted
+                app.requestPermission.call_args.args[2](result)
+                self.assertIn("again", notice.call_args.args[0])
+                app.checkPermission.return_value = Qt.PermissionStatus.Granted
+                self.assertTrue(media_permissions.allowed(kind, notice))
+                app.checkPermission.return_value = Qt.PermissionStatus.Denied
+                self.assertFalse(media_permissions.allowed(kind, notice))
+                self.assertIn("System Settings", notice.call_args.args[0])
+
+    def test_media_permission_does_not_prompt_other_platforms_or_interpreted_mac(self):
+        from backend.platforms import media_permissions
+        with patch.object(media_permissions, "QCoreApplication") as core:
+            for system in ("linux", "windows"):
+                with patch.object(media_permissions, "target", return_value=system):
+                    self.assertTrue(media_permissions.allowed("microphone", Mock()))
+            with patch.object(media_permissions, "target", return_value="macos"), \
+                    patch.object(media_permissions.sys, "frozen", False, create=True):
+                notice = Mock()
+                self.assertFalse(media_permissions.allowed("camera", notice))
+                self.assertIn("app bundle", notice.call_args.args[0])
+            core.instance.assert_not_called()
+
     def test_library_names_and_locations(self):
         root = Path("checkout")
         frozen = root / "installed"

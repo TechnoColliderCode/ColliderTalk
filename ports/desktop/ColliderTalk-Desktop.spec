@@ -15,6 +15,14 @@ backend = root / "backend"
 binaries = [(str(native_library_path(stem, root)), ".") for stem in ("collider_transport", "collider_dsp")]
 if system == "macos":
     binaries.append((str(root / "build/macos_audio/collider_macos_audio"), "backend"))
+    from PyInstaller.utils.hooks.qt import pyside6_library_info
+    permission_plugins = pyside6_library_info.collect_plugins("permissions")
+    for device in ("camera", "microphone"):
+        matches = [(source, destination) for source, destination in permission_plugins
+                   if device in Path(source).name.lower()]
+        if not matches:
+            raise RuntimeError(f"Missing Qt macOS {device} permission plugin")
+        binaries.extend(matches)
 
 datas = [(str(backend / "sounds"), "backend/sounds"),
          (str(backend / "sound_schemes"), "backend/sound_schemes")]
