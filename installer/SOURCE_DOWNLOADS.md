@@ -1,6 +1,6 @@
 # Corresponding third-party source downloads
 
-Download the matching ZIP from the [GitHub releases page](https://github.com/TechnoColliderCode/ColliderTalk/releases) once published. These individual source archives are pinned by SHA-256 in [source-lock.json](source-lock.json). See [rebuild instructions](SOURCES.md).
+Use the matching release tag on the [GitHub releases page](https://github.com/TechnoColliderCode/ColliderTalk/releases). GitHub supplies archives of the application repository automatically. The separate dependency source ZIP can be prepared for release when needed for equivalent access to complete corresponding sources. These individual source archives are pinned by SHA-256 in [source-lock.json](source-lock.json). See [rebuild instructions](SOURCES.md).
 
 - [aes-0.8.4.crate](https://static.crates.io/crates/aes/aes-0.8.4.crate)
 - [aho-corasick-1.1.5.crate](https://static.crates.io/crates/aho-corasick/aho-corasick-1.1.5.crate)

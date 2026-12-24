@@ -1,10 +1,10 @@
 ColliderTalk Independent dependency sources
 
-Keep this ZIP together with its matching installer and both SHA-256 files. It contains third-party source archives, build scripts for the native media dependencies, license information and a file inventory. No application license is granted here. This evaluation bundle has not been cleared for publication.
+Use the tagged repository for the application source, build scripts and pinned dependency download index. When a separate third-party source ZIP is prepared for release, keep it together with the matching installer and checksums. That ZIP contains third-party source archives, native-media build scripts, license information and a file inventory. No application license is granted here. This evaluation bundle has not been cleared for publication.
 
 1. Check the contents
 
-Extract to a short path without spaces, such as C:\ctsrc. Run python installer/source_bundle.py with CPython 3.14 to verify every cached archive against installer/source-lock.json. Use --fetch to download missing files. The lock lists upstream download URLs and SHA-256 digests. Original archive licenses and copyright notices apply. The licenses/NOTICES.txt file identifies the binaries, build configurations and versions. The licenses/upstream directory includes third-party notices. Some archives cover additional platforms and unused source files.
+Extract the GitHub repository archive or the separate third-party source ZIP to a short path without spaces, such as C:\ctsrc. Run python installer/source_bundle.py with CPython 3.14 to verify every cached archive against installer/source-lock.json. Use --fetch to download missing files. The lock lists upstream download URLs and SHA-256 digests. Original archive licenses and copyright notices apply. The licenses/NOTICES.txt file identifies the binaries, build configurations and versions. The licenses/upstream directory includes third-party notices. Some archives cover additional platforms and unused source files.
 
 2. Build the two independent media components
 
@@ -20,4 +20,4 @@ Prism and prismatoid 0.18.4 include the NVDA backend and Python binding. For nat
 
 4. Before publishing
 
-Confirm the exact corresponding sources, patches and build scripts for the supplier-built Qt and PySide6 components, Windows runtime redistribution rights and remaining notices. Obtain the publisher's application license decision and review any applicable codec patent obligations for the intended distribution. Publish the matching archive beside each approved installer with equal download access, preserving older versions. Do not substitute a link to an upstream homepage.
+Confirm the exact corresponding sources, patches and build scripts for the supplier-built Qt and PySide6 components, Windows runtime redistribution rights and remaining notices. Obtain the publisher's application license decision and review any applicable codec patent obligations for the intended distribution. Provide equivalent access to the complete corresponding source for each approved installer, preserving older versions. A separate source ZIP can be generated once with python installer/source_bundle.py --bundle after generating the matching binary inventory. Local installer builds skip this step by default. Do not substitute a link to an upstream homepage.

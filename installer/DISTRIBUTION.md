@@ -58,4 +58,4 @@ ColliderTalk is intended to be an independently developed, freely downloadable T
 
 ## Publication
 
-The publisher must choose the application license and complete the runtime and patent determinations above. Make the matching third-party source ZIP and checksums available alongside each approved installer. The current build is for local evaluation.
+The publisher must choose the application license and complete the runtime and patent determinations above. Make the complete matching third-party corresponding sources and checksums available with equivalent access alongside each approved installer. GitHub repository archives supply the application source. Generate a separate verified dependency ZIP when needed to meet corresponding-source access obligations; direct links must identify the exact required sources and maintain equivalent access under the applicable licenses. The current build is for local evaluation.

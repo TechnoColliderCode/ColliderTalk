@@ -1,6 +1,7 @@
 param(
     [string]$Iscc = "ISCC.exe",
-    [switch]$Release
+    [switch]$Release,
+    [switch]$SourceArchive
 )
 $ErrorActionPreference = "Stop"
 if ($Release) {
@@ -60,8 +61,12 @@ try {
     python tests/check_codec_payload.py
     if ($LASTEXITCODE) { throw 'Packaged audio or video check failed.' }
 
-    python installer/source_bundle.py --bundle
-    if ($LASTEXITCODE) { throw 'Corresponding source archive failed.' }
+    if ($SourceArchive) {
+        python installer/source_bundle.py --bundle
+        if ($LASTEXITCODE) { throw 'Corresponding source archive failed.' }
+    } else {
+        Write-Host 'Local evaluation build: third-party source ZIP generation skipped. Any existing source ZIP is from a previous build. Use -SourceArchive when preparing matching release sources.'
+    }
 
     & $Iscc /Q /DLocalEvaluation "/DMyAppVersion=$version" installer\ColliderTalk-Independent.iss
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed.' }

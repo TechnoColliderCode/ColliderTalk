@@ -155,7 +155,7 @@ def multimedia(lines):
 
 def upstream(lines):
     lines.extend(["", "Dependency source downloads and SHA-256",
-                  "See ColliderTalk-Independent-Sources.zip beside the installer."])
+                  "See installer/SOURCE_DOWNLOADS.md at the matching release tag and ColliderTalk-Independent-Sources.zip when provided with the release."])
     for name, record in LOCK.items():
         path = check(name)
         lines.append(f"{name} | {record['sha256']} | {record['url']}")

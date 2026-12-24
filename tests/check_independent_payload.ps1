@@ -1,7 +1,7 @@
 # Exercise the real payload and shortcut tasks with a disposable Inno wrapper.
 # Shortcut targets are redirected to the test folder. No production shell integration,
 # installation ID, uninstaller, elevation or registry entry.
-param([string]$Iscc = 'ISCC.exe')
+param([string]$Iscc = 'ISCC.exe', [switch]$SourceArchive)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $root 'dist\ColliderTalk-Independent'
@@ -13,12 +13,15 @@ if (!(Get-Command $Iscc -ErrorAction SilentlyContinue)) {
     }
 }
 $output = Join-Path $root 'dist_installer'
-foreach ($name in 'ColliderTalk-Independent-Setup.exe', 'ColliderTalk-Independent-Sources.zip') {
+$artifacts = @('ColliderTalk-Independent-Setup.exe')
+if ($SourceArchive) { $artifacts += 'ColliderTalk-Independent-Sources.zip' }
+foreach ($name in $artifacts) {
     $path = Join-Path $output $name
     $checksum = ((Get-Content -LiteralPath "$path.sha256" -Raw).Trim() -split '\s+')
     if ($checksum.Count -ne 2 -or $checksum[1] -cne $name -or
         $checksum[0] -ne (Get-FileHash -LiteralPath $path).Hash) { throw "Invalid checksum for $name" }
 }
+if ($SourceArchive) {
 @'
 import hashlib, json, pathlib, sys, zipfile
 root = pathlib.Path(sys.argv[1])
@@ -39,6 +42,11 @@ with zipfile.ZipFile(root / "dist_installer/ColliderTalk-Independent-Sources.zip
     print(f"Source ZIP matches the build scripts, notices and {len(lock)} pinned inputs.")
 '@ | python - $root
 if ($LASTEXITCODE) { throw 'Source archive verification failed.' }
+} else {
+    & python (Join-Path $root 'installer\source_bundle.py')
+    if ($LASTEXITCODE) { throw 'Pinned source inputs failed verification.' }
+    Write-Output 'Verified pinned source inputs without requiring a generated source ZIP.'
+}
 $id = [guid]::NewGuid().ToString()
 $work = Join-Path $root "build\install-$id"
 $target = Join-Path $work 'payload'
