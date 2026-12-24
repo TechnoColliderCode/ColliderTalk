@@ -261,6 +261,9 @@ class ChatFilesPanel(QWidget):
         self.files_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.files_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.files_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.files_table.setTabKeyNavigation(False)
+        self.files_table.setAccessibleName(tr(self.server_page.main_window.settings_store, "Channel Files"))
+        self.files_table.setAccessibleDescription(tr(self.server_page.main_window.settings_store, "Use arrow keys to navigate files and Tab or Shift+Tab to leave the table."))
         self.files_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.files_table.customContextMenuRequested.connect(self._file_context_menu)
         self.files_table.setStyleSheet(f"""

@@ -134,6 +134,42 @@ class ServerNavigation(unittest.TestCase):
             point = tile.mapTo(grid, QPoint(40, 40))
             self.assertEqual(image.pixelColor(point * scale).name(), "#252525")
 
+    def test_files_table_single_tab_stop(self):
+        panel = self.page.chat_panel
+        panel._switch_tab("Files")
+        table = panel.files_table
+        for count in (0, 3):
+            with self.subTest(files=count):
+                panel._files = [dict(file_id=i, name=f"File {i}", size=100, username="Ada")
+                                for i in range(count)]
+                panel._refresh_files()
+                panel.upload_btn.setFocus()
+                self.app.processEvents()
+                QTest.keyClick(panel.upload_btn, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
+                self.assertTrue(table.hasFocus())
+                accessible = QAccessible.queryAccessibleInterface(table)
+                self.assertEqual(accessible.role(), QAccessible.Role.Table)
+                self.assertEqual(accessible.text(QAccessible.Text.Name), "Channel Files")
+                if count:
+                    table.setCurrentCell(0, 0)
+                    QTest.keyClick(table, Qt.Key.Key_Down)
+                    self.assertEqual(table.currentRow(), 1)
+                    QTest.keyClick(table, Qt.Key.Key_Right)
+                    self.assertEqual(table.currentColumn(), 1)
+                    QTest.keyClick(table, Qt.Key.Key_Up)
+                    self.assertEqual(table.currentRow(), 0)
+                    QTest.keyClick(table, Qt.Key.Key_Left)
+                    self.assertEqual(table.currentColumn(), 0)
+                QTest.keyClick(table, Qt.Key.Key_Tab)
+                self.assertTrue(panel.upload_btn.hasFocus())
+                QTest.keyClick(panel.upload_btn, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
+                self.assertTrue(table.hasFocus())
+                QTest.keyClick(table, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
+                previous = self.app.focusWidget()
+                self.assertIsNot(previous, table)
+                QTest.keyClick(previous, Qt.Key.Key_Tab)
+                self.assertTrue(table.hasFocus())
+
     def test_signed_screen_reassembly_and_tamper(self):
         import numpy as np
         from unittest.mock import patch
