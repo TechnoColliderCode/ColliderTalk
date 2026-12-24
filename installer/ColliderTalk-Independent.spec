@@ -1,19 +1,20 @@
 """Independent Windows client. Build from the repository root."""
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_data_files
+
 
 root = Path(SPECPATH).parent
 backend = root / "backend"
 native = root / "native/collider_transport"
 name = "ColliderTalk-Independent"
-data = [(str(backend / folder), "backend/" + folder) for folder in ("sounds", "sound_schemes")]
-data += [(str(native / "licenses"), "licenses")] + collect_data_files("imageio_ffmpeg")
+data = [(str(root / "build/notification-tones/standard"), "backend/sounds"),
+        (str(root / "build/recorder/FFmpeg-n9.0.2/ffmpeg.exe"), "backend"),
+        (str(native / "licenses"), "licenses")]
 binaries = [(str(native / "target/release/collider_transport.dll"), "."),
             (str(root / "build/dsp/Release/collider_dsp.dll"), ".")]
 
 a = Analysis([str(root / "independent.py")], pathex=[str(backend)], binaries=binaries, datas=data,
              hookspath=[str(root / "installer/hooks")],
-             excludes=["TeamTalk5", "backend.TeamTalk5", "teamtalk_client", "backend.teamtalk_client",
+             excludes=["imageio_ffmpeg", "tkinter", "PIL.ImageTk", "TeamTalk5", "backend.TeamTalk5", "teamtalk_client", "backend.teamtalk_client",
                        "media_bot.runtime", "media_bot.client"])
 # This Widgets application uses native Windows input and raster profile pictures.
 # Qt's automatic plugin collection also brings in Virtual Keyboard, QML and PDF.

@@ -19,7 +19,7 @@ class RecordingCodecs(unittest.TestCase):
     def test_synthetic_h264_aac_recording(self):
         if os.environ.get("COLLIDER_CHECK_EXE") == "packaged":
             root = Path(__file__).resolve().parents[1] / "dist/ColliderTalk-Independent/_internal"
-            ffmpeg, = (root / "imageio_ffmpeg/binaries").glob("ffmpeg*.exe")
+            ffmpeg = root / "backend/ffmpeg.exe"
         else:
             import imageio_ffmpeg
             ffmpeg = Path(imageio_ffmpeg.get_ffmpeg_exe())

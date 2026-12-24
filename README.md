@@ -121,7 +121,7 @@ Room members can send `help`, `status` or `t` for playback position. For remote 
 
 ### Build the preview
 
-To build the preview, install 64-bit CPython 3.14, uv, 64-bit Rust MSVC, Visual Studio 2022 C++ build tools, CMake 3.24 or later and Inno Setup 6. The build verifies a pinned SpeexDSP 1.2.1 source archive from Xiph. For an offline build with dependencies cached, place the archive at `build/speexdsp-1.2.1.tar.gz`. Run the following commands from the project root. Preparation builds PyAV from source against pinned shared FFmpeg libraries in a dedicated environment. Repeat preparation when the dependency pins change.
+To build the preview, install 64-bit CPython 3.14, uv, Git for Windows, WinLibs MinGW-w64 UCRT POSIX GCC 15.1.0 r2 in `C:\mingw64`, 64-bit Rust MSVC, Visual Studio 2022 C++ build tools, CMake 3.24 or later and Inno Setup 6. The build verifies a pinned SpeexDSP 1.2.1 source archive from Xiph. For an offline build with dependencies cached, place the archive at `build/speexdsp-1.2.1.tar.gz`. Run the following commands from the project root. Use a short build path without spaces. Preparation downloads the verified source set and builds the standalone FFmpeg recorder, shared FFmpeg, x264, dav1d, libvpx, zlib and PyAV in a dedicated environment. Use a clean build directory for changed codec pins.
 
 ```powershell
 .\prepare_independent.ps1
@@ -132,7 +132,9 @@ To build the preview, install 64-bit CPython 3.14, uv, 64-bit Rust MSVC, Visual 
 
 The build writes `dist_installer\ColliderTalk-Independent-Setup.exe` and an adjacent SHA-256 checksum. To run from source after building the native transport, use `python independent.py`.
 
-For the independent preview, see [dependency notices and unresolved distribution requirements](installer/THIRD_PARTY.md). The build downloads hash-checked license texts from SPDX and pinned Qt Addons, imageio-ffmpeg and Prismatoid wheels from PyPI on first use. Cache `build\media-wheels`, `build\av.tar.gz`, `build\av-pinned.zip` and the uv dependencies for offline builds. Run `python installer/verify_media.py` to repeat the media comparison. Open **Settings > About > Open third-party notices** to read `_internal\licenses\NOTICES.txt`. The installer is for local evaluation. The build rejects `-Release` while codec rights and corresponding source packages remain unresolved.
+The installer uses the classic Inno wizard with light or dark mode selected by Windows. Choose a folder, optional Bell and Soft sound schemes, Start menu folder and desktop shortcut. The mandatory client includes 19 generated sounds, all accessibility features and license notices. The original recordings stay outside the package. Import personal sound schemes in Settings. Launch and notice viewing are optional at the end.
+
+Find **Third-party notices** in the Start menu or **Settings > About**. The build produces `ColliderTalk-Independent-Sources.zip` and its SHA-256 in the same output folder. See [dependency notices](installer/THIRD_PARTY.md) and [source build instructions](installer/SOURCES.md). Run `python installer/source_bundle.py` to verify cached sources, and `python installer/verify_media.py` for the frozen libraries. Keep matching source and installer files together. Public release remains blocked pending publisher review, including the application license and runtime redistribution terms.
 
 The inventory names distributions that own files used by PyInstaller. Multiple PySide6 wheels can own the same package initializer. Check the native file list for actual Qt modules and plugins. The tested preview includes Qt Core, Gui, Multimedia, MultimediaWidgets, Network, OpenGL, Svg and Widgets. It contains neither the WebEngine nor the PDF library.
 

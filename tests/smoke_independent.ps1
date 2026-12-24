@@ -20,17 +20,21 @@ from PyInstaller.archive.readers import CArchiveReader
 exe = pathlib.Path(sys.argv[1])
 modules = CArchiveReader(str(exe)).open_embedded_archive('PYZ.pyz').toc
 if not {'prism', 'prism.core', 'independent_client', 'bearware_store', 'ui.bearware_dialog'}.issubset(modules) or any(
-    name.lower().split('.')[-1] in ('teamtalk5', 'teamtalk_client') for name in modules
+    name.lower().split('.')[-1] in ('teamtalk5', 'teamtalk_client', 'imageio_ffmpeg', 'tkinter') for name in modules
 ):
     sys.exit('Unexpected backend modules. Refusing to start.')
 licenses = exe.parent / '_internal/licenses'
 notice = (licenses / 'NOTICES.txt').read_text(encoding='utf-8')
 for required in ['PySide6_Essentials ', 'PySide6_Addons ', 'shiboken6 ', 'av ', 'numpy ',
+                 'backend/ffmpeg.exe', 'Local FFmpeg recorder SHA-256', 'ColliderTalk-Independent-Sources.zip',
+                 'qt5-6.12.1-ci.tar.gz', 'qt-ffmpeg-9.0.2.tar.gz', 'libvpx-1.17.0.tar.gz',
                  'Qt6Core.dll', 'qwindows.dll', 'ffmpegmediaplugin.dll', 'FFmpeg runtime reports',
                  'prismatoid 0.18.4 ', 'prism/_native/prism.dll', 'prism/_native/_prism_cffi.pyd', 'opusic-sys ', 'speex-sys ', 'speexdsp-resampler ']:
     if required not in notice:
         sys.exit('Missing inventory entry: ' + required)
-for name in ['LGPL-3.0.txt', 'GPL-3.0.txt', 'LGPL-2.1.txt', 'MPL-2.0.txt', 'cargo/Opus.txt',
+for name in ['upstream/FFmpeg-n9.0.2.tar.gz.txt', 'upstream/llvm-3.6.2.src.tar.xz.txt',
+             'upstream/mesa-11.2.2.tar.xz.txt', 'upstream/qtbase-everywhere-src-6.12.1.tar.xz.txt',
+             'upstream/x264-c24e06c2e184345ceb33eb20a15d1024d9fd3497.tar.gz.txt', 'LGPL-3.0.txt', 'GPL-3.0.txt', 'LGPL-2.1.txt', 'MPL-2.0.txt', 'cargo/Opus.txt',
              'prismatoid/NOTICE', 'prismatoid/LICENSE', 'prismatoid/LICENSES/nvdaController/lgpl-2.1.txt',
              'prismatoid/LICENSES/simdutf/apache-2.0.txt', 'cargo/Speex.txt', 'SpeexDSP-upstream.txt', 'KissFFT.txt', 'python/CPython.txt']:
     if not (licenses / name).stat().st_size:

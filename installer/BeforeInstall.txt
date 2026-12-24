@@ -1,0 +1,13 @@
+ColliderTalk Independent
+
+This local evaluation build installs for your Windows account. It keeps its settings separate from the original ColliderTalk client. Public redistribution has not been cleared.
+
+Use Tab and Shift+Tab to move between controls, Space to change a checkbox, and Enter to continue. The standard installation includes keyboard navigation, NVDA speech and braille support, and notification sounds. You can add Bell and Soft sound schemes on the next pages. Installation does not require an account.
+
+Third-party software
+
+Qt and PySide6 use the GNU Lesser General Public License version 3. The shared FFmpeg libraries use the LGPL. The separate FFmpeg recorder with x264 uses the GNU GPL. Prism uses the Mozilla Public License 2.0. Each component retains its own license. You may replace and debug compatible modified libraries under the applicable terms.
+
+After installation, open Third-party notices in the Start menu or Settings > About. The notices include license texts and source information. This page does not set a license for ColliderTalk.
+
+To remove the program, use Windows Installed apps or the Start menu uninstaller. Personal settings and recordings are kept.

@@ -4,10 +4,15 @@ param(
 )
 $ErrorActionPreference = "Stop"
 if ($Release) {
-    throw 'Release blocked. Resolve corresponding source, dependency notices and asset rights in installer/THIRD_PARTY.md before enabling distribution.'
+    throw 'Release blocked. Complete the dependency review, source hosting and publisher approval in installer/THIRD_PARTY.md before enabling distribution.'
 }
 Push-Location $PSScriptRoot
 try {
+    $recipe = python installer/source_bundle.py --codec-id
+    $stamp = 'build/recorder/recipe.txt'
+    if ($LASTEXITCODE -or !$recipe -or !(Test-Path $stamp) -or (Get-Content $stamp -Raw).Trim() -ne $recipe) {
+        throw 'Codec source or recipe changed. Run prepare_independent.ps1 in a clean build tree.'
+    }
     python -c "from installer.verify_media import preflight; import sysconfig, pathlib; preflight(pathlib.Path(sysconfig.get_path('platlib')))"
     if ($LASTEXITCODE -ne 0) { throw 'Independent PyAV preflight failed.' }
     if (-not (Get-Command $Iscc -ErrorAction SilentlyContinue)) {
@@ -35,6 +40,8 @@ try {
     $version = python -c "import sys; sys.path.insert(0, 'backend'); from config import APP_VERSION; print(APP_VERSION)"
     if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid app version.' }
 
+    python installer/notification_tones.py
+    if ($LASTEXITCODE) { throw 'Sound generation failed.' }
     python -m PyInstaller --noconfirm installer/ColliderTalk-Independent.spec
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
 
@@ -47,6 +54,12 @@ try {
 
     python installer/package_notices.py
     if ($LASTEXITCODE -ne 0) { throw 'Independent package inventory failed.' }
+
+    python tests/check_codec_payload.py
+    if ($LASTEXITCODE) { throw 'Packaged audio or video check failed.' }
+
+    python installer/source_bundle.py --bundle
+    if ($LASTEXITCODE) { throw 'Corresponding source archive failed.' }
 
     & $Iscc /Q /DLocalEvaluation "/DMyAppVersion=$version" installer\ColliderTalk-Independent.iss
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed.' }

@@ -15,6 +15,8 @@ else:
 
 _USER_SOUND_SCHEMES_DIR = os.path.join(config.DATA_DIR, "sound_schemes")
 _PROJECT_SOUND_SCHEMES_DIR = config.PROJECT_SOUND_SCHEMES_DIR
+_SCHEME_DIRS = (_PROJECT_SOUND_SCHEMES_DIR, _USER_SOUND_SCHEMES_DIR,
+                os.path.join(os.path.dirname(_BUNDLED_SOUNDS_DIR), "sound_schemes"))
 for _dir in (_USER_SOUND_SCHEMES_DIR, _PROJECT_SOUND_SCHEMES_DIR):
     try:
         os.makedirs(_dir, exist_ok=True)
@@ -157,7 +159,7 @@ def get_sound_scheme():
 def available_sound_schemes():
     schemes = ["bundled"]
     seen = {"bundled"}
-    for root in (_PROJECT_SOUND_SCHEMES_DIR, _USER_SOUND_SCHEMES_DIR):
+    for root in _SCHEME_DIRS:
         try:
             for entry in os.scandir(root):
                 if entry.is_dir() and entry.name not in seen:
@@ -170,12 +172,14 @@ def available_sound_schemes():
 
 def _resolve_sound_path(name):
     if _ACTIVE_SCHEME != "bundled":
-        for root in (_PROJECT_SOUND_SCHEMES_DIR, _USER_SOUND_SCHEMES_DIR):
+        for root in _SCHEME_DIRS:
             for filename in _SCHEME_EVENT_FILES.get(name, []):
                 custom_path = os.path.join(root, _ACTIVE_SCHEME, filename)
                 if os.path.exists(custom_path):
                     return custom_path
     bundled_name = _BUNDLED_EVENT_FILES.get(name)
     if bundled_name:
-        return os.path.join(_BUNDLED_SOUNDS_DIR, bundled_name)
+        original = os.path.join(_BUNDLED_SOUNDS_DIR, bundled_name)
+        generated = os.path.splitext(original)[0] + ".wav"
+        return generated if os.path.isfile(generated) else original
     return ""

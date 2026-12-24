@@ -9,7 +9,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tomllib
+from source_bundle import LOCK, check
 import urllib.request
 
 import pefile
@@ -114,7 +116,26 @@ def crates(lines):
 
 def multimedia(lines):
     lines.extend(["", "FFmpeg runtime reports"])
-    exe, = (BIN / "imageio_ffmpeg/binaries").glob("ffmpeg*.exe")
+    exe = BIN / "backend/ffmpeg.exe"
+    if (BIN / "imageio_ffmpeg").exists() or list((BIN / "backend").rglob("*.mp3")):
+        raise ValueError("Unexpected third-party media in independent build")
+    for flag, required in {
+        "-muxers": {"s16le", "mp4", "rawvideo"},
+        "-demuxers": {"wav", "flac", "mp3", "aac", "ogg", "mov", "ivf", "gdigrab"},
+        "-filters": {"atempo", "aresample", "scale"},
+        "-encoders": {"libx264", "aac", "pcm_s16le", "rawvideo"},
+        "-decoders": {"pcm_s16le", "mp3float", "vorbis", "opus", "flac", "aac", "vp8", "bmp"},
+    }.items():
+        table = subprocess.check_output([exe, "-hide_banner", flag], stderr=subprocess.STDOUT).decode()
+        names = set()
+        for row in table.splitlines():
+            fields = row.split()
+            if len(fields) >= 2:
+                # FFmpeg 9 lists device demuxers with an extra "d" flag.
+                index = 2 if fields[1] == "d" and len(fields) > 2 else 1
+                names.update(fields[index].split(","))
+        if required - names:
+            raise ValueError(f"Missing recorder or bot support {flag} {sorted(required - names)}")
     for option in ("-version", "-L"):
         lines.append(subprocess.check_output([exe, option], stderr=subprocess.STDOUT).decode(errors="replace"))
     for folder in ("av.libs", "PySide6"):
@@ -142,6 +163,34 @@ def multimedia(lines):
                     lines.append("FFmpeg " + dll.av_version_info().decode())
 
 
+def upstream(lines):
+    lines.extend(["", "Dependency source downloads and SHA-256",
+                  "See ColliderTalk-Independent-Sources.zip beside the installer."])
+    for name, record in LOCK.items():
+        path = check(name)
+        lines.append(f"{name} | {record['sha256']} | {record['url']}")
+        if name.endswith(".txt"):
+            copy(path, Path("upstream") / name)
+            continue
+        if name.endswith(".crate"):
+            continue  # Cargo graph notices are collected from the local build above.
+        # Preserve the original relative paths in a text index, without extracting
+        # archive-controlled paths onto the Windows file system.
+        document = OUT / "upstream" / (name + ".txt")
+        document.parent.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(path, "r|*") as archive, document.open("w", encoding="utf-8") as out:
+            for item in archive:
+                leaf = item.name.rsplit("/", 1)[-1].lower()
+                if not item.isfile() or not (leaf.startswith(("copying", "copyright", "license", "licence",
+                        "notice", "patents", "authors", "qt_attribution.json")) or "/LICENSES/" in item.name):
+                    continue
+                data = archive.extractfile(item).read()
+                if b"\x00" not in data:
+                    out.write("\n" + item.name + "\n" + data.decode("utf-8", "replace") + "\n")
+        if not document.stat().st_size:
+            raise ValueError("Review missing upstream notices " + name)
+
+
 def inventory(lines):
     paths = sorted(p for p in APP.rglob("*") if p.suffix.lower() in (".dll", ".exe", ".pyd"))
     names = {p.name.lower() for p in paths}
@@ -167,8 +216,9 @@ if __name__ == "__main__":
     texts()
     python_packages(lines)
     crates(lines)
-    multimedia(lines)
     lines.append("Media wheel checks (byte identity only, not redistribution rights)")
     lines.extend(verify(BIN, fetch=True))
+    multimedia(lines)
+    upstream(lines)
     inventory(lines)
     (OUT / "NOTICES.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")

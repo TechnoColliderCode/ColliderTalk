@@ -3,7 +3,7 @@ import struct
 import subprocess
 import zlib
 
-import imageio_ffmpeg
+from screen_recorder import find_ffmpeg
 
 
 def _size(width, height):
@@ -21,7 +21,10 @@ def vp8_keyframe(payload):
     size = _size(width, height)
     header = struct.pack("<4sHH4sHHIIII", b"DKIF", 0, 32, b"VP80", width, height, 30, 1, 1, 0)
     frame = struct.pack("<IQ", len(payload), 0) + payload
-    proc = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-xerror",
+    executable = find_ffmpeg()
+    if not executable:
+        raise ValueError("VP8 decoder unavailable")
+    proc = subprocess.run([executable, "-v", "error", "-xerror",
         "-protocol_whitelist", "pipe", "-f", "ivf", "-i", "pipe:0", "-frames:v", "1",
         "-pix_fmt", "bgra", "-f", "rawvideo", "pipe:1"], input=header+frame,
         capture_output=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

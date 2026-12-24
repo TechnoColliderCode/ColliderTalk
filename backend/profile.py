@@ -2,9 +2,8 @@
 
 import os
 import io
-import tkinter as tk
 
-from PIL import Image, ImageTk, ImageDraw
+from PIL import Image, ImageDraw
 
 import config
 
@@ -62,6 +61,7 @@ def get_profile_path():
 
 def load_photoimage(size=48):
     key = ("profile", size)
+    from PIL import ImageTk
     if key in _TK_IMAGE_CACHE:
         return _TK_IMAGE_CACHE[key]
     path = get_profile_path()
@@ -109,6 +109,7 @@ def _circular_crop(img, size):
 
 def default_avatar(size=48, letter="?", bg_color="#00d4aa"):
     key = ("default", size, letter, bg_color)
+    from PIL import ImageTk
     if key in _TK_IMAGE_CACHE:
         return _TK_IMAGE_CACHE[key]
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
