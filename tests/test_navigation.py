@@ -24,8 +24,8 @@ class ServerNavigation(unittest.TestCase):
         client = SimpleNamespace(
             channels=lambda: [dict(channel_id=1, name="Lobby", user_count=2)],
             server_users=lambda: [
-                dict(channel_id=1, user_id=1, nickname="Ada"),
-                dict(channel_id=1, user_id=2, nickname="Sam"),
+                dict(channel_id=1, user_id=1, nickname="Ada", connection_id="a" * 32),
+                dict(channel_id=1, user_id=2, nickname="Sam", connection_id="b" * 32),
             ],
         )
         self.users = client.server_users()
@@ -472,7 +472,8 @@ class ServerNavigation(unittest.TestCase):
             self.assertEqual(client.create_user_account.call_args.args, ("newuser", "", 1))
             self.assertEqual(client.create_user_account.call_args.kwargs["user_rights"], 0)
             announce.assert_not_called()
-        with patch.object(QMessageBox, "information") as info:
+        with patch.object(QMessageBox, "information") as info, \
+                patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
             UserActions(self.page, self.users[1], dialog)._kick_and_ban(True)
             client.ban_user.assert_called_once_with(2, 1)
             client.kick_user.assert_called_once_with(2, 1)
@@ -505,7 +506,8 @@ class ServerNavigation(unittest.TestCase):
         client = page.main_window.client
         client.my_account_info = lambda: {"username": "first"}
         names = {2: "second", 3: "second"}
-        client.get_user = lambda uid: {"username": names[uid]}
+        tokens = {2: "b" * 32, 3: "c" * 32}
+        client.get_user = lambda uid: dict(user_id=uid, username=names[uid], nickname="Guest", connection_id=tokens[uid])
         def conversation(uid):
             window = DMWindow(page, uid, "Guest")
             self.addCleanup(window.close)
@@ -514,14 +516,140 @@ class ServerNavigation(unittest.TestCase):
         first = conversation(2)
         self.assertEqual(first.messages, [])
         first.receive_message(2, "Guest", "Scoped text")
-        self.assertEqual(conversation(3).history.toPlainText(), "Guest: Scoped text")
+        self.assertEqual(conversation(3).messages, [])
+        self.assertEqual(conversation(2).history.toPlainText(), "Guest: Scoped text")
+        self.assertEqual(len(dm_store.conversations(first.history_scope)), 1)
+        from PySide6.QtWidgets import QDialog, QListWidget, QTextEdit
+        def inspect_archive(dialog):
+            listing = dialog.findChild(QListWidget)
+            history = dialog.findChild(QTextEdit)
+            self.assertEqual(listing.accessibleName(), "Saved conversations")
+            self.assertEqual(history.accessibleName(), "Archived message history")
+            self.assertTrue(history.isReadOnly())
+            self.assertIn("Scoped text", history.toPlainText())
+            self.assertIn("client 2", listing.currentItem().text())
+            return QDialog.DialogCode.Rejected
+        with patch.object(QDialog, "exec", inspect_archive):
+            first._show_history()
         names[2] = "third"
+        tokens[2] = "d" * 32
         self.assertEqual(conversation(2).messages, [])
         with patch.object(client, "my_account_info", return_value={"username": "other"}):
             self.assertEqual(conversation(3).messages, [])
         page.current_server.tcp_port += 1
         self.assertEqual(conversation(3).messages, [])
         self.assertEqual(dm_store.load_dm(2)[0]["message"], "Unscoped text")
+
+    def test_monitor_shared_account_and_recycled_id(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import Mock, patch
+        from backend.monitor_client import TTClient
+        from backend import ttcom_dm_store
+        event = Mock()
+        client = TTClient({}, event)
+        client.sock = Mock()
+        for uid in ("2", "3"):
+            client._event_loggedin(dict(userid=uid, username="shared", nickname="Guest"), "")
+        first, second = (client.users[uid]["connection_id"] for uid in ("2", "3"))
+        self.assertNotEqual(first, second)
+        client._event_messagedeliver(dict(srcuserid="2", type="1", content="One"), "")
+        received = event.call_args.args[1]
+        self.assertEqual(received["sender_connection_id"], first)
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(ttcom_dm_store, "_FILE", str(Path(folder) / "history.json")))
+        ttcom_dm_store.append_message("server", "shared", "Guest", "Old")
+        for token, uid, message in ((first, "2", "One"), (second, "3", "Two")):
+            ttcom_dm_store.append_message("server", "shared", "Guest", message, connection_id=token, user_id=uid)
+        self.assertEqual([m["message"] for m in ttcom_dm_store.load_conversation("server", "shared", first)], ["One"])
+        self.assertEqual([m["message"] for m in ttcom_dm_store.load_conversation("server", "shared", second)], ["Two"])
+        self.assertEqual(len(ttcom_dm_store.conversations("server", "shared")), 3)
+        client._event_loggedout(dict(userid="2"), "")
+        client._event_loggedin(dict(userid="2", username="shared", nickname="Guest"), "")
+        self.assertFalse(client.send_private_message("2", "Stale", first))
+        client.sock.sendall.assert_not_called()
+        self.assertTrue(client.send_private_message("3", "Only second", second))
+        self.assertIn(b"destuserid=3", client.sock.sendall.call_args.args[0])
+        self.assertEqual(received["sender_connection_id"], first)
+
+        from ui.main_window import MainWindow
+        self.enterContext(patch("monitor.MonitorService.start_service"))
+        window = MainWindow(independent=True)
+        self.addCleanup(window.close)
+        home = window.home_page
+        contacts = [dict(monitor_id="server", monitor_name="Fixture", user_id=uid,
+                         username="shared", display_name="Guest", connection_id=token)
+                    for uid, token in (("2", first), ("3", second))]
+        service = Mock()
+        service.has_online_monitor.return_value = True
+        service.online_users.side_effect = lambda: list(contacts)
+        self.enterContext(patch.object(home, "_monitor_service", return_value=service))
+        self.enterContext(patch.object(home, "_announce"))
+        home.refresh_ttcom_users()
+        home._open_conversation(contacts[0])
+        home.chat_input.setText("Draft for first")
+        contacts.pop(0)
+        home.refresh_ttcom_users()
+        self.assertEqual(home._active_conversation["connection_id"], first)
+        self.assertFalse(home.chat_input.isEnabled())
+        home._send_chat_message()
+        service.send_ttcom_dm.assert_not_called()
+        home._open_conversation(contacts[0])
+        self.assertEqual(home.chat_input.text(), "")
+        self.assertTrue(home.chat_input.isEnabled())
+        home.chat_input.setText("Only second")
+        home._send_chat_message()
+        service.send_ttcom_dm.assert_called_once_with("server", "3", "shared", "Guest", "Only second", second)
+
+    def test_shared_account_avatar_and_stale_participant_actions(self):
+        import tempfile
+        from io import BytesIO
+        from PIL import Image
+        from unittest.mock import Mock, patch
+        from backend import profile
+        from ui.user_actions import UserActions
+        page = self.page
+        page.main_window.independent = True
+        client = page.main_window.client
+        first, second = self.users
+        first.update(username="shared", nickname="Guest")
+        second.update(username="shared", nickname="Guest")
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(profile, "AVATARS_DIR", folder))
+        paths = []
+        for user, color in ((first, "red"), (second, "blue")):
+            buffer = BytesIO()
+            Image.new("RGB", (192, 192), color).save(buffer, "JPEG")
+            self.assertTrue(profile.save_avatar(profile.participant_avatar_key(user), buffer.getvalue()))
+            paths.append(profile.avatar_path_for_user(user, True))
+        self.assertNotEqual(*paths)
+        with Image.open(paths[0]) as red, Image.open(paths[1]) as blue:
+            self.assertGreater(red.getpixel((10, 10))[0], 240)
+            self.assertGreater(blue.getpixel((10, 10))[2], 240)
+        actions = UserActions(page, first, page)
+        client.kick_user_from_server = Mock()
+        first["connection_id"] = "d" * 32
+        self.assertIsNone(profile.avatar_path_for_user(first, True))
+        with patch("ui.user_actions.announce"), patch.object(page, "open_dm") as open_dm:
+            actions._open_dm()
+            actions._kick_from_server()
+            open_dm.assert_not_called()
+        client.kick_user_from_server.assert_not_called()
+
+    def test_unidentified_private_message_has_no_reply_target(self):
+        from unittest.mock import patch
+        page = self.page
+        page.main_window.independent = True
+        page.my_user_id = 1
+        with patch("ui.accessibility.speak_event"):
+            page._on_dm(dict(from_user_id=99, to_user_id=1, from_username="Guest", message="Private fragment"))
+        self.assertNotIn(99, page._dm_windows)
+        self.assertEqual(len(page._unidentified_dms), 1)
+        window = next(iter(page._unidentified_dms))
+        self.addCleanup(window.close)
+        self.assertIn("Private fragment", window.history.toPlainText())
+        self.assertFalse(window.msg_input.isEnabled())
+        self.assertNotIn("Private fragment", page.chat_panel.chat_display.toPlainText())
 
     def test_synthetic_video_and_desktop_keep_chat_focus(self):
         import subprocess

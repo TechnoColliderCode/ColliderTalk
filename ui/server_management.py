@@ -521,9 +521,9 @@ class ServerSettingsDialog(QDialog):
         if not item:
             announce("Select a participant first.")
             return
-        uid, username = item.data(Qt.ItemDataRole.UserRole)
+        uid, username, connection_id = item.data(Qt.ItemDataRole.UserRole)
         user = self.server_page.main_window.client.get_user(uid)
-        if not user or user.get("username") != username:
+        if not user or user.get("username") != username or user.get("connection_id") != connection_id:
             announce("Participant left. Refreshing the list.")
             self._refresh_online_users()
             return
@@ -546,7 +546,10 @@ class ServerSettingsDialog(QDialog):
         self.online_table.setRowCount(len(users))
         for i, u in enumerate(users):
             self.online_table.setItem(i, 0, QTableWidgetItem(u.get("nickname", "")))
-            self.online_table.item(i, 0).setData(Qt.ItemDataRole.UserRole, (u.get("user_id"), u.get("username")))
+            self.online_table.item(i, 0).setData(Qt.ItemDataRole.UserRole, (u.get("user_id"), u.get("username"), u.get("connection_id")))
+            if u.get("connection_id"):
+                self.online_table.item(i, 0).setData(Qt.ItemDataRole.AccessibleTextRole,
+                    f"{u.get('nickname', '')}, client {u.get('user_id')}")
             self.online_table.setItem(i, 1, QTableWidgetItem(u.get("username", "")))
             self.online_table.setItem(i, 2, QTableWidgetItem(channels.get(u.get("channel_id", 0), str(u.get("channel_id", "")))))
             self.online_table.setItem(i, 3, QTableWidgetItem(u.get("ip_address", "")))

@@ -801,6 +801,11 @@ class MainWindow(QMainWindow):
         elif name == "user_left":
             user = event.get("user", {})
             left_channel = event.get("channel_id", 0)
+            if self.independent and user.get("visible") is False:
+                uid = user.get("user_id", 0)
+                self.server_page.close_conversation(uid)
+                self._seen_server_users.discard(uid)
+                self._user_status_modes.pop(uid, None)
             self.server_page.on_user_left(user)
             if (
                 user.get("user_id", 0) != self.server_page.my_user_id

@@ -48,6 +48,7 @@ class IndependentClient:
         self._files = []
         self._talking = {}
         self._avatars = {}
+        self._session_avatar_keys = set()
         self._last_avatar = 0.0
         self._account = {}
         self._server = {}
@@ -97,6 +98,11 @@ class IndependentClient:
         self.outgoing.clear()
         self.incoming.clear()
         self._pending_subscriptions.clear()
+        if self._session_avatar_keys:
+            from backend import profile
+            for key in self._session_avatar_keys:
+                profile.remove_session_avatar(key)
+            self._session_avatar_keys.clear()
         self.connected = self.logged_in = False
 
     def _run(self, host, port, udp, encrypted):
@@ -164,13 +170,25 @@ class IndependentClient:
                 except Empty:
                     break
                 try:
+                    if method == "participant":
+                        uid, connection_id, channel_id, method, args = args
+                        current = session.get_user(uid)
+                        if (not current or current.get("connection_id") != connection_id
+                                or (channel_id is not None and current["channel_id"] != channel_id)):
+                            self.notice("Participant or channel changed. The action was not sent.")
+                            continue
                     if method == "query":
                         token, command = args
                         result = session.command(command, **kwargs)
                         queries[result] = dict(token=token, command=command, rows=[], ok=False, page=kwargs)
                         continue
                     if method == "subscription":
-                        token, uid, bits, enabled = args
+                        token, uid, connection_id, bits, enabled = args
+                        current = session.get_user(uid)
+                        if not current or current.get("connection_id") != connection_id:
+                            self.events.put(("subscription_result", (token, False)))
+                            self.notice("Participant changed. Subscription change was not sent.")
+                            continue
                         result = session.command("subscribe" if enabled else "unsubscribe", userid=uid, sublocal=bits)
                         subscription_requests[result] = token
                         continue
@@ -228,6 +246,9 @@ class IndependentClient:
                         packet = session.receive_packet()
                         if not packet:
                             break
+                        sender = session.get_user(packet["user_id"])
+                        if sender:
+                            packet["from_connection_id"] = sender.get("connection_id")
                         self.incoming.append((session.channel_id, time.monotonic(), packet))
                 except TransportError as exc:
                     active = voice = False
@@ -359,6 +380,8 @@ class IndependentClient:
             if (not self.audio.active or cid != self.my_channel_id or now - received > 0.25
                     or self._users.get(uid, {}).get("channel_id") != cid):
                 continue
+            if packet.get("from_connection_id") and packet["from_connection_id"] != self._users[uid].get("connection_id"):
+                continue
             mask = self.subscription_mask(uid)
             if "kind" in packet or packet.get("media"):
                 if not self.window:
@@ -392,6 +415,11 @@ class IndependentClient:
                 self.handle(dict(_name="user_state_change", user=self.get_user(uid) or {}))
 
     def _dispatch(self, name, data):
+        if name in ("text_message", "pointer_auth", "avatar_chunk"):
+            message = data["message"] if name == "text_message" else data
+            if (message.get("from_connection_id") and message["from_connection_id"] !=
+                    self._users.get(message["from_user_id"], {}).get("connection_id")):
+                return
         if name == "connect_success":
             self.my_user_id, self._udp = data["user_id"], data["voice"]
             self._voice_error = data["reason"]
@@ -482,16 +510,17 @@ class IndependentClient:
             return
         elif name in ("loggedin", "adduser", "updateuser", "loggedout", "removeuser"):
             uid = data["user_id"]
+            departed = name == "loggedout" or (name == "removeuser" and data.get("visible") is False)
             if name in ("loggedout", "removeuser"):
                 self.media.forget(uid)
                 mix = self.audio.mixer
                 mix.frames.pop(-uid, None)
                 mix.sequence.pop(-uid, None)
-                if name == "loggedout":
+                if departed:
                     mix.muted.discard(-uid)
                     mix.levels.pop(-uid, None)
                     mix.stereo.pop(-uid, None)
-            if name == "loggedout":
+            if departed:
                 for token, (target, _, _) in list(self._pending_subscriptions.items()):
                     if target == uid:
                         self._pending_subscriptions.pop(token)
@@ -594,7 +623,18 @@ class IndependentClient:
         return dict(self._channels.get(channel_id, {}))
 
     def _command(self, key, **fields):
+        uid = fields.get("destuserid") if key == "message" and fields.get("type") in (1, 4) else None
+        if uid:
+            return self._participant_request(uid, "command", key, **fields)
         return self._enqueue("command", key, **fields)
+
+    def _participant_request(self, uid, method, *args, channel_id=None, **kwargs):
+        user = self._users.get(uid)
+        if not user or not user.get("connection_id"):
+            return False
+        if channel_id is not None and user["channel_id"] != channel_id:
+            return False
+        return self._enqueue("participant", uid, user["connection_id"], channel_id, method, args, **kwargs)
 
     def subscription_mask(self, user_id, requested=False):
         user = self._users.get(user_id)
@@ -616,7 +656,7 @@ class IndependentClient:
             return False
         self._subscription_token += 1
         token = self._subscription_token
-        if not self._enqueue("subscription", token, user_id, bits, enabled):
+        if not self._enqueue("subscription", token, user_id, self._users[user_id].get("connection_id"), bits, enabled):
             return False
         self._pending_subscriptions[token] = (user_id, bits, enabled)
         if not enabled:
@@ -896,7 +936,7 @@ class IndependentClient:
                 and not self._account["user_rights"] & 0x400000):
             self.notice("Your server account cannot send private messages.")
             return False
-        return self._enqueue("send_user_message", content, to_user_id)
+        return self._participant_request(to_user_id, "send_user_message", content, to_user_id)
 
     def send_channel_message(self, content, channel_id=0):
         return self._enqueue("send_channel_message", content, channel_id)
@@ -956,7 +996,7 @@ class IndependentClient:
         params = dict(chanid=channel_id, userid=user_id, opstatus=int(enabled))
         if password:
             params["oppassword"] = password
-        return self._command("op", **params)
+        return self._participant_request(user_id, "command", "op", channel_id=channel_id, **params)
 
     def is_channel_operator(self, channel_id):
         return self.my_user_id in self.channel_details(channel_id).get("operators", ())
@@ -977,24 +1017,25 @@ class IndependentClient:
             users.add(user_id)
         else:
             users.discard(user_id)
-        return self._command("updatechannel", chanid=channel_id, **{field: sorted(users)})
+        return self._participant_request(user_id, "command", "updatechannel", channel_id=channel_id,
+                                         chanid=channel_id, **{field: sorted(users)})
 
     def kick_user(self, user_id, channel_id=0):
         cid = channel_id or self.my_channel_id
-        return bool(cid) and self._command("kick", userid=user_id, chanid=cid)
+        return bool(cid) and self._participant_request(user_id, "command", "kick", channel_id=cid, userid=user_id, chanid=cid)
 
     def kick_user_from_server(self, user_id):
-        return self._command("kick", userid=user_id)
+        return self._participant_request(user_id, "command", "kick", userid=user_id)
 
     def move_user(self, user_id, channel_id):
-        return self._command("moveuser", userid=user_id, chanid=channel_id)
+        return self._participant_request(user_id, "command", "moveuser", userid=user_id, chanid=channel_id)
 
     def ban_user(self, user_id, channel_id=0):
         cid = channel_id or self.my_channel_id
-        return bool(cid) and self._command("ban", userid=user_id, chanid=cid)
+        return bool(cid) and self._participant_request(user_id, "command", "ban", channel_id=cid, userid=user_id, chanid=cid)
 
     def ban_user_from_server(self, user_id):
-        return self._command("ban", userid=user_id)
+        return self._participant_request(user_id, "command", "ban", userid=user_id)
 
     def add_ban(self, *, username="", ip_address="", channel_id=0):
         from ipaddress import ip_address as parse_ip
@@ -1120,7 +1161,9 @@ class IndependentClient:
                 if image.size != (192, 192):
                     return
             from backend import profile
-            if profile.save_avatar(name, data):
+            key = profile.participant_avatar_key(user)
+            if key and profile.save_avatar(key, data):
+                self._session_avatar_keys.add(key)
                 self.handle(dict(_name="avatar_updated", user_id=uid, username=name))
         except (ValueError, OSError):
             return

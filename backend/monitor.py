@@ -14,6 +14,7 @@ Monitors stay online when the user joins the same server in the main app.
 """
 
 import queue
+import secrets
 import threading
 import time
 
@@ -332,6 +333,7 @@ class MonitorWorker:
                 channel = str(channels[chanid].get("channel") or "")
             result.append({
                 "user_id": uid_s,
+                "connection_id": info.get("connection_id"),
                 "username": username,
                 "nickname": nickname or username,
                 "display_name": display,
@@ -466,7 +468,7 @@ class MonitorWorker:
         sender_id = message.get("sender_id", message.get("srcuserid", ""))
         if self._is_self({"userid": sender_id}):
             return None
-        sender = self._sender_name(sender_id, str(message.get("sender") or ""))
+        sender = str(message.get("sender_nickname") or message.get("sender") or self._sender_name(sender_id, ""))
         try:
             msg_type = int(message.get("type", message.get("msg_type", 0)) or 0)
         except Exception:
@@ -489,17 +491,15 @@ class MonitorWorker:
         if msg_type == 1:
             try:
                 sender_id = message.get("sender_id", message.get("srcuserid", ""))
-                info = {}
-                if self.client is not None:
-                    info = self.client.users.get(str(sender_id), {}) or {}
-                username = str(info.get("username") or "").strip()
-                nickname = str(info.get("nickname") or "").strip() or sender
+                username = str(message.get("sender_username") or "").strip()
+                nickname = str(message.get("sender_nickname") or "").strip() or sender
                 if not username:
                     username = nickname
                 note["dm"] = {
                     "monitor_id": entry.id,
                     "monitor_name": entry.name,
                     "user_id": str(sender_id or ""),
+                    "connection_id": message.get("sender_connection_id") or secrets.token_hex(16),
                     "username": username,
                     "name": nickname,
                     "display_name": nickname,
@@ -707,7 +707,7 @@ class MonitorService(QObject):
         result.sort(key=lambda u: (u["display_name"].lower(), u["monitor_name"].lower()))
         return result
 
-    def send_ttcom_dm(self, monitor_id, user_id, username, display_name, message):
+    def send_ttcom_dm(self, monitor_id, user_id, username, display_name, message, connection_id=None):
         text = str(message or "").strip()
         if not text:
             return False
@@ -715,16 +715,22 @@ class MonitorService(QObject):
         if not worker or not worker.online or worker.client is None:
             return False
         try:
-            worker.client.send_private_message(str(user_id), text)
+            current = worker.client.users.get(str(user_id), {})
+            if not connection_id or current.get("connection_id") != connection_id:
+                return False
+            if not worker.client.send_private_message(str(user_id), text, connection_id):
+                return False
         except Exception:
             return False
         entry = worker.entry
         msg = ttcom_dm_store.append_message(
-            monitor_id, username, display_name or username, text, is_me=True)
+            monitor_id, username, display_name or username, text, is_me=True,
+            connection_id=connection_id, user_id=user_id, display_name=display_name)
         payload = {
             "monitor_id": monitor_id,
             "monitor_name": getattr(entry, "name", ""),
             "user_id": str(user_id or ""),
+            "connection_id": connection_id,
             "username": username,
             "name": display_name or username,
             "display_name": display_name or username,
@@ -789,11 +795,13 @@ class MonitorService(QObject):
                 dm = note.get("dm")
                 if dm:
                     try:
-                        saved = ttcom_dm_store.append_message(
-                            dm.get("monitor_id"), dm.get("username"),
-                            dm.get("name") or dm.get("username"),
-                            dm.get("message", ""), is_me=False)
-                        dm["timestamp"] = saved.get("timestamp")
+                        if dm.get("connection_id"):
+                            saved = ttcom_dm_store.append_message(
+                                dm.get("monitor_id"), dm.get("username"),
+                                dm.get("name") or dm.get("username"),
+                                dm.get("message", ""), is_me=False,
+                                connection_id=dm["connection_id"], user_id=dm.get("user_id"), display_name=dm.get("display_name"))
+                            dm["timestamp"] = saved.get("timestamp")
                         self.dm_changed.emit(dm)
                     except Exception:
                         pass

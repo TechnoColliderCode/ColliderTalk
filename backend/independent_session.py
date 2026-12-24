@@ -424,7 +424,9 @@ class IndependentSession:
             for f in self.channel_files(cid):
                 self._files.pop((cid, f["file_id"]), None)
         elif event in ("loggedin", "adduser", "updateuser") and uid:
-            user = self._users.setdefault(uid, dict(user_id=uid, channel_id=0))
+            if uid not in self._users:
+                self._users[uid] = dict(user_id=uid, channel_id=0, connection_id=secrets.token_hex(16))
+            user = self._users[uid]
             for key in ("username", "nickname"):
                 if key in fields:
                     user[key] = fields[key]
@@ -447,7 +449,14 @@ class IndependentSession:
             return event, dict(user_id=uid, channel_id=cid)
         elif event == "removeuser":
             previous = dict(self._users[uid])
-            self._users[uid]["channel_id"] = 0
+            if (uid != self.user_id and self.account.get("user_type") != 2
+                    and not self.account.get("user_rights", 0) & 2):
+                # Without server-wide visibility, a channel departure can be
+                # the last event received for this connection.
+                self._users.pop(uid)
+                previous["visible"] = False
+            else:
+                self._users[uid]["channel_id"] = 0
             return event, previous
         elif event in ("joined", "left", "kicked"):
             self.channel_id = cid if event == "joined" else 0
@@ -457,6 +466,7 @@ class IndependentSession:
             sender = int(fields["srcuserid"])
             return "text_message", dict(
                 msg_type=int(fields["type"]), from_user_id=sender,
+                from_connection_id=self._users.get(sender, {}).get("connection_id"),
                 from_username=self._users.get(sender, {}).get("username", ""),
                 to_user_id=int(fields.get("destuserid", 0)), channel_id=cid,
                 message=fields["content"], more=fields.get("more") == "1",

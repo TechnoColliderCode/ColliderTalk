@@ -28,6 +28,26 @@ def avatar_path(username):
     return path if os.path.isfile(path) else None
 
 
+def participant_avatar_key(user):
+    token = user.get("connection_id")
+    return "session-" + token if token else None
+
+
+def avatar_path_for_user(user, independent=False):
+    if independent:
+        key = participant_avatar_key(user)
+        return avatar_path(key) if key else None
+    return avatar_path(user.get("username") or "") or avatar_path(user.get("nickname") or "")
+
+
+def remove_session_avatar(key):
+    if key.startswith("session-") and len(key) == 40 and all(c in "0123456789abcdef" for c in key[8:]):
+        try:
+            os.remove(os.path.join(AVATARS_DIR, key + ".jpg"))
+        except OSError:
+            pass
+
+
 def save_avatar(username, data):
     try:
         os.makedirs(AVATARS_DIR, exist_ok=True)

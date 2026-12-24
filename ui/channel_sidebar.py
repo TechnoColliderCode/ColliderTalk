@@ -29,6 +29,8 @@ _USER_ID_ROLE = Qt.ItemDataRole.UserRole + 2
 _ITEM_KIND_ROLE = Qt.ItemDataRole.UserRole + 3
 _USER_NAME_ROLE = Qt.ItemDataRole.UserRole + 4
 _CURRENT_ROLE = Qt.ItemDataRole.UserRole + 5
+_CONNECTION_ROLE = Qt.ItemDataRole.UserRole + 6
+_AVATAR_ROLE = Qt.ItemDataRole.UserRole + 7
 
 _AVATAR_ICON_CACHE = {}
 _AVATAR_COLORS = (
@@ -337,7 +339,7 @@ class ChannelSidebar(QWidget):
         if item is None:
             return None
         if item.data(0, _ITEM_KIND_ROLE) == "user":
-            return ("user", int(item.data(0, _USER_ID_ROLE) or 0))
+            return ("user", int(item.data(0, _USER_ID_ROLE) or 0), item.data(0, _CONNECTION_ROLE))
         return ("channel", item.data(0, Qt.ItemDataRole.UserRole))
 
     def _iter_items(self):
@@ -372,7 +374,7 @@ class ChannelSidebar(QWidget):
             cid = ch.get("channel_id", 0)
             shape.append(("c", cid, ch.get("parent_id", 0)))
             for u in self._sorted_members(users_by_channel, cid):
-                shape.append(("u", int(u.get("user_id", 0) or 0)))
+                shape.append(("u", int(u.get("user_id", 0) or 0), u.get("connection_id")))
             kids = sorted((c for c in channels if c.get("parent_id", 0) == cid),
                           key=lambda c: c.get("name", ""))
             for kid in kids:
@@ -593,6 +595,18 @@ class ChannelSidebar(QWidget):
         raw_name = (user.get("nickname") or user.get("username") or "User").strip()
         name = raw_name + (tr(s, " (you)") if is_me else "")
         self._set_if_changed(item, _USER_NAME_ROLE, raw_name)
+        self._set_if_changed(item, _CONNECTION_ROLE, user.get("connection_id"))
+        if getattr(self.server_page.main_window, "independent", False):
+            from backend import profile as profile_mod
+            path = (s.get("profile_path") or profile_mod.get_profile_path()) if is_me else profile_mod.avatar_path_for_user(user, True)
+            try:
+                stamp = os.path.getmtime(path) if path else 0
+            except OSError:
+                stamp = 0
+            avatar = (path or "", stamp, raw_name)
+            if item.data(0, _AVATAR_ROLE) != list(avatar):
+                item.setData(0, _AVATAR_ROLE, list(avatar))
+                item.setIcon(0, _avatar_icon(path, raw_name))
 
         talking = bool(user.get("is_talking"))
         muted = bool(user.get("is_muted"))
@@ -604,6 +618,8 @@ class ChannelSidebar(QWidget):
         # would make the screen reader repeat the row every time someone
         # starts or stops talking.
         acc = tr(s, "User {name}", name=name)
+        if user.get("connection_id"):
+            acc += f", Client ID {uid}"
         if muted:
             acc += ", " + tr(s, "muted")
         if user.get("is_media_muted", False):
@@ -659,9 +675,7 @@ class ChannelSidebar(QWidget):
                         if not profile_path:
                             profile_path = profile_mod.get_profile_path()
                     else:
-                        profile_path = (
-                            profile_mod.avatar_path(user.get("username") or "")
-                            or profile_mod.avatar_path(raw_name))
+                        profile_path = profile_mod.avatar_path_for_user(user, getattr(self.server_page.main_window, "independent", False))
                 except Exception:
                     profile_path = None
             user_item.setIcon(0, _avatar_icon(profile_path, raw_name))
@@ -703,6 +717,12 @@ class ChannelSidebar(QWidget):
         uid = int(item.data(0, _USER_ID_ROLE) or 0)
         if not uid or uid == int(getattr(self.server_page, "my_user_id", 0) or 0):
             return
+        if getattr(self.server_page.main_window, "independent", False):
+            user = self.server_page.main_window.client.get_user(uid) or {}
+            if not user.get("connection_id") or user["connection_id"] != item.data(0, _CONNECTION_ROLE):
+                announce("Participant left. Refreshing the list.")
+                self.refresh()
+                return
         name = item.data(0, _USER_NAME_ROLE) or ""
         self.server_page.open_dm(uid, name or None)
 
@@ -729,6 +749,11 @@ class ChannelSidebar(QWidget):
                 user = self.server_page.main_window.client.get_user(uid)
             except Exception:
                 user = None
+            if getattr(self.server_page.main_window, "independent", False) and (
+                    not user or not user.get("connection_id") or user["connection_id"] != item.data(0, _CONNECTION_ROLE)):
+                announce("Participant left. Refreshing the list.")
+                self.refresh()
+                return
             if not user:
                 user = {"user_id": uid, "nickname": item.data(0, _USER_NAME_ROLE) or ""}
             actions = UserActions(self.server_page, user, self, on_change=self.refresh)

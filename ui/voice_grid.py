@@ -134,13 +134,11 @@ class UserTile(QFrame):
             profile_path = None
             try:
                 from backend import profile as profile_mod
-                profile_path = profile_mod.avatar_path(user.get("username") or "") \
-                    or profile_mod.avatar_path(name)
+                profile_path = profile_mod.avatar_path_for_user(user, bool(server_page and getattr(server_page.main_window, "independent", False)))
             except Exception:
                 try:
                     import profile as profile_mod
-                    profile_path = profile_mod.avatar_path(user.get("username") or "") \
-                        or profile_mod.avatar_path(name)
+                    profile_path = profile_mod.avatar_path_for_user(user, bool(server_page and getattr(server_page.main_window, "independent", False)))
                 except Exception:
                     profile_path = None
 
@@ -303,6 +301,8 @@ class UserTile(QFrame):
 
         s = self.server_page.main_window.settings_store if self.server_page else None
         parts = [f"{name}, {status}"]
+        if u.get("connection_id"):
+            parts.append(f"Client ID {u['user_id']}")
         if u.get("is_media_muted", False):
             parts.append(tr(s, "Media file muted"))
         if u.get("status_message"):
@@ -448,7 +448,7 @@ class VoiceGrid(QWidget):
                 user["is_camera_on"] = page.control_bar.camera_btn.isChecked()
 
         # Never tear down the focused widget for speaking/mute changes.
-        fields = ("user_id", "nickname", "username", "is_camera_on", "status_message", "status_mode")
+        fields = ("user_id", "connection_id", "nickname", "username", "is_camera_on", "status_message", "status_mode")
         if not force and users and len(users) == len(self._tiles) and all(
             tile.is_me == (user["user_id"] == page.my_user_id)
             and all(tile.user.get(k) == user.get(k) for k in fields)
@@ -461,6 +461,7 @@ class VoiceGrid(QWidget):
         focus = QApplication.focusWidget()
         focused_index = self._tiles.index(focus) if focus in self._tiles else None
         focused_uid = focus.user["user_id"] if focused_index is not None else None
+        focused_connection = focus.user.get("connection_id") if focused_index is not None else None
         self.clear()
         store = page.main_window.settings_store
         previous = page.leave_btn
@@ -486,7 +487,8 @@ class VoiceGrid(QWidget):
         if focused_index is not None:
             if self._tiles:
                 fallback = self._tiles[min(focused_index, len(self._tiles) - 1)]
-                target = next((t for t in self._tiles if t.user["user_id"] == focused_uid), fallback)
+                target = next((t for t in self._tiles if t.user["user_id"] == focused_uid and
+                               t.user.get("connection_id") == focused_connection), fallback)
                 target.setFocus(Qt.FocusReason.OtherFocusReason)
                 self.scroll_area.ensureWidgetVisible(target)
             else:

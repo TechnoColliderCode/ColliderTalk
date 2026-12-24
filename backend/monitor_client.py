@@ -12,6 +12,7 @@ import time
 import re
 import sys
 import os
+import secrets
 from collections import OrderedDict
 
 if __package__:
@@ -145,18 +146,35 @@ class TTClient:
         self._cmd_id += 1
         return self._cmd_id
 
-    def _send(self, line):
+    def _send(self, line, recipient=None):
         '''Send a line to the server.'''
         if not self.sock:
-            return
+            return False
         with self._lock:
             try:
+                if recipient is not None:
+                    uid, connection_id = recipient
+                    if not connection_id or self.users.get(uid, {}).get("connection_id") != connection_id:
+                        return False
                 data = (line + '\r\n').encode('utf-8')
                 transport = self._ssl_sock if self.encrypted else self.sock
                 if transport is not None:
                     transport.sendall(data)
+                    return True
             except Exception:
                 self._handle_disconnect()
+        return False
+
+    def _remember_user(self, parms):
+        uid = parms.get("userid", "")
+        if not uid:
+            return
+        with self._lock:
+            user = self.users.get(uid)
+            if user is None:
+                user = {"connection_id": secrets.token_hex(16)}
+                self.users[uid] = user
+            user.update({key: value for key, value in parms.items() if key != "connection_id"})
 
     def connect(self):
         '''Connect to the server and start receiver/pinger threads.'''
@@ -246,11 +264,12 @@ class TTClient:
         chanid = self._channel_id if self._channel_id is not None else ''
         self._send(f'message type=2 chanid={chanid} content="{message}"')
 
-    def send_private_message(self, userid, message):
+    def send_private_message(self, userid, message, connection_id=None):
         '''Send a private message to a user.'''
         safe = str(message or '').replace('\\', '\\\\').replace('"', '\\"')
         safe = safe.replace('\r', ' ').replace('\n', ' ')
-        self._send(f'message type=1 destuserid={userid} content="{safe}"')
+        return self._send(f'message type=1 destuserid={userid} content="{safe}"',
+                          recipient=(str(userid), connection_id))
 
     def send_broadcast(self, message):
         '''Send a broadcast message to all users.'''
@@ -405,8 +424,7 @@ class TTClient:
                 continue
 
             if cmd == 'adduser' and 'userid' in parms:
-                uid = parms['userid']
-                self.users[uid] = dict(parms)
+                self._remember_user(parms)
                 continue
 
             if cmd == 'accepted':
@@ -418,7 +436,7 @@ class TTClient:
             if cmd == 'loggedin':
                 uid = parms.get('userid', '')
                 if uid:
-                    self.users[uid] = dict(parms)
+                    self._remember_user(parms)
                     self._nick_cache[uid] = parms.get('nickname', '')
                 continue
 
@@ -528,21 +546,18 @@ class TTClient:
         self._emit('accepted', dict(parms))
 
     def _event_loggedin(self, parms, raw):
-        uid = parms.get('userid', '')
-        self.users[uid] = dict(parms)
+        self._remember_user(parms)
         self._emit('loggedin', {'name': self.name, **dict(parms)})
 
     def _event_loggedout(self, parms, raw):
         uid = parms.get('userid', '')
-        nick = self.users.pop(uid, {}).get('nickname', '') or self._nick_cache.pop(uid, f'User#{uid}')
+        with self._lock:
+            nick = self.users.pop(uid, {}).get('nickname', '') or self._nick_cache.pop(uid, f'User#{uid}')
         self._emit('loggedout', {'name': self.name, 'nickname': nick, **dict(parms)})
 
     def _event_adduser(self, parms, raw):
         uid = parms.get('userid', '')
-        if uid in self.users:
-            self.users[uid].update(parms)
-        else:
-            self.users[uid] = dict(parms)
+        self._remember_user(parms)
         nick = parms.get('nickname', '')
         if nick:
             self._nick_cache[uid] = nick
@@ -550,13 +565,20 @@ class TTClient:
 
     def _event_removeuser(self, parms, raw):
         uid = parms.get('userid', '')
-        nick = self.users.pop(uid, {}).get('nickname', f'User#{uid}')
+        with self._lock:
+            user = self.users.get(uid, {})
+            nick = user.get('nickname', f'User#{uid}')
+            me = self.me or {}
+            if int(me.get('usertype', 1)) == 2 or int(me.get('userrights', 0)) & 2:
+                user['chanid'] = '0'
+            else:
+                self.users.pop(uid, None)
         self._emit('removeuser', {'name': self.name, 'nickname': nick, **dict(parms)})
 
     def _event_updateuser(self, parms, raw):
         uid = parms.get('userid', '')
         if uid in self.users:
-            self.users[uid].update(parms)
+            self._remember_user(parms)
         nick = parms.get('nickname', '')
         if nick:
             self._nick_cache[uid] = nick
@@ -596,7 +618,8 @@ class TTClient:
         src_uid = parms.get('srcuserid', '')
         content = parms.get('content', '')
 
-        sender = self.users.get(src_uid, {}).get('nickname', f'User#{src_uid}')
+        sender_info = dict(self.users.get(src_uid, {}))
+        sender = sender_info.get('nickname', f'User#{src_uid}')
 
         type_labels = {
             1: 'whisper',
@@ -610,7 +633,10 @@ class TTClient:
                     'sender': sender,
                     'sender_id': src_uid,
                     'content': content,
-                    **dict(parms)})
+                    **dict(parms),
+                    'sender_connection_id': sender_info.get('connection_id'),
+                    'sender_username': sender_info.get('username'),
+                    'sender_nickname': sender_info.get('nickname')})
 
     def _event_kicked(self, parms, raw):
         self._emit('kicked', {'name': self.name, **dict(parms)})

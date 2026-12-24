@@ -419,7 +419,7 @@ class ChatFilesPanel(QWidget):
         from_user_id = msg.get("from_user_id", 0)
         msg_type = msg.get("msg_type", 0)
         more = bool(msg.get("more", False))
-        pending_key = (msg_type, from_user_id, history_key)
+        pending_key = (msg_type, from_user_id, history_key, msg.get("from_connection_id"))
         if more:
             self._pending_messages[pending_key] = self._pending_messages.get(pending_key, "") + message
             return
@@ -436,6 +436,7 @@ class ChatFilesPanel(QWidget):
         is_me = from_user_id == self.server_page.my_user_id
 
         display_name = username
+        avatar_key = None
         try:
             users = self.server_page.main_window.client.channel_users(
                 channel_id
@@ -443,6 +444,9 @@ class ChatFilesPanel(QWidget):
             for u in users:
                 if u.get("user_id") == from_user_id:
                     display_name = u.get("nickname") or username
+                    if getattr(self.server_page.main_window, "independent", False):
+                        from backend.profile import participant_avatar_key
+                        avatar_key = participant_avatar_key(u)
                     break
         except Exception:
             pass
@@ -465,6 +469,7 @@ class ChatFilesPanel(QWidget):
                 "kind": "message",
                 "display_name": display_name,
                 "username": username,
+                "avatar_key": avatar_key,
                 "time_str": time_str,
                 "message": message,
                 "is_me": bool(is_me),
@@ -487,6 +492,7 @@ class ChatFilesPanel(QWidget):
             "kind": "message",
             "display_name": display_name,
             "username": username,
+            "avatar_key": avatar_key,
             "time_str": time_str,
             "message": message,
             "is_me": bool(is_me),
@@ -780,15 +786,17 @@ class ChatFilesPanel(QWidget):
     ]
     _AVATAR_SIZE = 22
 
-    def _avatar_image(self, username, display_name, is_me):
+    def _avatar_image(self, username, display_name, is_me, avatar_key=None):
         """Return a small circular avatar image (QImage) for a chat entry."""
         path = None
         try:
-            import profile as profile_mod
+            from backend import profile as profile_mod
             if is_me:
                 path = profile_mod.get_profile_path()
-            if not path and username:
-                path = profile_mod.avatar_path(username)
+            if not path and not is_me:
+                key = avatar_key if getattr(self.server_page.main_window, "independent", False) else username
+                if key:
+                    path = profile_mod.avatar_path(key)
         except Exception:
             path = None
         size = self._AVATAR_SIZE
@@ -799,7 +807,7 @@ class ChatFilesPanel(QWidget):
             mtime = os.path.getmtime(path) if path else 0
         except OSError:
             mtime = 0
-        cache_key = (username, is_me, path, mtime)
+        cache_key = (username, display_name, avatar_key, is_me, path, mtime)
         if cache_key in cache:
             return cache[cache_key]
 
@@ -852,11 +860,12 @@ class ChatFilesPanel(QWidget):
             entry.get("username", ""),
             entry.get("display_name", ""),
             bool(entry.get("is_me")),
+            entry.get("avatar_key"),
         )
         if img is None:
             return ""
         key = hashlib.md5(
-            repr((entry.get("username"), entry.get("display_name"), entry.get("is_me"))).encode("utf-8")
+            repr((entry.get("username"), entry.get("display_name"), entry.get("avatar_key"), entry.get("is_me"))).encode("utf-8")
         ).hexdigest()[:12]
         res_name = f"ctavatar://{key}"
         display.document().addResource(QTextDocument.ImageResource, QUrl(res_name), img)

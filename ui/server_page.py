@@ -38,6 +38,7 @@ class ServerPage(QWidget):
         self._can_broadcast = False
         self.user_type = 1
         self.selected_for_move = []
+        self._move_connections = {}
         self.setAccessibleName(tr(self.main_window.settings_store, "Server Page"))
         self.setAccessibleDescription(tr(self.main_window.settings_store, "Main server view with channel sidebar, voice grid, and chat panel"))
 
@@ -187,10 +188,15 @@ class ServerPage(QWidget):
         self.server_management_page = None
         self._dm_windows = {}
         self._dm_parts = {}
+        self._dm_session_history = {}
+        self._unidentified_dms = set()
         self.refresh_translations()
 
     def close_conversation(self, uid):
         self._dm_parts.pop(uid, None)
+        for key in list(self.chat_panel._pending_messages):
+            if key[1] == uid:
+                self.chat_panel._pending_messages.pop(key, None)
         win = self._dm_windows.pop(uid, None)
         if win:
             win.close()
@@ -199,9 +205,14 @@ class ServerPage(QWidget):
         for uid in list(self._dm_windows):
             self.close_conversation(uid)
         self._dm_parts.clear()
+        self._dm_session_history.clear()
+        for window in list(self._unidentified_dms):
+            window.close()
+        self._unidentified_dms.clear()
         self.current_channel_id = self.my_user_id = self.user_type = 0
         self.users = []
         self.selected_for_move = []
+        self._move_connections.clear()
         self._account_is_admin = False
         self._can_broadcast = False
         self._server_rights = 0
@@ -329,6 +340,7 @@ class ServerPage(QWidget):
             self._selected_sharer = None if self._selected_sharer == uid else self._selected_sharer
         if uid in self.selected_for_move:
             self.selected_for_move.remove(uid)
+            self._move_connections.pop(uid, None)
         self.voice_grid.remove_user(uid)
         self.channel_sidebar.refresh()
 
@@ -642,6 +654,21 @@ class ServerPage(QWidget):
         if independent:
             if not from_user_id or msg.get("to_user_id") not in (0, None, self.my_user_id):
                 return
+            user = self.main_window.client.get_user(from_user_id) or {}
+            if msg.get("from_connection_id") and msg["from_connection_id"] != user.get("connection_id"):
+                return
+            if not user.get("connection_id"):
+                from .accessibility import speak_event
+                from .dm_window import DMWindow
+                label = f"{from_name or 'Unknown'} (client {from_user_id}, identity unavailable)"
+                win = DMWindow(self, from_user_id, label, unavailable=True)
+                self._unidentified_dms.add(win)
+                win.destroyed.connect(lambda *_: self._unidentified_dms.discard(win))
+                win.receive_message(from_user_id, label, message)
+                win.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+                win.show()
+                speak_event(f"Private message from {label}: {message}")
+                return
             parts = self._dm_parts.pop(from_user_id, "")
             if parts is None or len(parts) + len(message) > 65536:
                 if msg.get("more"):
@@ -651,8 +678,10 @@ class ServerPage(QWidget):
             if msg.get("more"):
                 self._dm_parts[from_user_id] = message
                 return
-            user = self.main_window.client.get_user(from_user_id) or {}
             from_name = user.get("nickname") or from_name or str(from_user_id)
+            existing = self._dm_windows.get(from_user_id)
+            if existing and existing.connection_id != user.get("connection_id"):
+                self.close_conversation(from_user_id)
         from .accessibility import speak_event
         speak_event(tr(self.main_window.settings_store, "Private message from {name}: {message}",
                        name=from_name, message=message))
@@ -670,7 +699,14 @@ class ServerPage(QWidget):
 
     def open_dm(self, user_id, username=None, background=False):
         win = self._dm_windows.get(user_id)
+        if win and getattr(self.main_window, "independent", False):
+            user = self.main_window.client.get_user(user_id) or {}
+            if win.connection_id != user.get("connection_id") or win._session is not self.main_window.client:
+                self.close_conversation(user_id)
+                win = None
         if win:
+            if background:
+                return
             win.show()
             win.raise_()
             win.activateWindow()
@@ -687,7 +723,6 @@ class ServerPage(QWidget):
                 username = str(user_id)
         from .dm_window import DMWindow
         win = DMWindow(self, user_id, username)
-        win.setWindowTitle(f"DM — {username}")
         def forget(*args):
             if self._dm_windows.get(user_id) is win:
                 self._dm_windows.pop(user_id, None)
@@ -731,11 +766,17 @@ class ServerPage(QWidget):
 
     def toggle_select_for_move(self, user):
         uid = int(user.get("user_id", 0) or 0)
+        if getattr(self.main_window, "independent", False):
+            from backend.participant import same_participant
+            if not same_participant(user, self.main_window.client.get_user(uid)):
+                return False
         if uid in self.selected_for_move:
             self.selected_for_move.remove(uid)
+            self._move_connections.pop(uid, None)
             return False
         if uid:
             self.selected_for_move.append(uid)
+            self._move_connections[uid] = user.get("connection_id")
         return True
 
     def is_selected_for_move(self, uid):
@@ -744,17 +785,24 @@ class ServerPage(QWidget):
     def prune_selected_for_move(self, valid_ids):
         valid = set(valid_ids or [])
         self.selected_for_move = [u for u in self.selected_for_move if u in valid]
+        self._move_connections = {uid: token for uid, token in self._move_connections.items() if uid in valid}
 
     def move_selected_users_to(self, channel_id):
         client = self.main_window.client
-        count = len(self.selected_for_move)
+        count = 0
         if client:
             for uid in list(self.selected_for_move):
                 try:
-                    client.move_user(uid, channel_id)
+                    if getattr(self.main_window, "independent", False):
+                        current = client.get_user(uid)
+                        if not current or current.get("connection_id") != self._move_connections.get(uid):
+                            continue
+                    if client.move_user(uid, channel_id) is not False:
+                        count += 1
                 except Exception:
                     pass
         self.selected_for_move = []
+        self._move_connections.clear()
         return count
 
     # ---- Per-user audio preferences (shared by voice grid and user tiles) ----
@@ -894,7 +942,7 @@ class ServerPage(QWidget):
             if bit == SUBSCRIBE_USER_MSG:
                 self._dm_parts.pop(uid, None)
             else:
-                self.chat_panel._pending_messages.pop((msg["msg_type"], uid, self.chat_panel._history_key()), None)
+                self.chat_panel._pending_messages.pop((msg["msg_type"], uid, self.chat_panel._history_key(), msg.get("from_connection_id")), None)
             return False
         return True
 

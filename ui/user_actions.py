@@ -11,6 +11,7 @@ from .i18n import tr
 from backend.teamtalk_values import (SOUND_VOLUME_MAX, SOUND_VOLUME_DEFAULT,
                                      SUBSCRIPTION_ITEMS)
 from backend.volume_log import volume_debug_log
+from backend.participant import same_participant, display_name
 
 
 class UserActions:
@@ -148,8 +149,8 @@ class UserActions:
                 return
         client = self._session
         uid = self.user["user_id"]
-        current = client.get_user(uid) if client is self._get_client() else None
-        if not current or current.get("username") != self.user.get("username"):
+        current = self._current_participant()
+        if not current:
             announce("Participant changed. Reopen the participant menu.")
             return
         try:
@@ -174,6 +175,11 @@ class UserActions:
 
     def _open_dm(self):
         u = self.user
+        if self.independent:
+            u = self._current_participant()
+            if not u:
+                announce("Participant changed. Reopen the participant menu.")
+                return
         uid = u.get("user_id", 0)
         name = u.get("nickname", "") or u.get("username", "Unknown")
         if uid and self.server_page:
@@ -183,6 +189,8 @@ class UserActions:
         if self.is_me or not self.server_page:
             return
         from .channel_dialogs import TransmissionControlDialog
+        if self.independent and not self._moderation_target(True):
+            return
         dlg = TransmissionControlDialog(self.parent, self.server_page, self.user)
         dlg.exec()
 
@@ -193,6 +201,9 @@ class UserActions:
         )
         s = self.server_page.main_window.settings_store
         u = self.user
+        if self.independent and not self._current_participant():
+            announce("Participant changed. Reopen the participant menu.")
+            return
         uid = u.get("user_id", 0)
         # The tile's user dict is a snapshot that can go stale; read the
         # live volume/stereo state from the SDK so the dialog always opens
@@ -324,7 +335,7 @@ class UserActions:
 
         def apply_all():
             client = self._get_client()
-            if self.independent and (client is not self._session or not client or not client.get_user(uid)):
+            if self.independent and not self._current_participant():
                 announce(tr(s, "Participant or channel changed. Reopen the participant menu."))
                 dlg.reject()
                 return
@@ -356,8 +367,7 @@ class UserActions:
 
     def _stream_muted(self, stream):
         if self.independent:
-            client = self._get_client()
-            current = client.get_user(self.user.get("user_id", 0)) if client and client is self._session else None
+            current = self._current_participant()
             field = "is_media_muted" if stream == "media" else "is_muted"
             return bool(current and current.get(field, False))
         pref = {}
@@ -376,7 +386,8 @@ class UserActions:
         name = self.user.get("nickname", "") or self.user.get("username", "Unknown")
         client = self._get_client()
         if client and uid:
-            if self.independent and client is not self._session:
+            if self.independent and not self._current_participant():
+                announce("Participant changed. Reopen the participant menu.")
                 return
             if muted is None:
                 muted = not self._stream_muted(stream)
@@ -403,7 +414,8 @@ class UserActions:
         sp = self.server_page
         if sp is None or self.is_me:
             return
-        if self.independent and self._get_client() is not self._session:
+        if self.independent and not self._current_participant():
+            announce("Participant changed. Reopen the participant menu.")
             return
         mask = sp.toggle_user_subscription(self.user, bit, enabled)
         name = self.user.get("nickname", "") or self.user.get("username", "Unknown")
@@ -420,6 +432,9 @@ class UserActions:
         sp = self.server_page
         if not sp or self.is_me:
             return
+        if self.independent and not self._current_participant():
+            announce("Participant changed. Reopen the participant menu.")
+            return
         selected = sp.toggle_select_for_move(self.user)
         self._changed()
         s = sp.main_window.settings_store
@@ -435,13 +450,17 @@ class UserActions:
             return self.server_page.main_window.client
         return None
 
+    def _current_participant(self):
+        client = self._get_client()
+        current = client.get_user(self.user.get("user_id", 0)) if client and client is self._session else None
+        return current if same_participant(self.user, current) else None
+
     def _moderation_target(self, channel_scope):
         client = self._get_client()
         if not self.independent:
             return client
-        uid = self.user["user_id"]
-        current = client.get_user(uid) if client and client is self._session else None
-        if (not current or current.get("username") != self.user.get("username")
+        current = self._current_participant()
+        if (not current
                 or (channel_scope and (not current.get("channel_id")
                                        or current["channel_id"] != self.user.get("channel_id")))):
             announce("Participant or channel changed. Reopen the participant menu.")
@@ -456,6 +475,17 @@ class UserActions:
         uid = u.get("user_id", 0)
         client = self._moderation_target(channel_scope)
         if client and uid:
+            if self.independent:
+                scope = "this channel" if channel_scope else "this server"
+                if QMessageBox.question(self.parent, "Kick and ban",
+                    f"Kick {display_name(u)} and ban their IP address from {scope}? "
+                    "Other clients sharing this IP address may also be unable to join.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                    return
+                client = self._moderation_target(channel_scope)
+                if not client:
+                    return
             try:
                 if channel_scope:
                     ch_id = self._user_channel_id()

@@ -622,10 +622,11 @@ class TransmissionControlDialog(QDialog):
 
     def _save(self):
         if getattr(self.server_page.main_window, "independent", False):
+            from backend.participant import same_participant
             current = self.client.get_user(self.user_id) or {}
             if (self.client is not self.server_page.main_window.client
                     or current.get("channel_id") != self.channel_id
-                    or current.get("username") != self.user.get("username")
+                    or not same_participant(self.user, current)
                     or "modify" not in self.server_page.moderation_actions(self.channel_id)):
                 announce(tr(self.store, "Participant or permissions changed. Reopen transmission control."))
                 self.reject()

@@ -380,6 +380,7 @@ class HomePage(QWidget):
         self._view_mode = "servers"
         self._active_conversation = None
         self._chat_online = False
+        self._conversation_drafts = {}
         self.setAccessibleName(tr(self.main_window.settings_store, "Home Page"))
         self.setAccessibleDescription(tr(self.main_window.settings_store, "Server list and navigation home page"))
 
@@ -710,6 +711,10 @@ class HomePage(QWidget):
         titles.addWidget(self.chat_title)
         titles.addWidget(self.chat_subtitle)
         h.addLayout(titles, 1)
+        self.chat_archive_btn = QPushButton("Previous conversations", header)
+        self.chat_archive_btn.clicked.connect(self._show_ttcom_history)
+        self.chat_archive_btn.setEnabled(False)
+        h.addWidget(self.chat_archive_btn)
         v.addWidget(header)
 
         self.chat_stack = QStackedWidget()
@@ -953,8 +958,9 @@ class HomePage(QWidget):
         return getattr(self.main_window, "monitor_service", None)
 
     @staticmethod
-    def _contact_key(monitor_id, username):
-        return (str(monitor_id or ""), str(username or "").strip().lower())
+    def _contact_key(contact):
+        return (str(contact.get("monitor_id") or ""), str(contact.get("user_id") or ""),
+                contact.get("connection_id"))
 
     def _make_initial_icon(self, text):
         label = (str(text or "").strip() or "?")[0].upper()
@@ -979,6 +985,9 @@ class HomePage(QWidget):
     def refresh_ttcom_users(self):
         if not hasattr(self, "ttcom_list"):
             return
+        previous_item = self.ttcom_list.currentItem()
+        previous_contact = previous_item.data(Qt.ItemDataRole.UserRole) if previous_item else None
+        previous_key = self._contact_key(previous_contact) if previous_contact else None
         self.ttcom_list.clear()
         service = self._monitor_service()
         any_online = bool(service and service.has_online_monitor())
@@ -1000,34 +1009,40 @@ class HomePage(QWidget):
             self.ttcom_empty.setVisible(False)
             self.ttcom_list.setVisible(True)
             active = self._active_conversation
-            active_key = self._contact_key(active.get("monitor_id"), active.get("username")) if active else None
+            active_key = self._contact_key(active) if active else None
             active_found = None
             selected_item = None
+            previous_item = None
             for user in users:
-                key = self._contact_key(user.get("monitor_id"), user.get("username"))
+                key = self._contact_key(user)
                 display = user.get("display_name") or user.get("username") or "User"
                 item = QListWidgetItem(self._make_initial_icon(display), display)
                 item.setData(Qt.ItemDataRole.UserRole, dict(user))
                 item.setToolTip(f"@{user.get('username', '')} \u2014 {user.get('monitor_name', '')}")
                 item.setData(Qt.ItemDataRole.AccessibleTextRole,
-                             f"{display}, user {user.get('username', '')}, on {user.get('monitor_name', '')}")
+                             f"{display}, user {user.get('username', '')}, client {user.get('user_id', '')}, on {user.get('monitor_name', '')}")
                 self.ttcom_list.addItem(item)
                 if active_key is not None and key == active_key:
                     active_found = dict(user)
                     selected_item = item
+                if previous_key is not None and key == previous_key:
+                    previous_item = item
             if active is not None:
                 if active_found is not None:
                     self._active_conversation = active_found
                     self._chat_online = True
-                    if selected_item is not None:
-                        self.ttcom_list.setCurrentItem(selected_item)
                 else:
                     self._chat_online = False
                 self._update_chat_header()
+            if previous_item is not None and self.ttcom_list.hasFocus():
+                selected_item = previous_item
+            elif selected_item is None:
+                selected_item = previous_item
+            if selected_item is not None:
+                self.ttcom_list.setCurrentItem(selected_item)
         if self._active_conversation is not None:
-            active_key = self._contact_key(self._active_conversation.get("monitor_id"),
-                                           self._active_conversation.get("username"))
-            online = any(self._contact_key(u.get("monitor_id"), u.get("username")) == active_key
+            active_key = self._contact_key(self._active_conversation)
+            online = active_key[2] and any(self._contact_key(u) == active_key
                          for u in users) if any_online else False
             self._chat_online = bool(online)
             self._update_chat_header()
@@ -1056,9 +1071,13 @@ class HomePage(QWidget):
         self.refresh_ttcom_users()
 
     def _open_conversation(self, contact):
+        if self._active_conversation:
+            self._conversation_drafts[self._contact_key(self._active_conversation)] = self.chat_input.text()
         self._active_conversation = dict(contact)
+        key = self._contact_key(contact)
+        self.chat_input.setText(self._conversation_drafts.get(key, ""))
         service = self._monitor_service()
-        self._chat_online = bool(service and service.is_online(contact.get("monitor_id")))
+        self._chat_online = bool(service and key[2] and any(self._contact_key(user) == key for user in service.online_users()))
         self.chat_stack.setCurrentIndex(1)
         self._update_chat_header()
         self._load_chat_messages()
@@ -1073,6 +1092,8 @@ class HomePage(QWidget):
             return
         name = contact.get("display_name") or contact.get("username") or "User"
         sub = f"@{contact.get('username', '')}"
+        if contact.get("user_id"):
+            sub += f", client {contact['user_id']}"
         if contact.get("monitor_name"):
             sub += f"  \u2022  {contact.get('monitor_name')}"
         if not self._chat_online:
@@ -1081,6 +1102,7 @@ class HomePage(QWidget):
         self.chat_subtitle.setText(sub)
         self.chat_input.setEnabled(bool(self._chat_online))
         self.chat_send_btn.setEnabled(bool(self._chat_online))
+        self.chat_archive_btn.setEnabled(True)
         if self._chat_online:
             self.chat_input.setPlaceholderText(tr(self.main_window.settings_store, "Type a message..."))
         else:
@@ -1101,7 +1123,8 @@ class HomePage(QWidget):
         messages = []
         try:
             from backend.ttcom_dm_store import load_conversation
-            messages = load_conversation(contact.get("monitor_id"), contact.get("username"))
+            if contact.get("connection_id"):
+                messages = load_conversation(contact.get("monitor_id"), contact.get("username"), contact["connection_id"])
         except Exception:
             messages = []
         if not messages:
@@ -1114,6 +1137,13 @@ class HomePage(QWidget):
                 self._add_chat_bubble(msg)
         self.chat_messages_layout.addStretch(1)
         QTimer.singleShot(0, self._scroll_chat_bottom)
+
+    def _show_ttcom_history(self):
+        contact = self._active_conversation
+        if contact:
+            from backend.ttcom_dm_store import conversations, load_key
+            from .dm_history_dialog import show_history
+            show_history(self, conversations(contact.get("monitor_id"), contact.get("username")), load_key)
 
     def _add_chat_bubble(self, msg):
         is_me = bool(msg.get("is_me"))
@@ -1153,7 +1183,7 @@ class HomePage(QWidget):
         ok = service.send_ttcom_dm(
             contact.get("monitor_id"), contact.get("user_id"),
             contact.get("username"), contact.get("display_name") or contact.get("username"),
-            text)
+            text, contact.get("connection_id"))
         if not ok:
             self._announce(tr(self.main_window.settings_store, "Could not send message. The monitor is not connected."))
             return
@@ -1171,9 +1201,7 @@ class HomePage(QWidget):
         contact = self._active_conversation
         if not contact or not isinstance(data, dict):
             return
-        same = (str(data.get("monitor_id") or "") == str(contact.get("monitor_id") or "")
-                and str(data.get("username") or "").strip().lower()
-                == str(contact.get("username") or "").strip().lower())
+        same = bool(data.get("connection_id")) and self._contact_key(data) == self._contact_key(contact)
         if same:
             self._load_chat_messages()
 

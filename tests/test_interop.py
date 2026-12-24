@@ -711,7 +711,8 @@ class Interop(unittest.TestCase):
             until(lambda: client.is_user_transmit_allowed(cid, peer.user_id, 1) == allowed)
         stale = TransmissionControlDialog(page, page, participant)
         stale.show()
-        UserActions(page, participant, page)._kick_and_ban(True)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            UserActions(page, participant, page)._kick_and_ban(True)
         until(lambda: not client.get_user(peer.user_id)["channel_id"])
         with patch.object(client, "set_user_transmit_allowed") as change:
             stale._boxes[1].setChecked(False)
@@ -740,6 +741,85 @@ class Interop(unittest.TestCase):
             page.channel_sidebar._delete_channel(cid)
         until(lambda: len(client.channels()) == 1)
         device.assert_not_called()
+        window.navigate_home()
+
+    def test_shared_account_dms_and_moderation(self):
+        from ui.main_window import MainWindow
+        from ui.user_actions import UserActions
+        from store import ServerEntry
+        from backend import dm_store
+        from independent_audio import Audio
+        self.enterContext(patch('ui.speech.speak'))
+        self.enterContext(patch('sounds.play_event'))
+        self.enterContext(patch('monitor.MonitorService.start_service'))
+        self.enterContext(patch('independent_client.sound_devices', return_value=([], 0, 0)))
+        self.enterContext(patch.object(Audio, 'play'))
+        directory = self.temp / 'history'
+        directory.mkdir()
+        self.enterContext(patch.object(dm_store, '_DM_DIR', str(directory)))
+        first, second = self.login('Guest'), self.login('Guest')
+        a, b = first.user_id, second.user_id
+        window = MainWindow(independent=True)
+        self.addCleanup(window.close)
+        window.show()
+        window.connect_to_server(ServerEntry(name='Local DM fixture', host='127.0.0.1', tcp_port=self.port,
+            udp_port=self.port, username='manager', password=self.password))
+        client, page = window.client, window.server_page
+
+        def until(check):
+            deadline = time.monotonic() + 5
+            while not check() and time.monotonic() < deadline:
+                QTest.qWait(15)
+            self.assertTrue(check())
+
+        until(lambda: client.logged_in and client.my_channel_id and client.get_user(a) and client.get_user(b))
+        self.assertNotEqual(client.get_user(a)['connection_id'], client.get_user(b)['connection_id'])
+        first.send_user_message('First only', client.my_user_id)
+        second.send_user_message('Second only', client.my_user_id)
+        until(lambda: all(uid in page._dm_windows and page._dm_windows[uid].messages for uid in (a,b)))
+        one, two = page._dm_windows[a], page._dm_windows[b]
+        self.assertIn('First only', one.history.toPlainText())
+        self.assertNotIn('Second only', one.history.toPlainText())
+        self.assertIn('Second only', two.history.toPlainText())
+        self.assertNotIn('First only', two.history.toPlainText())
+        self.assertIn(f'client {a}', one.accessibleName())
+        self.assertIn(f'client {b}', two.accessibleName())
+        self.assertEqual(len(dm_store.conversations(one.history_scope)), 2)
+        one.msg_input.setText('Reply only to first')
+        one._send()
+        until(lambda: 'Reply only to first' in one.history.toPlainText())
+        deadline = time.monotonic() + 5
+        reply = None
+        while time.monotonic() < deadline and reply is None:
+            frame = first.poll()
+            if frame and frame[0] == 'text_message' and frame[1]['message'] == 'Reply only to first':
+                reply = frame[1]
+        self.assertIsNotNone(reply)
+        deadline = time.monotonic() + .4
+        while time.monotonic() < deadline:
+            frame = second.poll()
+            if frame and frame[0] == 'text_message':
+                self.assertNotEqual(frame[1]['message'], 'Reply only to first')
+        page.close_conversation(a)
+        page.open_dm(a)
+        self.assertIn('First only', page._dm_windows[a].history.toPlainText())
+        self.assertNotIn('Second only', page._dm_windows[a].history.toPlainText())
+        client.create_channel('Separate room', permanent=True)
+        until(lambda: len(client.channels()) == 2)
+        cid = next(c['channel_id'] for c in client.channels() if c['name'] == 'Separate room')
+        root = client.get_user(b)['channel_id']
+        self.assertTrue(client.set_channel_operator(root, a, True))
+        until(lambda: a in client.channel_details(root)['operators'])
+        self.assertNotIn(b, client.channel_details(root)['operators'])
+        self.assertTrue(client.set_channel_operator(root, a, False))
+        until(lambda: a not in client.channel_details(root)['operators'])
+        client.move_user(a, cid)
+        until(lambda: client.get_user(a)['channel_id'] == cid)
+        self.assertEqual(client.get_user(b)['channel_id'], root)
+        UserActions(page, client.get_user(a), page)._kick_from_server()
+        until(lambda: not client.get_user(a))
+        self.assertIsNotNone(client.get_user(b))
+        self.assertIn(b, page._dm_windows)
         window.navigate_home()
 
     def test_no_auto_join_opt_out(self):
@@ -1521,7 +1601,7 @@ class Interop(unittest.TestCase):
             if idx == total:
                 break
         until(lambda: save.called)
-        save.assert_called_once_with("tester", image)
+        save.assert_called_once_with(profile.participant_avatar_key(client.get_user(peer.user_id)), image)
         self.assertNotIn("CTPFP|", page.chat_panel.chat_display.toPlainText())
         panel = page.chat_panel
         panel._switch_tab("Files")
