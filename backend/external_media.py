@@ -20,6 +20,10 @@ def candidates():
         folder = Path(item.strip('"'))
         if folder.is_absolute():
             yield folder / name
+    if sys.platform == "darwin":
+        # Finder-launched applications do not inherit a shell's Homebrew PATH.
+        for folder in ("/opt/homebrew/bin", "/usr/local/bin"):
+            yield Path(folder) / name
     if os.name == "nt":
         for key in ("LOCALAPPDATA", "ProgramFiles"):
             value = os.environ.get(key)

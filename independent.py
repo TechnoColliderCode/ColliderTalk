@@ -6,7 +6,9 @@ import tempfile
 from pathlib import Path
 
 VOICE_CHECK = sys.argv[1:] == ["--loopback-voice-check"]
-if VOICE_CHECK:
+STARTUP_CHECK = sys.argv[1:] == ["--desktop-startup-check"]
+DIAGNOSTIC_CHECK = VOICE_CHECK or STARTUP_CHECK
+if DIAGNOSTIC_CHECK:
     # Never read saved accounts, start monitors, or open hardware during this check.
     _profile = tempfile.TemporaryDirectory()
     os.environ["APPDATA"] = _profile.name
@@ -38,12 +40,15 @@ def main():
     from independent_client import library_path
     if not library_path().is_file():
         message = f"Build the native transport before starting this preview. Missing {library_path().name}."
-        if VOICE_CHECK:
+        if DIAGNOSTIC_CHECK:
             raise RuntimeError(message)
         QMessageBox.critical(None, "Missing transport", message)
         return 1
     if VOICE_CHECK:
         from voice_check import run
+        return run(app, MainWindow)
+    if STARTUP_CHECK:
+        from startup_check import run
         return run(app, MainWindow)
     window = MainWindow(independent=True)
     window.show()
@@ -51,7 +56,7 @@ def main():
 
 
 if __name__ == "__main__":
-    if VOICE_CHECK:
+    if DIAGNOSTIC_CHECK:
         try:
             result = main()
         except Exception:

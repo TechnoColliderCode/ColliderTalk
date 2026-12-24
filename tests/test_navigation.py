@@ -234,7 +234,8 @@ class ServerNavigation(unittest.TestCase):
         receiver = Viewer()
         picture = np.random.default_rng(44).integers(0, 256, (340, 612, 4), dtype=np.uint8)
         sender.capture = lambda: picture
-        self.assertTrue(sender.start())
+        with patch("independent_desktop.target", return_value="windows"):
+            self.assertTrue(sender.start())
         for step in range(100):
             now = 100 + step * .2
             with patch("independent_desktop.time.monotonic", return_value=now):

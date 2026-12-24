@@ -18,6 +18,14 @@ python ports/desktop/check_desktop.py
 python independent.py
 ```
 
+To assemble a local developer application after the native and media steps:
+
+```sh
+python ports/desktop/build_app.py
+```
+
+This produces the macOS `.app` bundle or Linux application directory under `dist/desktop-macos` or `dist/desktop-linux` and runs the isolated startup check on the built executable. The macOS bundle includes microphone, camera and audio capture permission descriptions. It is a development bundle. Signing, notarization, actual dependency and corresponding-source inventory for the target and release qualification remain required before distributing it.
+
 The native builder uses the same locked Rust crate and pinned SpeexDSP source as Windows. The development media builder verifies the upstream FFmpeg and PyAV sources, compiles just the same VP8, FFV1 and PCM decoders, and installs PyAV against those libraries. It uses the host's libvpx and zlib development packages; a redistributable build must separately pin and audit those dependencies and the platform Qt multimedia plugins. Use a compatible independently installed FFmpeg for advanced local media input. The Windows Media Foundation reader is Windows-specific.
 
 ## Accessibility and platform services

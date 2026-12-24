@@ -11,3 +11,4 @@ keyring>=25,<26
 setuptools==84.2.1
 cython==3.3.2
 wheel==0.48.0
+pyinstaller==6.22.3

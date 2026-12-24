@@ -18,6 +18,7 @@ dist/
 build/
 *.spec
 !installer/ColliderTalk-Independent.spec
+!ports/desktop/ColliderTalk-Desktop.spec
 *.exe
 installer/output/
 
