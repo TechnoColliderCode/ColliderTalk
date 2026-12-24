@@ -243,6 +243,24 @@ class Interop(unittest.TestCase):
                 crossings = ((pcm[:-1] < 0) & (pcm[1:] >= 0)).sum()
                 self.assertAlmostEqual(crossings * 48000 / len(pcm), 500, delta=35)
 
+    def test_no_audio_channel_and_restore(self):
+        manager = self.enterContext(IndependentSession(DLL))
+        manager.connect("127.0.0.1", self.port, encrypted=False)
+        manager.do_login("Manager", "manager", self.password)
+        self.wait(manager, "end")
+        root = next(room["channel_id"] for room in manager.channels() if room["parent_id"] == 0)
+        manager.command("makechannel", name="Quiet", parentid=root, type=1, audiocodec=[0], maxusers=3)
+        room = self.wait(manager, "addchannel")
+        self.wait(manager, "end")
+        cid = int(room["chanid"])
+        quiet = next(r for r in manager.channels() if r["channel_id"] == cid)
+        self.assertEqual(quiet["audiocodec"], "[0]")
+        self.assertEqual(quiet["voice_samples"], 0)
+        manager.command("updatechannel", chanid=cid, audiocodec=[1,1,6,2,0])
+        self.wait(manager, "updatechannel")
+        self.wait(manager, "end")
+        self.assertEqual(next(r["voice_samples"] for r in manager.channels() if r["channel_id"] == cid), 1920)
+
     def test_codec_matrix(self):
         sender = self.enterContext(IndependentSession(DLL))
         sender.connect("127.0.0.1", self.port, encrypted=False)
@@ -620,9 +638,13 @@ class Interop(unittest.TestCase):
         dialog.close()
         from ui.channel_dialogs import ChannelPropertiesDialog, TransmissionControlDialog, ChannelBannedUsersDialog
         from ui.user_actions import UserActions
-        client.create_channel("Moderation", permanent=True)
+        from ui.channel_codec import CodecDialog
+        custom = CodecDialog(page, [3,16000,1,2048,8,0,0,24000,0,0,320,3])
+        client.create_channel("Moderation", permanent=True, audiocodec=custom.profile())
         until(lambda: len(client.channels()) == 2)
         cid = next(c["channel_id"] for c in client.channels() if c["name"] == "Moderation")
+        self.assertEqual(client.channel_details(cid)["voice_samples"], 2880)
+        self.assertIn("24000", client.channel_details(cid)["audiocodec"])
         props = ChannelPropertiesDialog(page, page, cid)
         props.show()
         props.topic_edit.setText("Test updates")
@@ -722,6 +744,35 @@ class Interop(unittest.TestCase):
         self.assertFalse(client.set_mic_enabled(True))
         device.assert_not_called()
         window.navigate_home()
+
+    def test_desktop_bitmap_formats_over_loopback(self):
+        from independent_desktop import Viewer, clock
+        from independent_video import field
+        from test_desktop_formats import start, block
+        for fmt, width, pixel, expected in (
+                (1, 120, bytes([51]), bytes.fromhex("336699ff")),
+                (2, 102, bytes.fromhex("e003"), bytes.fromhex("00f800ff")),
+                (3, 85, b"abc", b"abc\xff")):
+            with self.subTest(fmt=fmt):
+                sender, receiver = self.login("Bitmap source"), self.login("Bitmap viewer")
+                try:
+                    body = start(width * 2, fmt) + block(0, pixel * width) + field(7, bytes.fromhex("001000ff0f"))
+                    sender.send_media(11, clock(), body)
+                    viewer = Viewer()
+                    deadline = time.monotonic() + 3
+                    while time.monotonic() < deadline and viewer.seq < 2:
+                        packet = receiver.receive_packet()
+                        if packet and packet.get("kind") == 11 and packet["user_id"] == sender.user_id:
+                            ack = viewer.receive(sender.user_id, packet["timestamp"], packet["body"])
+                            if ack:
+                                receiver.send_media(13, clock(), ack)
+                        else:
+                            time.sleep(.005)
+                    self.assertEqual(viewer.seq, 2)
+                    self.assertEqual(viewer.presentation()["data"], expected * width * 2)
+                finally:
+                    sender.close()
+                    receiver.close()
 
     def test_desktop_input_routing_without_system_input(self):
         from independent_desktop import encode, clock

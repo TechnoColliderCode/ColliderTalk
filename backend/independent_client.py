@@ -774,7 +774,7 @@ class IndependentClient:
     def delete_file(self, file_id, channel_id=0):
         return self._enqueue("delete_file", file_id, channel_id)
 
-    def create_channel(self, name, parent_id=0, topic="", password="", max_users=0, permanent=False):
+    def create_channel(self, name, parent_id=0, topic="", password="", max_users=0, permanent=False, audiocodec=None):
         import json
         if not parent_id:
             parent_id = next((cid for cid, room in self._channels.items() if not room["parent_id"]), 0)
@@ -787,7 +787,7 @@ class IndependentClient:
         command = "makechannel" if permanent else "join"
         return self._command(command, name=name, parentid=parent_id, topic=topic,
                              password=password, maxusers=max_users or 100, type=int(permanent),
-                             audiocodec=json.loads(DEFAULT_OPUS))
+                             audiocodec=json.loads(DEFAULT_OPUS) if audiocodec is None else audiocodec)
 
     def update_channel(self, channel_id, fields):
         details = self._channels[channel_id]

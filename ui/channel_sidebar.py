@@ -903,12 +903,12 @@ class ChannelSidebar(QWidget):
     def _create_channel_dialog(self):
         from PySide6.QtWidgets import QComboBox
         store = self.server_page.main_window.settings_store
+        client = self.server_page.main_window.client
         name, ok = QInputDialog.getText(self, tr(store, "Create Channel"), tr(store, "Channel name:"))
-        if not ok or not name.strip():
+        if not ok or not name.strip() or not client or client is not self.server_page.main_window.client:
             return
 
         # Ask for parent channel
-        client = self.server_page.main_window.client
         try:
             channels = client.channels()
         except Exception:
@@ -935,6 +935,10 @@ class ChannelSidebar(QWidget):
         pdl.addWidget(combo)
         independent = getattr(self.server_page.main_window, "independent", False)
         permanent = None
+        if independent:
+            from .channel_codec import CodecPicker
+            codec = CodecPicker()
+            pdl.addWidget(codec)
         if independent and "modify" in self.server_page.moderation_actions():
             from PySide6.QtWidgets import QCheckBox
             permanent = QCheckBox("Permanent channel (stay in current room)")
@@ -953,6 +957,11 @@ class ChannelSidebar(QWidget):
             if client is not self.server_page.main_window.client:
                 return
             options = {"permanent": True} if permanent and permanent.isChecked() else {}
+            if independent:
+                right = "modify" if options else "create"
+                if right not in self.server_page.moderation_actions():
+                    raise ValueError("Your channel permissions have changed. Reopen Create Channel.")
+                options["audiocodec"] = codec.combo.currentData()
             client.create_channel(name.strip(), parent_id=parent_id, **options)
             self.refresh()
         except Exception as e:

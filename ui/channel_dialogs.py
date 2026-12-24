@@ -176,17 +176,10 @@ class ChannelPropertiesDialog(QDialog):
         self.clear_op = QCheckBox("Remove operator password")
         self.clear_op.toggled.connect(self.op_password.setDisabled)
         form.addRow(self.clear_op)
-        self.codec = QComboBox()
-        self.codec.setAccessibleName("Channel audio codec")
-        self.codec.addItem("Keep current " + str(details.get("audiocodec", "")))
-        for label, profile in (
-            ("Opus mono 32 kbps, 40 ms", [3,48000,1,2048,10,1,0,32000,1,0,1920,1]),
-            ("Opus stereo 128 kbps, 20 ms", [3,48000,2,2049,10,1,0,128000,1,0,960,1]),
-            ("Speex wideband, 40 ms", [1,1,6,2,0]),
-            ("Speex VBR ultra-wideband, 60 ms", [2,2,7,0,0,0,3,1]),
-        ):
-            self.codec.addItem(label, profile)
-        form.addRow("Audio codec", self.codec)
+        from .channel_codec import CodecPicker
+        picker = CodecPicker(details.get("audiocodec") or "")
+        self.codec = picker.combo
+        form.addRow("Audio codec", picker)
         self.extra = {}
         for key, name, default in (("voicetot", "Voice time limit (ms)", 0),
                                    ("mediafiletot", "Media time limit (ms)", 0),
