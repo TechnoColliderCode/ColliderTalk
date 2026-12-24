@@ -11,6 +11,9 @@ set_target_properties(collider_transport PROPERTIES IMPORTED_LOCATION "${COLLIDE
 if(WIN32)
   set(COLLIDER_TRANSPORT_IMPORT_LIBRARY "${COLLIDER_TRANSPORT_LIBRARY}.lib" CACHE FILEPATH "MSVC import library")
   set_target_properties(collider_transport PROPERTIES IMPORTED_IMPLIB "${COLLIDER_TRANSPORT_IMPORT_LIBRARY}")
+elseif(ANDROID)
+  # A packaged JNI library must never depend on the build host's absolute path.
+  set_target_properties(collider_transport PROPERTIES IMPORTED_SONAME "libcollider_transport.so")
 endif()
 
 add_library(collider_transport_jni SHARED bridge.cpp)

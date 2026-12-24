@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.collidertalk.transport.TransportSession;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -22,6 +23,9 @@ import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 public class ConnectionTest {
     @Test public void sharedNativeConnectionAndUnicodeChat() throws Exception {
+        try (TransportSession probe = new TransportSession()) {
+            assertTrue(probe.request("{\"op\":\"poll\"}").contains("not connected"));
+        }
         BlockingQueue<JSONObject> events = new LinkedBlockingQueue<>();
         BlockingQueue<String> errors = new LinkedBlockingQueue<>();
         InetAddress loopback = InetAddress.getByName("127.0.0.1");
@@ -49,21 +53,23 @@ public class ConnectionTest {
             new Thread(fixture).start();
             client.connect("127.0.0.1", server.getLocalPort(), server.getLocalPort(), false,
                     "Fixture", "test", "temporary");
-            await(events, "accepted");
-            await(events, "addchannel");
+            await(events, errors, "accepted");
+            await(events, errors, "addchannel");
             client.join(1, "");
-            await(events, "joined");
+            await(events, errors, "joined");
             client.message(1, 0, "Café 世界 😀");
-            assertEquals("Café 世界 😀", await(events, "messagedeliver").getJSONObject("fields").getString("content"));
+            assertEquals("Café 世界 😀", await(events, errors, "messagedeliver").getJSONObject("fields").getString("content"));
             assertTrue(fixture.get(8, TimeUnit.SECONDS).contains("Café 世界 😀"));
         }
     }
 
-    private JSONObject await(BlockingQueue<JSONObject> queue, String name) throws Exception {
+    private JSONObject await(BlockingQueue<JSONObject> queue, BlockingQueue<String> errors, String name) throws Exception {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
         while (System.nanoTime() < end) {
             JSONObject event = queue.poll(100, TimeUnit.MILLISECONDS);
             if (event != null && name.equals(event.optString("event"))) return event;
+            String failure = errors.poll();
+            if (failure != null) throw new AssertionError(failure);
         }
         throw new AssertionError("Missing event: " + name);
     }

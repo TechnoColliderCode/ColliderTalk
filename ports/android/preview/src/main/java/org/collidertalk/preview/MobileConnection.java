@@ -124,7 +124,7 @@ final class MobileConnection implements AutoCloseable {
                 }
             }
         } catch (Exception error) {
-            fail();
+            fail(error);
         }
     }
 
@@ -163,13 +163,15 @@ final class MobileConnection implements AutoCloseable {
             try {
                 operation.run();
             } catch (Exception | LinkageError error) {
-                fail();
+                fail(error);
             }
         });
     }
 
-    private void fail() {
-        if (!closed) failure.accept("Connection failed or was lost. Check the server address, account and encryption settings.");
+    private void fail(Throwable reason) {
+        if (!closed) failure.accept(reason instanceof LinkageError
+                ? "The shared native transport could not be loaded."
+                : "Connection failed or was lost. Check the server address, account and encryption settings.");
         close();
     }
 

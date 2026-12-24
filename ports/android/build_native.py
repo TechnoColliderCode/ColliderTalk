@@ -38,7 +38,8 @@ def main():
         raise SystemExit(f"Android NDK missing: {ndk}")
     env = os.environ.copy()
     env["ANDROID_NDK_HOME"] = str(ndk)
-    env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " -C link-arg=-Wl,-z,max-page-size=16384").strip()
+    env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " -C link-arg=-Wl,-z,max-page-size=16384"
+                        " -C link-arg=-Wl,-soname,libcollider_transport.so").strip()
     env["OPENSSL_STATIC"] = "1"
     prebuilt = ndk / "toolchains/llvm/prebuilt"
     sysroots = list(prebuilt.glob("*/sysroot"))
