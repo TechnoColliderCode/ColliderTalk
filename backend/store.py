@@ -5,8 +5,10 @@ import xml.etree.ElementTree as ET
 
 if __package__:
     from . import config
+    from .bearware_login import is_web_login
 else:
     import config
+    from bearware_login import is_web_login
 
 
 def _load(path, default):
@@ -74,7 +76,7 @@ class ServerEntry:
         self.tcp_port = int(tcp_port or 10333)
         self.udp_port = int(udp_port or 10333)
         self.username = username
-        self.password = password
+        self.password = "" if is_web_login(username) else password
         self.channel = channel
         self.encrypted = bool(encrypted)
         self.last_connected = last_connected
@@ -87,7 +89,7 @@ class ServerEntry:
             "tcp_port": self.tcp_port,
             "udp_port": self.udp_port,
             "username": self.username,
-            "password": self.password,
+            "password": "" if is_web_login(self.username) else self.password,
             "channel": self.channel,
             "encrypted": self.encrypted,
             "last_connected": self.last_connected,

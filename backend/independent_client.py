@@ -12,6 +12,7 @@ import time
 from PySide6.QtCore import QTimer
 
 from independent_audio import Audio, sound_devices
+from bearware_login import WebLoginError
 from independent_media import Media
 from marker_auth import PREFIX as MARKER_PREFIX
 from independent_session import IndependentSession, TransportError, SERVER_FIELDS
@@ -173,11 +174,17 @@ class IndependentClient:
                                          size=0, inbound=method == "recv_file")))
                     if method == "cancel_transfer" and result:
                         self.events.put(("transfer_cancelled", dict(command_id=args[0])))
-                    if method == "do_login":
+                    if method in ("do_login", "web_login"):
                         login = result
                     elif method == "join_channel_by_path" and not result:
                         self.notice("Channel path was not found.")
+                except WebLoginError as exc:
+                    self.events.put(("login_failed", {"message": str(exc)}))
+                    return
                 except (OSError, TransportError, KeyError, ValueError) as exc:
+                    if method == "web_login":
+                        self.events.put(("login_failed", {"message": "Could not complete BearWare.dk login."}))
+                        return
                     if method == "query":
                         self.events.put(("query_done", dict(token=token, ok=False)))
                     self.notice(str(exc) if isinstance(exc, TransportError) else "Command failed.")
@@ -463,6 +470,9 @@ class IndependentClient:
 
     def do_login(self, nickname, username, password, clientname="ColliderTalk"):
         return self._enqueue("do_login", nickname, username or "", password or "", clientname)
+
+    def web_login(self, nickname, account):
+        return self._enqueue("web_login", nickname, account, self.closed)
 
     def my_channel(self):
         return self.my_channel_id

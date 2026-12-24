@@ -20,6 +20,7 @@ import time
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from monitor_client import TTClient
+from bearware_login import is_web_login
 try:
     from backend import ttcom_dm_store
 except Exception:
@@ -69,6 +70,10 @@ class MonitorWorker:
     # -- lifecycle -----------------------------------------------------
     def start(self):
         if self._running:
+            return
+        if is_web_login(self.entry.username):
+            self.state = STATE_LOGIN_FAILED
+            self.state_reason = "Use the Servers page for interactive BearWare.dk sign-in."
             return
         self._running = True
         self._paused = False
@@ -161,6 +166,11 @@ class MonitorWorker:
 
     def _spawn_client(self):
         self._teardown_client()
+        if is_web_login(self.entry.username):
+            self._running = False
+            self.state = STATE_LOGIN_FAILED
+            self.state_reason = "Use the Servers page for interactive BearWare.dk sign-in."
+            return
         try:
             self._connect_generation += 1
             generation = self._connect_generation

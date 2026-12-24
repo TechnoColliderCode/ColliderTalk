@@ -42,6 +42,7 @@ class IndependentSession:
             release.argtypes = [ptr]
             release.restype = None
         self._handle = dll.ct_new()
+        self._web_access = ""
         self.account = {}
         self.server = {}
         self._users = {}
@@ -65,6 +66,7 @@ class IndependentSession:
             if self._handle:
                 self._dll.ct_close(self._handle)
                 self._handle = None
+                self._web_access = ""
                 self._pending.clear()
                 self._room_passwords.clear()
                 self._users.clear()
@@ -94,7 +96,9 @@ class IndependentSession:
             if not encrypted:
                 raise TransportError("A private CA requires TLS")
             options["ca_pem"] = ca_pem
+        self._web_access = ""
         hello = self._request(op="connect", host=host, port=port, tls=encrypted, **options)
+        self._web_access = hello["fields"].pop("accesstoken", "")
         self.user_id = int(hello["fields"]["userid"])
         return hello["fields"]
 
@@ -137,6 +141,12 @@ class IndependentSession:
     def do_login(self, nickname, username, password, clientname="ColliderTalk"):
         return self.command("login", username=username, password=password, nickname=nickname,
                             clientname=clientname, version=100, protocol="5.14")
+
+    def web_login(self, nickname, account, cancelled):
+        access, self._web_access = self._web_access, ""
+        username = account.authorize(access, cancelled)
+        if username and not cancelled.is_set():
+            return self.do_login(nickname, username, "")
 
     def join_channel(self, channel_id, password=""):
         if not password and self.account.get("user_type") == 2:

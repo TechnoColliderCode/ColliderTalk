@@ -4,13 +4,14 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QListWidget, QListWidgetItem, QFrame, QInputDialog, QLineEdit,
     QDialog, QFormLayout, QTabWidget, QMessageBox, QScrollArea,
-    QStackedWidget, QSizePolicy, QFileDialog
+    QStackedWidget, QSizePolicy, QFileDialog, QCheckBox
 )
 from PySide6.QtCore import Qt, QSize, QTimer, Signal
 from PySide6.QtGui import QFont, QColor, QIcon, QPixmap, QPainter, QPainterPath, QPen
 from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, ACCENT_DIM, TEXT, TEXT_DIM, BORDER, RED
 from teamtalk_link import TTLink, TTLinkError
 from list_sync import ensure_monitor_for_server
+from bearware_login import is_web_login
 from .i18n import tr
 
 
@@ -80,6 +81,15 @@ class AddServerDialog(QDialog):
         manual_layout.addRow(tr(self._settings_store, "Host:"), self.host_input)
         manual_layout.addRow(tr(self._settings_store, "TCP Port:"), self.tcp_input)
         manual_layout.addRow(tr(self._settings_store, "UDP Port:"), self.udp_input)
+        self.web = QCheckBox("Sign in with &BearWare.dk")
+        self.web.setAccessibleDescription("Enter your BearWare.dk account when connecting. No password is saved.")
+        self.independent = getattr(getattr(parent, "main_window", None), "independent", False)
+        if self.independent:
+            self.encrypted = QCheckBox("Use encrypted TeamTalk connection (&TLS)")
+            manual_layout.addRow(self.encrypted)
+            manual_layout.addRow(self.web)
+            self.web.toggled.connect(self._web_changed)
+            self.user_input.textChanged.connect(self._web_changed)
         manual_layout.addRow(tr(self._settings_store, "Username:"), self.user_input)
         manual_layout.addRow(tr(self._settings_store, "Password:"), self.pass_input)
         manual_layout.addRow(tr(self._settings_store, "Channel:"), self.chan_input)
@@ -103,6 +113,13 @@ class AddServerDialog(QDialog):
         btn_row.addWidget(cancel_btn)
         btn_row.addWidget(save_btn)
         layout.addLayout(btn_row)
+
+    def _web_changed(self):
+        self.user_input.setEnabled(not self.web.isChecked())
+        web = self.web.isChecked() or is_web_login(self.user_input.text())
+        self.pass_input.setEnabled(not web)
+        if web:
+            self.pass_input.clear()
 
     def _on_save(self):
         link_text = self.link_input.text().strip()
@@ -144,8 +161,10 @@ class AddServerDialog(QDialog):
                 "username": self.user_input.text().strip(),
                 "password": self.pass_input.text(),
                 "channel": self.chan_input.text().strip(),
-                "encrypted": False,
+                "encrypted": self.independent and self.encrypted.isChecked(),
             }
+        if self.independent and ((not link_text and self.web.isChecked()) or is_web_login(self.result_data["username"])):
+            self.result_data.update(username="bearware", password="")
         self.accept()
 
 
@@ -383,7 +402,9 @@ class HomePage(QWidget):
             QListWidget::item:hover {{ background: {BG_TERTIARY}; }}
             QListWidget::item:selected {{ background: {BG_TERTIARY}; color: {ACCENT}; }}
         """)
-        self.server_list.itemDoubleClicked.connect(self._connect_selected)
+        if getattr(self.main_window, "independent", False):
+            self.server_list.setAccessibleDescription("Enter connects normally. Ctrl+Enter signs in with BearWare.dk.")
+            self.server_list.installEventFilter(self)
         self.server_list.itemActivated.connect(self._connect_selected)
         sp_layout.addWidget(self.server_list)
         self.mid_stack.addWidget(self.server_list_page)
@@ -810,6 +831,13 @@ class HomePage(QWidget):
             connect_btn.setStyleSheet(f"background: {ACCENT}; color: #000; font-weight: bold; font-size: 12px; padding: 6px 16px;")
             connect_btn.clicked.connect(lambda checked, s=srv: self._connect_to(s))
             btn_row.addWidget(connect_btn)
+            if getattr(self.main_window, "independent", False) and not is_web_login(srv.username):
+                web_btn = QPushButton("BearWare.dk")
+                web_btn.setAccessibleName(f"Sign in to {srv.name or srv.host} with BearWare.dk")
+                web_btn.setAccessibleDescription("Use a BearWare.dk account for this connection only.")
+                web_btn.installEventFilter(self)
+                web_btn.clicked.connect(lambda checked, s=srv: self._connect_web(s))
+                btn_row.addWidget(web_btn)
 
             remove_btn = QPushButton(tr(self.main_window.settings_store, "Remove"))
             remove_btn.setAccessibleName(tr(self.main_window.settings_store, "Remove {name}", name=srv.name or srv.host))
@@ -1122,6 +1150,12 @@ class HomePage(QWidget):
     def _connect_to(self, server_entry):
         self.main_window.connect_to_server(server_entry)
 
+    def _connect_web(self, entry):
+        from copy import copy
+        temporary = copy(entry)
+        temporary.username, temporary.password = "bearware", ""
+        self._connect_to(temporary)
+
     def _remove_server(self, server_id):
         self.main_window.server_store.remove(server_id)
         self.refresh_servers()
@@ -1161,6 +1195,12 @@ class HomePage(QWidget):
 
     def eventFilter(self, obj, event):
         if event.type() == event.Type.KeyPress and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if obj is self.server_list and event.modifiers() == Qt.KeyboardModifier.ControlModifier:
+                row = obj.currentRow()
+                servers = self.main_window.server_store.servers
+                if 0 <= row < len(servers) and not event.isAutoRepeat():
+                    self._connect_web(servers[row])
+                return True
             if hasattr(obj, "click"):
                 obj.click()
                 return True

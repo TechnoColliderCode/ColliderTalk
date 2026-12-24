@@ -122,6 +122,9 @@ class IndependentBot:
             self.manager._on_runtime_stopped(self)
 
     def _connect(self, session):
+        from bearware_login import is_web_login
+        if is_web_login(self.cfg.get("username")):
+            raise RuntimeError("Use a dedicated server account for the bot. BearWare.dk requires interactive sign-in.")
         port = int(self.cfg["port"])
         session.connect(self.cfg["host"], port, encrypted=False)
         if self._closed.is_set():

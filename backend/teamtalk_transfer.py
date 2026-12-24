@@ -10,7 +10,7 @@ import os
 import re
 import sys
 
-from store import ServerEntry
+from store import ServerEntry, is_web_login
 
 
 # -- small helpers ---------------------------------------------------------
@@ -431,7 +431,7 @@ def import_teamtalk_source(source, server_store, settings_store=None,
             existing_servers[key] = server_obj
             added_servers += 1
 
-        if monitor_store is not None:
+        if monitor_store is not None and not is_web_login(username):
             monitor = existing_monitors.get(key)
             if monitor is not None:
                 skipped_monitors += 1

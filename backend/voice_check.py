@@ -65,6 +65,13 @@ def run(app, window_type):
         return 20
     window = window_type(independent=True)
     window.show()
+    # Check the packaged WebLogin dialog without contacting an identity service.
+    from ui.bearware_dialog import BearWareDialog
+    from PySide6.QtWidgets import QLineEdit
+    sign_in = BearWareDialog(window, ServerEntry(host="127.0.0.1"))
+    if sign_in.submit.isEnabled() or sign_in.password.echoMode() != QLineEdit.EchoMode.Password:
+        return 22
+    sign_in.reject()
     # Exercise the frozen audio chooser without enumerating real applications.
     import desktop_audio
     from ui import desktop_audio_dialog

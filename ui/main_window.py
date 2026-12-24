@@ -16,6 +16,7 @@ from PySide6.QtGui import QShortcut, QKeySequence
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
 
 from store import ServerStore, SettingsStore
+from bearware_login import is_web_login
 from monitor_store import MonitorStore
 from monitor import MonitorService
 from list_sync import sync_server_and_monitor_lists
@@ -40,6 +41,7 @@ class MainWindow(QMainWindow):
     def __init__(self, independent=False):
         super().__init__()
         self.independent = independent
+        self._web_login = None
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION} — TeamTalk5 Client")
         if independent:
             self.setWindowTitle(f"{APP_NAME} Independent Preview v{APP_VERSION}")
@@ -271,6 +273,7 @@ class MainWindow(QMainWindow):
             pass
 
     def closeEvent(self, event):
+        self._forget_web_login()
         if self.independent and self._settings_page is not None:
             self._settings_page.media_bot_page.manager.shutdown()
         try:
@@ -282,6 +285,11 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
         super().closeEvent(event)
+
+    def _forget_web_login(self):
+        if self._web_login is not None:
+            self._web_login.clear()
+            self._web_login = None
 
     def navigate_home(self):
         self._stop_reconnect_state()
@@ -296,6 +304,7 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         self.stop_backend()
+        self._forget_web_login()
         self.client = None
         try:
             self.monitor_service.resume_all_paused()
@@ -585,7 +594,11 @@ class MainWindow(QMainWindow):
             entry = getattr(self, '_pending_login', None)
             if entry:
                 nickname = self.settings_store.get("display_name", "User")
-                self.client.do_login(nickname, entry.username, entry.password)
+                if self.independent and self._web_login is not None:
+                    self._log_event("Authorizing this server with BearWare.dk…", "connect")
+                    self.client.web_login(nickname, self._web_login)
+                else:
+                    self.client.do_login(nickname, entry.username, entry.password)
                 self._pending_login = None
         elif name == "connect_failed":
             if self._reconnecting:
@@ -678,11 +691,15 @@ class MainWindow(QMainWindow):
             if was_reconnecting:
                 self._finish_reconnect()
         elif name == "login_failed":
-            self._log_event(tr(self.settings_store, "Login failed: the server rejected the login details."), "error")
+            reason = tr(self.settings_store, "The server rejected the login details.")
+            if self._web_login is not None:
+                reason = event.get("message") or "The server rejected BearWare.dk login. Check that this account is allowed on the server."
+                self._forget_web_login()
+            self._log_event(reason, "error")
             from PySide6.QtWidgets import QMessageBox
             if self._reconnecting:
                 self._stop_reconnect_state()
-            QMessageBox.warning(self, tr(self.settings_store, "Login Failed"), tr(self.settings_store, "The server rejected the login details."))
+            QMessageBox.warning(self, tr(self.settings_store, "Login Failed"), reason)
             self.navigate_home()
         elif name == "channel_new":
             self.server_page.on_channel_update()
@@ -880,8 +897,10 @@ class MainWindow(QMainWindow):
                 self._log_event(msg, "error")
 
     def connect_to_server(self, entry):
-        if self.client and self._server_page and self._server_page.current_server:
-            if self._server_page.current_server.id == entry.id:
+        web = self.independent and is_web_login(entry.username)
+        switching = self.client and self._server_page and self._server_page.current_server
+        if switching:
+            if switching.id == entry.id and web == (self._web_login is not None):
                 self.home_page._return_to_call()
                 return
             from PySide6.QtWidgets import QMessageBox
@@ -889,7 +908,15 @@ class MainWindow(QMainWindow):
                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                     QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
                 return
+        account = None
+        if web:
+            from .bearware_dialog import BearWareDialog
+            account = BearWareDialog.prompt(self, entry)
+            if account is None:
+                return
+        if switching:
             self.navigate_home()
+        self._web_login = account
         if self._reconnecting:
             self._stop_reconnect_state()
         self.start_backend()

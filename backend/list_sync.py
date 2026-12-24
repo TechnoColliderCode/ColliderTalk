@@ -7,6 +7,12 @@ username so no duplicate rows are created.
 """
 
 
+if __package__:
+    from .bearware_login import is_web_login
+else:
+    from bearware_login import is_web_login
+
+
 def _norm_key(host, tcp_port, username):
     try:
         port = int(tcp_port or 10333)
@@ -38,7 +44,7 @@ def ensure_monitor_for_server(monitor_store, server, nickname=""):
     Returns (monitor, was_added).  An existing monitor is linked to the
     server (server_id) when it was not linked yet.
     """
-    if monitor_store is None or server is None:
+    if monitor_store is None or server is None or is_web_login(server.username):
         return None, False
     monitor = find_matching_monitor(
         monitor_store, server.host, server.tcp_port, server.username)

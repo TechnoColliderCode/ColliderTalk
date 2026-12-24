@@ -8,6 +8,7 @@ also be pushed to the user's phone through MG Notify (see mg_notify.py).
 import uuid
 
 import config
+from bearware_login import is_web_login
 from store import _load, _save, _now_iso
 
 
@@ -43,7 +44,7 @@ class MonitorEntry:
         self.tcp_port = int(tcp_port or 10333)
         self.udp_port = int(udp_port or 10333)
         self.username = username or ""
-        self.password = password or ""
+        self.password = "" if is_web_login(self.username) else password or ""
         self.channel = channel or ""
         self.encrypted = bool(encrypted)
         # Nickname used by the monitor's own login; defaults to its name.
@@ -71,7 +72,7 @@ class MonitorEntry:
             "tcp_port": self.tcp_port,
             "udp_port": self.udp_port,
             "username": self.username,
-            "password": self.password,
+            "password": "" if is_web_login(self.username) else self.password,
             "channel": self.channel,
             "encrypted": self.encrypted,
             "nickname": self.nickname,

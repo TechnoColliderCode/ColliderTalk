@@ -66,6 +66,18 @@ The preview keeps completed chat and the current draft during automatic reconnec
 
 **New media controls are experimental.** The Camera button uses the chosen Qt camera. Share Screen asks for confirmation before broadcasting the primary screen. Screen audio defaults to off. The Files panel's Stream Media button sends a local audio or video file separately from voice. Muting the microphone does not stop a file stream. Use Stop Stream to end it. For audio with a screen share, enable **Ask about desktop audio when sharing a screen** in Sound Settings. Each share defaults to **Screen only**. Choose **Single Application** for better privacy. **Entire Desktop** can send calls, notifications and speech. Exclusion filters one detected screen reader process tree and cannot cover speech from other processes. If Windows cannot apply the filter, audio stops. The microphone and screen audio have separate controls. Use **Stop shared audio** to keep sharing the screen silently. Stop audio before streaming a file.
 
+### Sign in with BearWare.dk
+
+The server administrator must enable WebLogin and allow your account. Check the server address and use TLS when the server supports it.
+
+- For one session, select a saved server and press **Ctrl+Enter** or choose **BearWare.dk** on its card. Your usual server login stays unchanged.
+- To ask for BearWare.dk every time, choose **Add Server**, enter the server details manually and check **Sign in with BearWare.dk**. Then save and connect. Imported entries with the username `bearware` or an address ending in `@bearware.dk` also prompt at connection time.
+- Enter your account details only in **Sign in with BearWare.dk**. Tab moves between the fields and buttons. Escape cancels. If the server supplies no WebLogin token, ColliderTalk stops before contacting BearWare. Ask the administrator whether WebLogin is available.
+
+ColliderTalk sends the account password to BearWare.dk over HTTPS. BearWare's API uses a query string, which the provider may log. The TeamTalk server receives the authorized username with an empty password. HTTPS for sign-in does not encrypt an otherwise unencrypted TeamTalk connection. ColliderTalk keeps the account token in memory for automatic reconnects and clears it on disconnect. Background monitors and the media bot need separate server accounts.
+
+This preview has passed simulated sign-in tests. A real BearWare.dk account on a WebLogin-enabled server still needs testing.
+
 ### Signed screen images and pointing
 
 Use the updated ColliderTalk independent preview at both ends. A screen share starts as **Unsigned screen**. Signing covers the viewer selected for the 60-second pointing grant. Other participants continue to see the ordinary unsigned share. Signatures do not hide the screen from them. Windows clicks and typing remain disabled.
