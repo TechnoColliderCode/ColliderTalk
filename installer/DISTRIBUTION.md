@@ -33,7 +33,7 @@ Via LA's published AVC schedule lists a zero per-unit royalty for the first 100,
 
 The project has no budget for patent-license payments. Windows Media Foundation now handles the primary recording and decoding paths, and the package excludes x264 and Qt's duplicate FFmpeg backend. Operating-system media availability alone does not establish downstream patent coverage. Qt explicitly identifies patent obligations as potentially applicable to operating-system codecs in its [multimedia licensing information](https://doc.qt.io/qt-6.12/qtmultimedia-index.html). The Windows reader could not decode synthetic HEVC, 10-bit H.264 or 4:4:4 H.264 files on this test PC. The independent compatibility decoder retains these formats. Removing it would reduce media compatibility. The distribution review remains open.
 
-Patent permissions depend on the actual codec implementation, territory, use and distribution. FFmpeg's software licenses and source availability do not establish rights to third-party patents.
+Patent permissions depend on the actual codec implementation, territory, use and distribution. FFmpeg's software licenses and source availability do not establish rights to third-party patents. Microsoft's [Windows 10 retail license terms](https://www.microsoft.com/content/dam/microsoft/usetm/documents/windows/10/retail-packaged/UseTerms_Retail_Windows_10_English.pdf) describe consumer personal and noncommercial patent coverage for AVC and certain other formats. The applicable editions and intended uses still need review.
 
 - https://ffmpeg.org/legal.html
 - https://www.via-la.com/licensing-programs/avc-h-264/

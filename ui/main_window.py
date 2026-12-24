@@ -28,6 +28,7 @@ from .home_page import HomePage
 from .accessibility import announce
 from .notifications import InAppNotification, ReconnectDialog
 from teamtalk_values import STATUSMODE_QUESTION
+from command_errors import describe
 from .i18n import tr
 
 
@@ -42,6 +43,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.independent = independent
         self._web_login = None
+        self._server_error_dialog = None
+        self._server_error_key = None
+        self._server_errors = []
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION} — TeamTalk5 Client")
         if independent:
             self.setWindowTitle(f"{APP_NAME} Independent Preview v{APP_VERSION}")
@@ -692,10 +696,15 @@ class MainWindow(QMainWindow):
                 self._finish_reconnect()
         elif name == "login_failed":
             reason = tr(self.settings_store, "The server rejected the login details.")
+            if self.independent and event.get("number"):
+                reason = describe(event.get("number"), event.get("server_message"))
+            elif self.independent and event.get("message"):
+                reason = event["message"]
             if self._web_login is not None:
-                reason = event.get("message") or "The server rejected BearWare.dk login. Check that this account is allowed on the server."
+                if not event.get("number"):
+                    reason = event.get("message") or "The server rejected BearWare.dk login. Check that this account is allowed on the server."
                 if str(event.get("number")) == "3016":
-                    reason = "The server could not reach its login service. Try again later. Your saved sign-in has not changed."
+                    reason += "\n\nYour saved sign-in has not changed."
                 self._forget_web_login()
             self._log_event(reason, "error")
             from PySide6.QtWidgets import QMessageBox
@@ -885,6 +894,8 @@ class MainWindow(QMainWindow):
             dialog = self.server_page.server_management_page
             if event["refresh"] and dialog and dialog.isVisible():
                 dialog.refresh_confirmed(event["refresh"])
+        elif name == "server_command_error":
+            self._queue_server_error(event)
         elif name == "transport_notice":
             text = event["message"]
             self._log_event(text, "error")
@@ -897,6 +908,47 @@ class MainWindow(QMainWindow):
                 return
             if msg:
                 self._log_event(msg, "error")
+
+    def _queue_server_error(self, event):
+        key = (event.get("command_id"), event.get("title"), event.get("reason"))
+        if self._server_error_key == key:
+            return
+        if any(queued[0] == key for queued in self._server_errors):
+            return
+        self._log_event(event["reason"], "error")
+        page = getattr(self, "_server_page", None)
+        if page is not None:
+            page.chat_panel.on_system_message(event["reason"])
+        self._server_errors.append((key, event))
+        self._show_next_server_error()
+
+    def _show_next_server_error(self):
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        if self._server_error_dialog is not None or not self._server_errors:
+            return
+        key, event = self._server_errors.pop(0)
+        parent = QApplication.activeModalWidget() or self
+        dialog = QMessageBox(parent)
+        dialog.setWindowTitle(event["title"])
+        dialog.setIcon(QMessageBox.Icon.Warning)
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(event["reason"])
+        dialog.setAccessibleName(event["title"])
+        dialog.setAccessibleDescription(event["reason"])
+        dialog.setStandardButtons(QMessageBox.StandardButton.Ok)
+        dialog.setDefaultButton(QMessageBox.StandardButton.Ok)
+        self._server_error_key = key
+        self._server_error_dialog = dialog
+
+        def finished(_result):
+            self._server_error_dialog = None
+            self._server_error_key = None
+            dialog.deleteLater()
+            QTimer.singleShot(0, self._show_next_server_error)
+
+        dialog.finished.connect(finished)
+        dialog.open()
+        dialog.button(QMessageBox.StandardButton.Ok).setFocus()
 
     def connect_to_server(self, entry):
         web = self.independent and is_web_login(entry.username)

@@ -16,6 +16,7 @@ from bearware_login import WebLoginError
 from independent_media import Media
 from marker_auth import PREFIX as MARKER_PREFIX
 from independent_session import IndependentSession, TransportError, SERVER_FIELDS
+from command_errors import describe
 
 DEFAULT_OPUS = "[3,48000,1,2048,10,1,0,32000,1,0,1920,1]"
 
@@ -141,6 +142,7 @@ class IndependentClient:
         queries = {}
         block = None
         confirmations = {}
+        user_requests = {}
         known_accounts = set()
         actions = {
             "newaccount": "User account created", "delaccount": "User account removed",
@@ -163,6 +165,15 @@ class IndependentClient:
                         queries[result] = dict(token=token, command=command, rows=[], ok=False, page=kwargs)
                         continue
                     result = getattr(session, method)(*args, **kwargs)
+                    if method in ("join_channel", "join_channel_by_path", "leave_channel",
+                                  "change_nickname", "delete_file") and result:
+                        user_requests[result] = {
+                            "join_channel": "Channel join failed",
+                            "join_channel_by_path": "Channel join failed",
+                            "leave_channel": "Could not leave channel",
+                            "change_nickname": "Could not change nickname",
+                            "delete_file": "File deletion failed",
+                        }[method]
                     if method == "command" and args[0] in actions:
                         # Keep only displayable details, never the original command or password.
                         label = kwargs.get("username") or kwargs.get("name") or ""
@@ -188,6 +199,11 @@ class IndependentClient:
                         return
                     if method == "query":
                         self.events.put(("query_done", dict(token=token, ok=False)))
+                    if method in ("send_file", "recv_file"):
+                        self.events.put(("transfer_failed", dict(
+                            inbound=method == "recv_file",
+                            reason=str(exc) if isinstance(exc, TransportError) else "The selected file could not be transferred.")))
+                        continue
                     self.notice(str(exc) if isinstance(exc, TransportError) else "Command failed.")
             if active:
                 try:
@@ -239,7 +255,9 @@ class IndependentClient:
                 elif event in ("useraccount", "userbanned", "stats"):
                     query["rows"].append(data)
             if event in ("ok", "error", "end"):
-                action = confirmations.pop(data.get("command_id", int(data.get("id", -1))), None)
+                completed_id = data.get("command_id", int(data.get("id", -1)))
+                action = confirmations.pop(completed_id, None)
+                request_title = user_requests.pop(completed_id, None)
                 if action and event == "ok":
                     text, label, command = action
                     section = {"newaccount": "accounts", "delaccount": "accounts",
@@ -249,9 +267,16 @@ class IndependentClient:
                 accepted = True
             if event == "error":
                 if login is not None:
-                    self.events.put(("login_failed", {"number": data.get("number")}))
+                    self.events.put(("login_failed", {"number": data.get("number"),
+                                                     "server_message": data.get("message", "")}))
                     return
-                self.notice(f"Server rejected command. TeamTalk error {data.get('number', 'unknown')}.")
+                reason = describe(data.get("number"), data.get("message"))
+                if action or request_title or block in queries:
+                    self.events.put(("server_command_error", dict(
+                        title=request_title or "Server command failed", reason=reason,
+                        command_id=data.get("command_id"))))
+                else:
+                    self.notice(reason)
                 continue
             if event == "end" and login is not None and int(data.get("id", -1)) == login:
                 if not accepted:
@@ -462,7 +487,14 @@ class IndependentClient:
         elif name in ("transfer_progress", "transfer_failed", "transfer_cancelled", "file_complete"):
             self.window.server_page.chat_panel.update_transfer(name, data)
             if name == "transfer_failed":
-                self.notice("File transfer failed. " + data.get("reason", "Check the destination and server limits."))
+                title = ("Download failed" if data.get("inbound") is True else
+                         "Upload failed" if data.get("inbound") is False else "File transfer failed")
+                reason = data.get("reason") or "Check the destination and server limits and try again."
+                remote = data.get("remote_name")
+                if remote:
+                    reason = f"{remote}\n\n{reason}"
+                self.handle(dict(_name="server_command_error", title=title,
+                                 reason=reason, command_id=data.get("command_id")))
             elif name == "transfer_cancelled":
                 self.notice("File transfer cancelled.")
             if name != "file_complete":

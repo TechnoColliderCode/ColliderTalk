@@ -5,6 +5,8 @@ Pending independent Windows release.
 - Independent TeamTalk transport, including Opus, Speex and VP8.
 - Discord-inspired layout and Prismatoid screen reader notifications.
 - Classic Inno Setup with dynamic Windows theme and original sound schemes.
+- Windows Media Foundation for MP4 recording, camera integration, media streaming and bot audio, with compatibility decoding for additional media formats.
+- Accessible explanations of server command and file transfer errors, including channel disk quota limits.
 - Third-party license notices and source archives.
 
 ## Corresponding sources

@@ -9,6 +9,10 @@ import secrets
 import time
 from pathlib import Path
 from threading import Lock
+if __package__:
+    from .command_errors import describe
+else:
+    from command_errors import describe
 
 
 SERVER_FIELDS = {
@@ -275,7 +279,8 @@ class IndependentSession:
             except TransportError as exc:
                 self._transfer = None
                 event = "transfer_cancelled" if str(exc) == "transfer cancelled" else "transfer_failed"
-                return event, dict(command_id=command_id, reason=str(exc))
+                return event, dict(command_id=command_id, reason=str(exc),
+                                   inbound=not params["upload"], remote_name=params["remote"])
             if isinstance(size, dict):
                 now = time.monotonic()
                 if now >= self._next_progress:
@@ -329,24 +334,28 @@ class IndependentSession:
         elif event == "error" and self._block_id in self._pending:
             params = self._pending.pop(self._block_id)
             number = fields.get("number", "unknown")
-            reason = f"Server rejected registration (TeamTalk error {number})."
-            if number == "3009" and params["upload"]:
-                reason = ("The server could not open the upload (3009). After cancellation, wait "
-                          "for the server to release the file, then select Retry upload and choose the file again.")
+            server_message = fields.get("message") or fields.get("msg") or ""
+            reason = describe(number, server_message, upload=params["upload"])
             return "transfer_failed", dict(command_id=self._block_id, reason=reason,
-                                           retry_upload=params["upload"] and number == "3009")
+                                           number=number, inbound=not params["upload"],
+                                           remote_name=params["remote"],
+                                           retry_upload=params["upload"] and str(number) == "3009")
         elif event in ("ok", "error"):
-            return event, dict(command_id=self._block_id, number=fields.get("number", ""))
+            return event, dict(command_id=self._block_id, number=fields.get("number", ""),
+                               message=fields.get("message") or fields.get("msg") or "")
         elif event == "end":
             block, self._block_id = self._block_id, None
-            if self._pending.pop(block, None) is not None:
-                return "transfer_failed", dict(command_id=block, reason="Registration refused")
+            params = self._pending.pop(block, None)
+            if params is not None:
+                return "transfer_failed", dict(command_id=block, reason="The server did not accept the transfer registration.",
+                                               inbound=not params["upload"], remote_name=params["remote"])
         elif event == "fileaccepted" and self._block_id in self._pending:
             params = self._pending.pop(self._block_id)
             try:
                 self._request(op="transfer", id=int(fields["transferid"]), **params)
-            except TransportError:
-                return "transfer_failed", {"command_id": self._block_id}
+            except TransportError as exc:
+                return "transfer_failed", dict(command_id=self._block_id, reason=str(exc),
+                                               inbound=not params["upload"], remote_name=params["remote"])
             self._next_progress = 0
             self._transfer = self._block_id, params
         elif event == "addfile":

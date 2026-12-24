@@ -1890,7 +1890,12 @@ class Interop(unittest.TestCase):
         self.assertFalse(client._user_accounts)
         events.clear()
         client.delete_user_account("listener")
-        until(lambda: any(e["_name"] == "transport_notice" for e in events))
+        until(lambda: any(e["_name"] == "server_command_error" for e in events))
+        failures = [e for e in events if e["_name"] == "server_command_error"]
+        self.assertEqual(len(failures), 1)
+        self.assertIn("permission", failures[0]["reason"])
+        self.assertIn("2006", failures[0]["reason"])
+        self.assertFalse(any(e["_name"] == "transport_notice" for e in events))
         client.send_broadcast_message("Bulletin")
         msg = self.wait(admin, "text_message")
         self.assertEqual((msg["msg_type"], msg["message"]), (3, "Bulletin"))
@@ -1969,6 +1974,33 @@ class Interop(unittest.TestCase):
             self.assertNotEqual(client.send_file(src), cmd)
             with self.assertRaisesRegex(TransportError, "current transfer"):
                 client.send_file(src)
+
+    def test_upload_exceeds_real_local_channel_quota(self):
+        admin = self.enterContext(IndependentSession(DLL))
+        admin.connect("127.0.0.1", self.port, encrypted=False)
+        admin.do_login("Manager", "manager", self.password)
+        self.wait(admin, "end")
+        root = admin.channels()[0]["channel_id"]
+        admin.command("makechannel", name="Quota limit", parentid=root, type=1,
+                       diskquota=8, maxusers=5,
+                       audiocodec=[3,48000,1,2048,10,1,0,64000,1,0,1920,1])
+        room = int(self.wait(admin, "addchannel")["chanid"])
+        self.wait(admin, "end")
+        self.assertEqual(next(c for c in admin.channels() if c["channel_id"] == room)["disk_quota"], 8)
+        client = self.login("Uploader")
+        client.join_channel(room)
+        self.wait(client, "joined")
+        self.wait(client, "end")
+        path = self.temp / "over-quota.dat"
+        path.write_bytes(b"x" * 32)
+        command = client.send_file(path)
+        failure = self.wait(client, "transfer_failed")
+        self.assertEqual(failure["command_id"], command)
+        self.assertEqual(str(failure["number"]), "2008")
+        self.assertIn("disk quota", failure["reason"])
+        self.assertFalse(failure["retry_upload"])
+        self.wait(client, "end")
+        self.assertFalse(client.channel_files())
 
     def test_file_round_trip(self):
         client = self.login("Ada")
