@@ -2,7 +2,7 @@ ColliderTalk Independent
 
 This local evaluation build installs for your Windows account. It keeps its settings separate from the original ColliderTalk client. Public redistribution has not been cleared.
 
-Use Tab and Shift+Tab to move between controls, Space to change a checkbox, and Enter to continue. The standard installation includes keyboard navigation, NVDA speech and braille support, and notification sounds. You can add the original additional sound schemes on the next pages. Installation does not require an account.
+Use Tab and Shift+Tab to move between controls, Space to change a checkbox, and Enter to continue. Every installation includes keyboard navigation, NVDA speech and braille support, and all original notification sound schemes. On the next pages choose the destination, Start menu folder and any additional shortcuts. Installation does not require an account.
 
 Third-party software
 

@@ -1,5 +1,6 @@
-# Exercise the real [Files] rule with a disposable Inno wrapper. No existing
-# installation ID, shell integration, uninstaller, elevation or registry entry.
+# Exercise the real payload and shortcut tasks with a disposable Inno wrapper.
+# Shortcut targets are redirected to the test folder. No production shell integration,
+# installation ID, uninstaller, elevation or registry entry.
 param([string]$Iscc = 'ISCC.exe')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -45,14 +46,30 @@ $tones = Join-Path $root 'backend\sound_schemes'
 $iss = Get-Content -LiteralPath "$root\installer\ColliderTalk-Independent.iss" -Raw
 $rules = ($iss -split '\[Files\]')[1].Split('[')[0].Trim()
 $expected = @(
-    'Source: "..\dist\ColliderTalk-Independent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: client'
-    'Source: "..\backend\sound_schemes\*"; DestDir: "{app}\_internal\backend\sound_schemes"; Flags: ignoreversion recursesubdirs; Components: sounds'
+    'Source: "..\dist\ColliderTalk-Independent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs'
+    'Source: "..\backend\sound_schemes\*"; DestDir: "{app}\_internal\backend\sound_schemes"; Flags: ignoreversion recursesubdirs'
     'Source: "ffmpeg-prerequisite.ps1"; Flags: dontcopy'
 )
 if (($rules -replace "\r","") -cne ($expected -join "`n")) { throw 'Review changed Inno file rules.' }
 $rules = $rules.Replace('..\dist\ColliderTalk-Independent', $source).Replace('..\backend\sound_schemes', $tones).Replace('ffmpeg-prerequisite.ps1', (Join-Path $root 'installer\ffmpeg-prerequisite.ps1'))
-$components = ($iss -split '\[Types\]')[1].Split('[')[0]
-$choices = ($iss -split '\[Components\]')[1].Split('[')[0]
+if ($iss -match '(?m)^\[(Types|Components)\]') { throw 'Unexpected component-selection page.' }
+$tasks = ($iss -split '\[Tasks\]')[1].Split('[')[0].Trim()
+$shortcutRoot = "$work\shortcuts\{param:TESTCASE|default}"
+$icons = ($iss -split '\[Icons\]')[1].Split('[')[0].Trim()
+$icons = (($icons -split '\r?\n' | Where-Object { $_ -and $_ -notmatch '\{uninstallexe\}' }) -join "`n").Replace(
+    '{group}', "$shortcutRoot\StartMenu").Replace('{autodesktop}', "$shortcutRoot\Desktop").Replace(
+    '{userappdata}\Microsoft\Internet Explorer\Quick Launch', "$shortcutRoot\QuickLaunch").Replace(
+    '{#MyAppExeName}', 'ColliderTalk-Independent.exe')
+if ($tasks -notmatch '(?m)^Name: "desktopicon";.*Flags: unchecked' -or
+    $tasks -notmatch '(?m)^Name: "quicklaunchicon";.*Flags: unchecked') { throw 'Review shortcut task definitions.' }
+foreach ($setting in 'WizardStyle=classic dynamic','DisableWelcomePage=no','DisableDirPage=no',
+    'DisableProgramGroupPage=no','DisableReadyPage=no','DisableFinishedPage=no','AllowNoIcons=yes') {
+    if ($iss -notmatch ('(?m)^' + [regex]::Escape($setting) + '\r?$')) { throw "Missing wizard setting $setting" }
+}
+$finish = ($iss -split '\[Run\]')[1].Split('[')[0].Trim().Replace('{#MyAppExeName}', 'ColliderTalk-Independent.exe').Replace('{#MyAppName}', 'ColliderTalk-Independent')
+foreach ($line in $finish -split '\r?\n') {
+    if ($line -notmatch 'Flags:.*postinstall.*skipifsilent.*unchecked') { throw 'Review changed finish-page action.' }
+}
 $cleanup = ($iss -split '\[InstallDelete\]')[1].Split('[')[0]
 $code = ($iss -split '\[Code\]')[1]
 New-Item -ItemType Directory -Path $work | Out-Null
@@ -72,28 +89,35 @@ Compression=none
 OutputDir=$work
 OutputBaseFilename=Check
 WizardStyle=classic dynamic
-[Types]
-$components
-[Components]
-$choices
+DisableWelcomePage=no
+DisableDirPage=no
+DisableReadyPage=no
+DisableFinishedPage=no
+InfoBeforeFile=$root\installer\BeforeInstall.txt
+[Tasks]
+$tasks
 [Files]
 $rules
 [InstallDelete]
 $cleanup
+[Icons]
+$icons
+[Run]
+$finish
 [Code]
 $code
 "@ | Set-Content -LiteralPath "$work\check.iss" -Encoding utf8BOM
 & $Iscc /Q "$work\check.iss"
 if ($LASTEXITCODE) { throw 'Could not compile the isolated payload check.' }
-foreach ($type in 'client','full') {
-    $destination = Join-Path $target $type
+foreach ($scenario in 'default','shortcuts') {
+    $destination = Join-Path $target $scenario
     New-Item -ItemType Directory -Path "$destination\_internal\backend", "$destination\_internal\av.libs" -Force | Out-Null
     Set-Content -LiteralPath "$destination\_internal\backend\ffmpeg.exe" -Value 'obsolete test fixture'
     Set-Content -LiteralPath "$destination\_internal\av.libs\obsolete.dll" -Value 'obsolete test fixture'
-    $run = Start-Process -FilePath "$work\Check.exe" -WindowStyle Hidden -Wait -PassThru -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /TYPE=$type /DIR=`"$destination`""
+    $chosenTasks = if ($scenario -eq 'shortcuts') { '/TASKS=desktopicon,quicklaunchicon' } else { '' }
+    $run = Start-Process -FilePath "$work\Check.exe" -WindowStyle Hidden -Wait -PassThru -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /TESTCASE=$scenario $chosenTasks /DIR=`"$destination`""
     if ($run.ExitCode) { throw 'Payload installation failed.' }
-    $roots = @($source)
-    if ($type -eq 'full') { $roots += $tones }
+    $roots = @($source, $tones)
     $count = 0
     foreach ($folder in $roots) {
         $to = $destination
@@ -107,5 +131,23 @@ foreach ($type in 'client','full') {
         }
     }
     if ((Get-ChildItem -LiteralPath $destination -Recurse -File).Count -ne $count) { throw 'Unexpected extra files.' }
-    Write-Output "Verified $count installed files including notices for $type."
+    $links = Join-Path $work "shortcuts\$scenario"
+    $shell = New-Object -ComObject WScript.Shell
+    $client = Join-Path $destination 'ColliderTalk-Independent.exe'
+    foreach ($folder in 'StartMenu','Desktop','QuickLaunch') {
+        $link = Join-Path $links "$folder\ColliderTalk-Independent.lnk"
+        $expectedLink = $folder -eq 'StartMenu' -or $scenario -eq 'shortcuts'
+        if ((Test-Path -LiteralPath $link) -ne $expectedLink) { throw "Unexpected $folder shortcut for $scenario" }
+        if ($expectedLink) {
+            $shortcut = $shell.CreateShortcut($link)
+            if ($shortcut.TargetPath -ne $client -or $shortcut.WorkingDirectory -ne $destination) {
+                throw "Wrong shortcut target for $folder"
+            }
+        }
+    }
+    $notice = $shell.CreateShortcut((Join-Path $links 'StartMenu\Third-party notices.lnk'))
+    if ($notice.TargetPath -ne (Join-Path $destination '_internal\licenses\NOTICES.txt')) {
+        throw 'Wrong third-party notice shortcut.'
+    }
+    Write-Output "Verified $count installed files including every sound scheme and expected shortcuts for $scenario."
 }

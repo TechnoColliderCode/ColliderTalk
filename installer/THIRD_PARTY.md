@@ -28,7 +28,7 @@ See LGPL-2.1.txt and LGPL-3.0.txt for library terms. Compatible replacements can
 
 ## Sounds
 
-The standard recordings and optional original sound schemes come from Josepher's collection. Alex confirmed permission to use them for distribution. Imported schemes remain the user's own files.
+The standard recordings and all original sound schemes come from Josepher's collection. Alex confirmed permission to use them for distribution. Imported schemes remain the user's own files.
 
 ## Native libraries and accessibility
 

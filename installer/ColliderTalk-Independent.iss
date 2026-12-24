@@ -38,21 +38,13 @@ VersionInfoProductVersion={#MyAppVersion}
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
-[Types]
-Name: "full"; Description: "Client with additional notification sounds"
-Name: "client"; Description: "Client with standard sounds"
-Name: "custom"; Description: "Custom installation"; Flags: iscustom
-
-[Components]
-Name: "client"; Description: "ColliderTalk client, standard sounds and third-party notices"; Types: full client custom; Flags: fixed
-Name: "sounds"; Description: "Additional sound schemes"; Types: full
-
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\dist\ColliderTalk-Independent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: client
-Source: "..\backend\sound_schemes\*"; DestDir: "{app}\_internal\backend\sound_schemes"; Flags: ignoreversion recursesubdirs; Components: sounds
+Source: "..\dist\ColliderTalk-Independent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\backend\sound_schemes\*"; DestDir: "{app}\_internal\backend\sound_schemes"; Flags: ignoreversion recursesubdirs
 Source: "ffmpeg-prerequisite.ps1"; Flags: dontcopy
 
 [InstallDelete]
@@ -60,9 +52,10 @@ Type: files; Name: "{app}\_internal\backend\ffmpeg.exe"
 Type: files; Name: "{app}\_internal\av.libs\*.dll"
 
 [Icons]
-Name: "{group}\ColliderTalk-Independent"; Filename: "{app}\{#MyAppExeName}"
+Name: "{group}\ColliderTalk-Independent"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
 Name: "{group}\Uninstall ColliderTalk-Independent"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\ColliderTalk-Independent"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\ColliderTalk-Independent"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\ColliderTalk-Independent"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: quicklaunchicon
 
 Name: "{group}\Third-party notices"; Filename: "{app}\_internal\licenses\NOTICES.txt"
 
