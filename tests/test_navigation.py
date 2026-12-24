@@ -537,6 +537,89 @@ class ServerNavigation(unittest.TestCase):
                 break
         self.assertIs(self.app.focusWidget(), chat.tab_buttons["Chat"])
 
+    def test_channel_tree_accessible_items_survive_expand_and_collapse(self):
+        client = self.page.main_window.client
+        client.channels = lambda: [dict(channel_id=1, name="Lobby", parent_id=0),
+                                  dict(channel_id=2, name="Friends", parent_id=1),
+                                  dict(channel_id=3, name="Radio", parent_id=1),
+                                  dict(channel_id=4, name="Nested", parent_id=2)]
+        self.users[:] = [dict(channel_id=2, user_id=1, nickname="Ada"),
+                         dict(channel_id=4, user_id=2, nickname="Sam")]
+        client.server_users = lambda: self.users
+        previous = QAccessible.isActive()
+        QAccessible.setActive(True)
+        self.addCleanup(QAccessible.setActive, previous)
+        sidebar = self.page.channel_sidebar
+        sidebar.refresh()
+        tree = sidebar.tree
+        root = tree.topLevelItem(0)
+        friends, radio = root.child(0), root.child(1)
+        nested = friends.child(1)
+        tree.setFocus()
+        tree.setCurrentItem(friends)
+        self.app.processEvents()
+
+        def names():
+            interface = QAccessible.queryAccessibleInterface(tree)
+            visible = []
+            for i in range(interface.childCount()):
+                child = interface.child(i)
+                if child is not None and child.role() == QAccessible.Role.TreeItem:
+                    self.assertFalse(child.state().invisible, child.text(QAccessible.Text.Name))
+                    self.assertEqual(interface.indexOfChild(child), i)
+                    visible.append(child.text(QAccessible.Text.Name).split(",")[0])
+            return visible
+
+        def expected(*items):
+            return [item.data(0, Qt.ItemDataRole.AccessibleTextRole).split(",")[0] for item in items]
+
+        self.assertEqual(names(), expected(root, friends, radio))
+        # Cache the children first, as NVDA does when navigating the branch.
+        QTest.keyClick(tree, Qt.Key.Key_Right)
+        self.app.processEvents()
+        self.assertEqual(names(), expected(root, friends, friends.child(0), nested, radio))
+        QTest.keyClick(tree, Qt.Key.Key_Left)
+        self.app.processEvents()
+        self.assertEqual(names(), expected(root, friends, radio))
+        focused = QAccessible.queryAccessibleInterface(tree).focusChild()
+        self.assertTrue(focused.state().expandable)
+        self.assertFalse(focused.state().expanded)
+        del focused
+        QTest.keyClick(tree, Qt.Key.Key_Down)
+        self.assertIs(tree.currentItem(), radio)
+        QTest.keyClick(tree, Qt.Key.Key_Up)
+        self.assertIs(tree.currentItem(), friends)
+        for _ in range(3):
+            QTest.keyClick(tree, Qt.Key.Key_Right)
+            self.app.processEvents()
+            self.assertEqual(names(), expected(root, friends, friends.child(0), nested, radio))
+            QTest.keyClick(tree, Qt.Key.Key_Down)
+            self.assertIs(tree.currentItem(), friends.child(0))
+            QTest.keyClick(tree, Qt.Key.Key_Down)
+            self.assertIs(tree.currentItem(), nested)
+            QTest.keyClick(tree, Qt.Key.Key_Right)
+            self.app.processEvents()
+            self.assertEqual(names(), expected(root, friends, friends.child(0), nested, nested.child(0), radio))
+            QTest.keyClick(tree, Qt.Key.Key_Down)
+            self.assertIs(tree.currentItem(), nested.child(0))
+            # Mouse/programmatic collapse can hide the selected descendant.
+            tree.collapseItem(friends)
+            self.app.processEvents()
+            self.assertEqual(names(), expected(root, friends, radio))
+            self.assertIs(tree.currentItem(), friends)
+            self.assertEqual(QAccessible.queryAccessibleInterface(tree).focusChild().text(QAccessible.Text.Name),
+                             friends.data(0, Qt.ItemDataRole.AccessibleTextRole))
+            QTest.keyClick(tree, Qt.Key.Key_Down)
+            self.assertIs(tree.currentItem(), radio)
+            self.assertEqual(QAccessible.queryAccessibleInterface(tree).focusChild().text(QAccessible.Text.Name),
+                             radio.data(0, Qt.ItemDataRole.AccessibleTextRole))
+            QTest.keyClick(tree, Qt.Key.Key_Up)
+            self.assertIs(tree.currentItem(), friends)
+            tree.collapseItem(nested)
+            self.app.processEvents()
+            sidebar.refresh()
+            self.assertIs(tree.currentItem(), friends)
+
     def test_tiles_keep_focus_when_members_change(self):
         grid = self.page.voice_grid
         first, second = grid._tiles

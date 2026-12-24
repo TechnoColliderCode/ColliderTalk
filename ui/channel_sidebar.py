@@ -13,10 +13,10 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QFrame, QTreeWidget, QTreeWidgetItem,
     QHeaderView, QMenu, QMessageBox, QInputDialog, QLineEdit
 )
-from PySide6.QtCore import Qt, QPointF, QRectF
+from PySide6.QtCore import Qt, QPointF, QRectF, QTimer
 from PySide6.QtGui import (
     QColor, QPainter, QPolygonF, QContextMenuEvent, QIcon, QPixmap,
-    QPainterPath
+    QPainterPath, QAccessible, QAccessibleEvent, QAccessibleTableModelChangeEvent
 )
 
 from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, TEXT, TEXT_DIM, BORDER
@@ -95,6 +95,51 @@ def _avatar_icon(profile_path, name):
 
 class _ChannelTree(QTreeWidget):
     """QTreeWidget with custom triangle branch arrows."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._accessibility_reset_needed = False
+        self._accessibility_timer = QTimer(self)
+        self._accessibility_timer.setSingleShot(True)
+        self._accessibility_timer.timeout.connect(self._refresh_accessibility)
+        self.itemCollapsed.connect(self._on_collapsed)
+        self.itemExpanded.connect(self._queue_accessibility_refresh)
+
+    def _queue_accessibility_refresh(self, _item):
+        self._accessibility_timer.start(0)
+
+    def _on_collapsed(self, item):
+        # Qt 6.12's QAccessibleTree caches children by visible row. Collapse
+        # removes rows without resetting that cache, leaving stale child IDs.
+        self._accessibility_reset_needed = True
+        self._queue_accessibility_refresh(item)
+
+    def _refresh_accessibility(self):
+        reset = self._accessibility_reset_needed
+        self._accessibility_reset_needed = False
+        active = QAccessible.isActive()
+        if active and reset:
+            event = QAccessibleTableModelChangeEvent(
+                self, QAccessibleTableModelChangeEvent.ModelChangeType.ModelReset)
+            QAccessible.updateAccessibility(event)
+
+        current = self.currentItem()
+        visible = current
+        ancestor = current.parent() if current else None
+        while ancestor is not None:
+            if not ancestor.isExpanded():
+                visible = ancestor
+            ancestor = ancestor.parent()
+        if visible is not current:
+            self.setCurrentItem(visible)
+            self.scrollToItem(visible)
+        elif active and self.hasFocus() and current is not None:
+            # Expansion resets Qt's child IDs as well. Report the newly resolved
+            # focused row so assistive technology leaves the stale provider.
+            interface = QAccessible.queryAccessibleInterface(self)
+            focused = interface.focusChild() if interface else None
+            if focused and focused.isValid() and not focused.state().invisible:
+                QAccessible.updateAccessibility(QAccessibleEvent(focused, QAccessible.Event.Focus))
 
     def drawBranches(self, painter, rect, index):
         model = self.model()
@@ -222,7 +267,7 @@ class ChannelSidebar(QWidget):
         # Channel tree
         self.tree = _ChannelTree()
         self.tree.setHeaderHidden(True)
-        self.tree.setAnimated(True)
+        self.tree.setAnimated(False)
         self.tree.setIndentation(20)
         self.tree.setRootIsDecorated(True)
         self.tree.setExpandsOnDoubleClick(True)
