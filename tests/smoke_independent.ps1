@@ -26,14 +26,14 @@ if not {'prism', 'prism.core', 'independent_client', 'bearware_store', 'ui.bearw
 licenses = exe.parent / '_internal/licenses'
 notice = (licenses / 'NOTICES.txt').read_text(encoding='utf-8')
 for required in ['PySide6_Essentials ', 'PySide6_Addons ', 'shiboken6 ', 'av ', 'numpy ',
-                 'backend/ffmpeg.exe', 'Local FFmpeg recorder SHA-256', 'ColliderTalk-Independent-Sources.zip',
+                 'Separate FFmpeg installation required', 'ColliderTalk-Independent-Sources.zip',
                  'qt5-6.12.1-ci.tar.gz', 'libvpx-1.17.0.tar.gz',
                  'Qt6Core.dll', 'qwindows.dll', 'windowsmediaplugin.dll', 'FFmpeg runtime reports',
                  'backend/collider_windows_media.exe',
                  'prismatoid 0.18.4 ', 'prism/_native/prism.dll', 'prism/_native/_prism_cffi.pyd', 'opusic-sys ', 'speex-sys ', 'speexdsp-resampler ']:
     if required not in notice:
         sys.exit('Missing inventory entry: ' + required)
-for name in ['upstream/FFmpeg-n9.0.2.tar.gz.txt', 'upstream/llvm-3.6.2.src.tar.xz.txt',
+for name in ['upstream/llvm-3.6.2.src.tar.xz.txt',
              'upstream/mesa-11.2.2.tar.xz.txt', 'upstream/qtbase-everywhere-src-6.12.1.tar.xz.txt',
              'LGPL-3.0.txt', 'GPL-3.0.txt', 'LGPL-2.1.txt', 'MPL-2.0.txt', 'cargo/Opus.txt',
              'prismatoid/NOTICE', 'prismatoid/LICENSE', 'prismatoid/LICENSES/nvdaController/lgpl-2.1.txt',
@@ -44,7 +44,7 @@ count = 0
 for path in exe.parent.rglob('*'):
     if path.suffix.lower() not in ('.dll', '.exe', '.pyd'):
         continue
-    if 'virtualkeyboard' in path.name.lower() or path.relative_to(exe.parent).as_posix() not in notice:
+    if path.name.lower().startswith('ffmpeg') or 'virtualkeyboard' in path.name.lower() or path.relative_to(exe.parent).as_posix() not in notice:
         sys.exit('Unexpected or unlisted component: ' + path.name)
     with pefile.PE(str(path), fast_load=True) as pe:
         pe.parse_data_directories(directories=[1, 13])

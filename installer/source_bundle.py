@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 CACHE = ROOT / "build/source-cache"
 LOCK = json.loads((HERE / "source-lock.json").read_text())
-CODECS = ("x264-", "FFmpeg-", "libvpx-", "dav1d-", "zlib-")
+CODECS = ("FFmpeg-", "libvpx-", "zlib-")
 NAME = "ColliderTalk-Independent-Sources.zip"
 
 
@@ -57,7 +57,7 @@ def bundle():
             for name in LOCK:
                 z.write(check(name), "build/source-cache/" + name)
             for name in ("source-lock.json", "source_bundle.py", "build_codecs.sh", "build_av.py",
-                         "verify_media.py", "requirements-independent.txt", "THIRD_PARTY.md",
+                         "verify_media.py", "ffmpeg-prerequisite.ps1", "requirements-independent.txt", "THIRD_PARTY.md",
                          "DISTRIBUTION.md", "SOURCE_DOWNLOADS.md"):
                 z.write(HERE / name, "installer/" + name)
             for name in ("prepare_independent.ps1", "native/audio_processing/CMakeLists.txt",

@@ -97,10 +97,8 @@ def verify(base, fetch=False):
                 actual.remove(name)
             report.append(f"{filename} | SHA-256 {digest} | {len(names)} matching native files")
     if AV_WHEEL in WHEELS:
-        recorder = ROOT / "build/recorder/FFmpeg-n9.0.2/ffmpeg.exe"
-        if (base / "backend/ffmpeg.exe").read_bytes() != recorder.read_bytes():
-            raise ValueError("Wrong standalone FFmpeg recorder")
-        report.append("Local FFmpeg recorder SHA-256 " + hashlib.sha256(recorder.read_bytes()).hexdigest())
+        if any(base.rglob("ffmpeg*.exe")):
+            raise ValueError("Unexpected bundled FFmpeg executable")
         reader = ROOT / "build/windows_media/Release/collider_windows_media.exe"
         if (base / "backend/collider_windows_media.exe").read_bytes() != reader.read_bytes():
             raise ValueError("Wrong Windows Media Foundation reader")

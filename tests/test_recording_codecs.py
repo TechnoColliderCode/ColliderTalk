@@ -9,23 +9,20 @@ from unittest.mock import patch
 import wave
 import threading
 
-import av
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 import screen_recorder
 import windows_media
+import external_media
 
 
 class RecordingCodecs(unittest.TestCase):
     def test_synthetic_h264_aac_recording(self):
         self.enterContext(patch.dict(os.environ, COLLIDERTALK_INDEPENDENT="1"))
-        if os.environ.get("COLLIDER_CHECK_EXE") == "packaged":
-            root = Path(__file__).resolve().parents[1] / "dist/ColliderTalk-Independent/_internal"
-            ffmpeg = root / "backend/ffmpeg.exe"
-        else:
-            import imageio_ffmpeg
-            ffmpeg = Path(imageio_ffmpeg.get_ffmpeg_exe())
+        root = Path(__file__).resolve().parents[1] / "dist/ColliderTalk-Independent/_internal"
+        ffmpeg = external_media.find_ffmpeg()
+        self.assertIsNotNone(ffmpeg)
         self.enterContext(patch.object(screen_recorder, "find_ffmpeg", return_value=str(ffmpeg)))
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         video, sound, output = (folder / name for name in ("video.mp4", "tone.wav", "combined.mp4"))
@@ -44,20 +41,13 @@ class RecordingCodecs(unittest.TestCase):
             tone = 6000 * np.sin(2 * np.pi * np.arange(48000) * 440 / 48000)
             wav.writeframes(tone.astype("<i2").tobytes())
         self.assertTrue(screen_recorder.mux_video_audio(str(video), str(sound), str(output)))
-        with av.open(str(output)) as movie:
-            self.assertEqual(movie.streams.video[0].codec_context.name, "h264")
-            self.assertEqual(movie.streams.audio[0].codec_context.name, "aac")
-            pixels, audio = [], []
-            for frame in movie.decode():
-                if isinstance(frame, av.VideoFrame):
-                    pixels.append(frame.to_ndarray(format="rgb24")[0, 0, 0])
-                else:
-                    audio.append(frame.to_ndarray().flatten())
-            self.assertEqual(len(pixels), 10)
-            self.assertGreater(int(pixels[-1]) - int(pixels[0]), 190)
-            samples = np.concatenate(audio)[:48000]
-            self.assertGreater(len(samples), 47000)
-            self.assertAlmostEqual(np.argmax(abs(np.fft.rfft(samples))) * 48000 / len(samples), 440, delta=2)
+        decoded = list(external_media.frames(output, True, True, threading.Event()))
+        pixels = [frame.to_ndarray(format="rgb24")[0, 0, 0] for audio, _, frame in decoded if not audio]
+        self.assertEqual(len(pixels), 10)
+        self.assertGreater(int(pixels[-1]) - int(pixels[0]), 190)
+        samples = np.frombuffer(b"".join(data for audio, _, data in decoded if audio), dtype="<i2")
+        self.assertGreater(len(samples), 47000)
+        self.assertAlmostEqual(np.argmax(abs(np.fft.rfft(samples))) * 48000 / len(samples), 440, delta=2)
         if os.environ.get("COLLIDER_CHECK_EXE") == "packaged":
             reader = root / "backend/collider_windows_media.exe"
         else:

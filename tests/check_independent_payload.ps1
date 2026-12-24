@@ -23,7 +23,7 @@ import hashlib, json, pathlib, sys, zipfile
 root = pathlib.Path(sys.argv[1])
 with zipfile.ZipFile(root / "dist_installer/ColliderTalk-Independent-Sources.zip") as archive:
     for filename in ("installer/source-lock.json", "installer/build_codecs.sh", "installer/build_av.py",
-                     "prepare_independent.ps1", "installer/source_bundle.py"):
+                     "prepare_independent.ps1", "installer/source_bundle.py", "installer/ffmpeg-prerequisite.ps1"):
         if archive.read(filename) != (root / filename).read_bytes():
             sys.exit("Mismatched build input " + filename)
     base = root / "dist/ColliderTalk-Independent/_internal"
@@ -47,11 +47,14 @@ $rules = ($iss -split '\[Files\]')[1].Split('[')[0].Trim()
 $expected = @(
     'Source: "..\dist\ColliderTalk-Independent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: client'
     'Source: "..\backend\sound_schemes\*"; DestDir: "{app}\_internal\backend\sound_schemes"; Flags: ignoreversion recursesubdirs; Components: sounds'
+    'Source: "ffmpeg-prerequisite.ps1"; Flags: dontcopy'
 )
 if (($rules -replace "\r","") -cne ($expected -join "`n")) { throw 'Review changed Inno file rules.' }
-$rules = $rules.Replace('..\dist\ColliderTalk-Independent', $source).Replace('..\backend\sound_schemes', $tones)
+$rules = $rules.Replace('..\dist\ColliderTalk-Independent', $source).Replace('..\backend\sound_schemes', $tones).Replace('ffmpeg-prerequisite.ps1', (Join-Path $root 'installer\ffmpeg-prerequisite.ps1'))
 $components = ($iss -split '\[Types\]')[1].Split('[')[0]
 $choices = ($iss -split '\[Components\]')[1].Split('[')[0]
+$cleanup = ($iss -split '\[InstallDelete\]')[1].Split('[')[0]
+$code = ($iss -split '\[Code\]')[1]
 New-Item -ItemType Directory -Path $work | Out-Null
 @"
 [Setup]
@@ -75,11 +78,18 @@ $components
 $choices
 [Files]
 $rules
+[InstallDelete]
+$cleanup
+[Code]
+$code
 "@ | Set-Content -LiteralPath "$work\check.iss" -Encoding utf8BOM
 & $Iscc /Q "$work\check.iss"
 if ($LASTEXITCODE) { throw 'Could not compile the isolated payload check.' }
 foreach ($type in 'client','full') {
     $destination = Join-Path $target $type
+    New-Item -ItemType Directory -Path "$destination\_internal\backend", "$destination\_internal\av.libs" -Force | Out-Null
+    Set-Content -LiteralPath "$destination\_internal\backend\ffmpeg.exe" -Value 'obsolete test fixture'
+    Set-Content -LiteralPath "$destination\_internal\av.libs\obsolete.dll" -Value 'obsolete test fixture'
     $run = Start-Process -FilePath "$work\Check.exe" -WindowStyle Hidden -Wait -PassThru -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /TYPE=$type /DIR=`"$destination`""
     if ($run.ExitCode) { throw 'Payload installation failed.' }
     $roots = @($source)

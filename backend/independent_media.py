@@ -32,24 +32,8 @@ def decoded_frames(path, audio, video, token):
         except (OSError, ValueError):
             if delivered or token.is_set():
                 raise
-    with open(path, "rb") as source, av.open(source, options={
-            "protocol_whitelist": "pipe", "format_whitelist": "wav,mp3,ogg,flac,asf,mov,matroska,avi"}) as container:
-        tracks = []
-        if audio and container.streams.audio:
-            tracks.append(container.streams.audio[0])
-        if video and container.streams.video:
-            tracks.append(container.streams.video[0])
-        if not tracks:
-            raise ValueError("No permitted streams")
-        resample = av.AudioResampler(format="s16", layout="mono", rate=48000)
-        for frame in container.decode(*tracks):
-            if token.is_set():
-                return
-            if isinstance(frame, av.AudioFrame):
-                for block in resample.resample(frame):
-                    yield True, block.time, block.to_ndarray().tobytes()
-            else:
-                yield False, frame.time, frame
+    from external_media import frames
+    yield from frames(path, audio, video, token)
 
 
 class Media:

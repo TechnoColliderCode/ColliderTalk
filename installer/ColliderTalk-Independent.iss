@@ -53,6 +53,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "..\dist\ColliderTalk-Independent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: client
 Source: "..\backend\sound_schemes\*"; DestDir: "{app}\_internal\backend\sound_schemes"; Flags: ignoreversion recursesubdirs; Components: sounds
+Source: "ffmpeg-prerequisite.ps1"; Flags: dontcopy
+
+[InstallDelete]
+Type: files; Name: "{app}\_internal\backend\ffmpeg.exe"
+Type: files; Name: "{app}\_internal\av.libs\*.dll"
 
 [Icons]
 Name: "{group}\ColliderTalk-Independent"; Filename: "{app}\{#MyAppExeName}"
@@ -64,3 +69,65 @@ Name: "{group}\Third-party notices"; Filename: "{app}\_internal\licenses\NOTICES
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent unchecked
 Filename: "{app}\_internal\licenses\NOTICES.txt"; Description: "Read third-party notices and source information"; Flags: shellexec postinstall skipifsilent unchecked
+
+[Code]
+const
+  FFmpegURL = 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.zip';
+  FFmpegArchive = 'ffmpeg-9.1-full_build.zip';
+  FFmpegHash = 'f9a83be8f97b8989a223a15e4af234accd0842bacf7c126af5a3aae759785e48';
+
+var
+  FFmpegPage: TDownloadWizardPage;
+
+procedure InitializeWizard;
+begin
+  FFmpegPage := CreateDownloadPage('Download separate FFmpeg',
+    'FFmpeg is required for advanced media compatibility, recording and media bot processing.', nil);
+  FFmpegPage.ShowBaseNameInsteadOfUrl := True;
+end;
+
+function RunFFmpegHelper(const Mode: String; var ExitCode: Integer): Boolean;
+var
+  Params: String;
+begin
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+    ExpandConstant('{tmp}\ffmpeg-prerequisite.ps1') + '" -Mode ' + Mode;
+  if Mode = 'Install' then
+    Params := Params + ' -Archive "' + ExpandConstant('{tmp}\') + FFmpegArchive + '"';
+  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    Params, ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ExitCode);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ExitCode: Integer;
+begin
+  Result := '';
+  try
+    ExtractTemporaryFile('ffmpeg-prerequisite.ps1');
+    if not RunFFmpegHelper('Detect', ExitCode) then
+      RaiseException('Could not check for a separate FFmpeg installation.');
+    if ExitCode = 0 then
+      Exit;
+    if ExitCode <> 2 then
+      RaiseException('FFmpeg detection failed. Check your Windows configuration.');
+    if WizardSilent then
+      DownloadTemporaryFile(FFmpegURL, FFmpegArchive, FFmpegHash, nil)
+    else begin
+      FFmpegPage.Clear;
+      FFmpegPage.Add(FFmpegURL, FFmpegArchive, FFmpegHash);
+      FFmpegPage.Show;
+      try
+        FFmpegPage.Download;
+      finally
+        FFmpegPage.Hide;
+      end;
+    end;
+    if not RunFFmpegHelper('Install', ExitCode) then
+      RaiseException('Could not launch the separate FFmpeg installer.');
+    if ExitCode <> 0 then
+      RaiseException('Could not install FFmpeg. Install a compatible FFmpeg build separately and retry Setup.');
+  except
+    Result := GetExceptionMessage;
+  end;
+end;

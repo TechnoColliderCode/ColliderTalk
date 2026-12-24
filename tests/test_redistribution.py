@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 import sounds
 import windows_media
+import external_media
 from independent_frames import vp8_keyframe
 from independent_media import decoded_frames
 from media_bot.player import AudioPlayer
@@ -61,15 +62,14 @@ class RedistributionTests(unittest.TestCase):
                 subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-nostdin", "-f",
                                 "lavfi", "-i", "sine=frequency=440:duration=0.2", "-c:a", codec, path],
                                check=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
-                with path.open("rb") as src, av.open(src, options={"protocol_whitelist": "pipe",
-                        "format_whitelist": "wav,mp3,ogg,flac,asf,mov,matroska,avi"}) as media:
-                    self.assertGreater(sum(frame.samples for frame in media.decode(audio=0)), 2000)
                 decoded = list(decoded_frames(path, True, False, threading.Event()))
                 self.assertGreater(sum(len(data) // 2 for audio, _, data in decoded if audio), 2000)
+                fallback = list(external_media.frames(path, True, False, threading.Event()))
+                self.assertGreater(sum(len(data) // 2 for audio, _, data in fallback if audio), 2000)
 
     def test_video_media_compatibility(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for codec, pixel_format in (("libx265", "yuv420p"), ("libx264", "yuv420p10le"),
+        for codec, pixel_format in (("libx265", "yuv420p"), ("libx265", "yuv420p10le"), ("libx264", "yuv420p10le"),
                                     ("libx264", "yuv444p")):
             with self.subTest(codec=codec, pixel_format=pixel_format):
                 path = folder / f"{codec}-{pixel_format}.mp4"
@@ -82,15 +82,19 @@ class RedistributionTests(unittest.TestCase):
                             if not audio]
                 self.assertEqual(len(pictures), 3)
                 self.assertGreater(pictures[0].to_ndarray(format="rgb24")[0, 0, 0], 220)
+                fallback = [frame for audio, _, frame in external_media.frames(path, False, True, threading.Event()) if not audio]
+                self.assertEqual(len(fallback), 3)
+                self.assertGreater(fallback[0].to_ndarray(format="rgb24")[0, 0, 0], 220)
 
     @unittest.skipUnless(os.environ.get("COLLIDER_CHECK_EXE") == "packaged", "Frozen recorder only")
     def test_packaged_bot_formats_and_speed(self):
-        binary = ROOT / "dist/ColliderTalk-Independent/_internal/backend/ffmpeg.exe"
+        binary = external_media.find_ffmpeg()
+        self.assertIsNotNone(binary)
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         player = AudioPlayer(pcm_sink=object())
         self.enterContext(patch("media_bot.player.find_ffmpeg", return_value=str(binary)))
         self.enterContext(patch.object(windows_media, "executable",
-                          return_value=binary.with_name("collider_windows_media.exe")))
+                          return_value=ROOT / "dist/ColliderTalk-Independent/_internal/backend/collider_windows_media.exe"))
         for ext, codec in (("wav", "pcm_s16le"), ("mp3", "libmp3lame"), ("ogg", "libvorbis"),
                            ("flac", "flac"), ("aac", "aac"), ("m4a", "aac"), ("opus", "libopus")):
             with self.subTest(ext=ext):
@@ -123,7 +127,8 @@ class RedistributionTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("COLLIDER_CHECK_EXE") == "packaged", "Frozen recorder only")
     def test_packaged_vp8_program(self):
-        binary = ROOT / "dist/ColliderTalk-Independent/_internal/backend/ffmpeg.exe"
+        binary = external_media.find_ffmpeg()
+        self.assertIsNotNone(binary)
         frame = subprocess.check_output([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-nostdin",
             "-f", "lavfi", "-i", "color=blue:size=64x32", "-frames:v", "1", "-c:v", "libvpx",
             "-f", "ivf", "pipe:1"], timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)

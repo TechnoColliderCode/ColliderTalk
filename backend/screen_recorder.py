@@ -1,6 +1,6 @@
 """Screen video recording helpers for ColliderTalk.
 
-Uses a bundled ffmpeg executable to capture one window with GDI and mux
+Uses an ffmpeg executable to capture one window with GDI and mux
 the TeamTalk channel audio into an MP4 file.
 """
 
@@ -33,14 +33,15 @@ def recording_audio_encoder():
 
 def find_ffmpeg():
     """Return the path to a usable ffmpeg executable, or None."""
+    if os.name == "nt" and os.environ.get("COLLIDERTALK_INDEPENDENT") == "1":
+        from external_media import find_ffmpeg as find_external
+        return find_external()
     candidates = []
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
         candidates.append(os.path.join(meipass, "backend", "ffmpeg.exe"))
         candidates.extend(glob.glob(os.path.join(meipass, "backend", "ffmpeg*.exe")))
     here = os.path.dirname(os.path.abspath(__file__))
-    if os.environ.get("COLLIDERTALK_INDEPENDENT") == "1" and not meipass:
-        candidates.append(os.path.join(here, "..", "build", "recorder", "FFmpeg-n9.0.2", "ffmpeg.exe"))
     candidates.append(os.path.join(here, "ffmpeg.exe"))
     candidates.extend(glob.glob(os.path.join(here, "ffmpeg*.exe")))
     try:

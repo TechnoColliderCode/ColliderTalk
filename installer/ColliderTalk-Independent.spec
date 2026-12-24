@@ -7,7 +7,6 @@ backend = root / "backend"
 native = root / "native/collider_transport"
 name = "ColliderTalk-Independent"
 data = [(str(backend / "sounds"), "backend/sounds"),
-        (str(root / "build/recorder/FFmpeg-n9.0.2/ffmpeg.exe"), "backend"),
         (str(root / "build/windows_media/Release/collider_windows_media.exe"), "backend"),
         (str(native / "licenses"), "licenses")]
 binaries = [(str(native / "target/release/collider_transport.dll"), "."),

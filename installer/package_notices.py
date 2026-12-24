@@ -116,28 +116,18 @@ def crates(lines):
 
 def multimedia(lines):
     lines.extend(["", "FFmpeg runtime reports"])
-    exe = BIN / "backend/ffmpeg.exe"
-    if (BIN / "imageio_ffmpeg").exists():
-        raise ValueError("Unexpected third-party media in independent build")
-    for flag, required in {
-        "-muxers": {"s16le", "mp4", "rawvideo"},
-        "-demuxers": {"wav", "flac", "mp3", "aac", "ogg", "mov", "ivf", "gdigrab"},
-        "-filters": {"atempo", "aresample", "scale"},
-        "-encoders": {"h264_mf", "aac_mf", "pcm_s16le", "rawvideo"},
-        "-decoders": {"pcm_s16le", "mp3float", "vorbis", "opus", "flac", "aac", "vp8", "bmp"},
-    }.items():
-        table = subprocess.check_output([exe, "-hide_banner", flag], stderr=subprocess.STDOUT).decode()
-        names = set()
-        for row in table.splitlines():
-            fields = row.split()
-            if len(fields) >= 2:
-                # FFmpeg 9 lists device demuxers with an extra "d" flag.
-                index = 2 if fields[1] == "d" and len(fields) > 2 else 1
-                names.update(fields[index].split(","))
-        if required - names:
-            raise ValueError(f"Missing recorder or bot support {flag} {sorted(required - names)}")
-    for option in ("-version", "-L"):
-        lines.append(subprocess.check_output([exe, option], stderr=subprocess.STDOUT).decode(errors="replace"))
+    if (BIN / "imageio_ffmpeg").exists() or any(BIN.rglob("ffmpeg*.exe")):
+        raise ValueError("Unexpected bundled FFmpeg executable")
+    import av
+    for name in ("h264", "hevc", "aac", "av1", "vp9"):
+        try:
+            av.Codec(name, "r")
+        except av.codec.codec.UnknownCodecError:
+            continue
+        raise ValueError("Unexpected packaged decoder " + name)
+    for name in ("vp8", "ffv1", "pcm_s16le"):
+        av.Codec(name, "r")
+    lines.append("Separate FFmpeg installation required for advanced local media, recording and bot processing.")
     for folder in ("av.libs", "PySide6"):
         base = BIN / folder
         lines.append(folder)
