@@ -2,6 +2,7 @@
 import argparse
 from collections import deque
 import json
+import os
 from pathlib import Path
 import signal
 import shutil
@@ -21,14 +22,27 @@ class Unavailable(RuntimeError):
     pass
 
 
-def terminate(process):
+def terminate(process, *, group=False):
     if process.poll() is None:
-        process.terminate()
+        if group:
+            os.killpg(process.pid, signal.SIGTERM)
+        else:
+            process.terminate()
         try:
             process.wait(timeout=4)
         except subprocess.TimeoutExpired:
-            process.kill()
+            if group:
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
             process.wait()
+    if group:
+        # The proxy owns a private process session. A helper waiting on an OS
+        # permission prompt must not retain its pipe after the proxy exits.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 def proxy(pids, inventory=False):
@@ -76,7 +90,8 @@ def main():
             raise Unavailable("Both synthetic playback processes could not be enumerated by Core Audio.")
         assert set(inventory["allowed"]) == {players[0].pid}, inventory
         print("Core Audio process inventory includes the player and excludes the synthetic speech service.")
-        pipe = subprocess.Popen([sys.executable, __file__, "--proxy", *(str(p.pid) for p in players)], stdout=subprocess.PIPE)
+        pipe = subprocess.Popen([sys.executable, __file__, "--proxy", *(str(p.pid) for p in players)],
+                                stdout=subprocess.PIPE, start_new_session=True)
         def read():
             while True:
                 pcm = pipe.stdout.read(3840)
@@ -107,7 +122,7 @@ def main():
         print(f"SKIPPED actual macOS PCM isolation: {error}")
     finally:
         if pipe is not None:
-            terminate(pipe)
+            terminate(pipe, group=True)
             pipe.stdout.close()
         for process in players:
             terminate(process)
