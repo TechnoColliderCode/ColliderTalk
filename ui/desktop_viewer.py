@@ -78,7 +78,7 @@ class PointerPermission(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Allow pointing for 60 seconds")
         form = QFormLayout(self)
-        details = ("One participant can mark your preview. No clicks or typing. "
+        details = ("One participant can mark your preview for 60 seconds. No clicks or typing. "
                    "Press Ctrl+Shift+F12 in ColliderTalk to revoke pointing.")
         label = QLabel(details)
         label.setWordWrap(True)

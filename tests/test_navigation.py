@@ -47,7 +47,8 @@ class ServerNavigation(unittest.TestCase):
         self.assertFalse(dialog.allow.isEnabled())
         combo = QAccessible.queryAccessibleInterface(dialog.people)
         self.assertEqual(combo.role(), QAccessible.Role.ComboBox)
-        self.assertIn("60 seconds", combo.text(QAccessible.Text.Name))
+        self.assertIn("60 seconds", dialog.people.accessibleName())
+        self.assertIn("60 seconds", combo.text(QAccessible.Text.Description))
         self.assertIn("Ctrl+Shift+F12", combo.text(QAccessible.Text.Description))
         QTest.keyClick(dialog.people, Qt.Key.Key_Down)
         self.assertEqual(dialog.people.currentData(), 1)
@@ -467,7 +468,7 @@ class ServerNavigation(unittest.TestCase):
     def test_synthetic_video_and_desktop_keep_chat_focus(self):
         import subprocess
         import zlib
-        import imageio_ffmpeg
+        from external_media import find_ffmpeg
         from backend.independent_frames import DesktopSurface, vp8_keyframe
         self.users[0]["is_camera_on"] = True
         self.page.voice_grid.refresh()
@@ -477,7 +478,9 @@ class ServerNavigation(unittest.TestCase):
         red = bytes([0, 0, 255, 255])
         blue = bytes([255, 0, 0, 255])
         pixels = red * 1024 + blue * 1024
-        video = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "rawvideo",
+        ffmpeg = find_ffmpeg()
+        self.assertIsNotNone(ffmpeg)
+        video = subprocess.run([ffmpeg, "-v", "error", "-f", "rawvideo",
             "-pix_fmt", "bgra", "-s", "64x32", "-i", "pipe:0", "-frames:v", "1",
             "-c:v", "libvpx", "-pix_fmt", "yuv420p", "-f", "ivf", "pipe:1"],
             input=pixels, capture_output=True, timeout=5, check=True,
