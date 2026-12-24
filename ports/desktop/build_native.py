@@ -25,7 +25,10 @@ def main():
         folder = ROOT / "build/macos_audio"
         folder.mkdir(parents=True, exist_ok=True)
         run("swiftc", "-O", "-parse-as-library", "-target", f"{platform.machine()}-apple-macos14.0",
-            "native/macos_audio/main.swift", "-o", str(folder / "collider_macos_audio"))
+            "native/macos_audio/main.swift", "native/macos_audio/process_tap.swift",
+            "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist",
+            "-Xlinker", "native/macos_audio/Info.plist", "-o", str(folder / "collider_macos_audio"))
+        run(str(folder / "collider_macos_audio"), "self-test")
     transport = ctypes.CDLL(str(native_library_path("collider_transport", ROOT)))
     transport.ct_abi_version.restype = ctypes.c_uint32
     if transport.ct_abi_version() != 1:

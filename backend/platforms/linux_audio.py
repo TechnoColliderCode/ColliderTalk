@@ -5,21 +5,36 @@ import shutil
 import subprocess
 
 from .pcm_capture import ProcessAudioCapture
+from .linux_reader_audio import playback_identity
 
 
 def available():
     return bool(shutil.which("pactl") and shutil.which("parec"))
 
 
-def application_available():
+def _server_info():
     if not available():
-        return False
+        return {}
     try:
         info = json.loads(subprocess.check_output(["pactl", "--format=json", "info"],
                                                   stderr=subprocess.DEVNULL, timeout=1))
-        return str(info.get("server_name", "")).casefold() == "pulseaudio"
+        return info if isinstance(info, dict) else {}
     except (OSError, ValueError, subprocess.SubprocessError):
-        return False
+        return {}
+
+
+def application_available():
+    name = str(_server_info().get("server_name", "")).casefold()
+    return name == "pulseaudio" or name.startswith("pulseaudio (on pipewire ")
+
+
+def exclusion_available():
+    info = _server_info()
+    name = str(info.get("server_name", "")).casefold()
+    local = info.get("is_local")
+    return (name == "pulseaudio" or name.startswith("pulseaudio (on pipewire ")) and (
+        local is True or str(local).casefold() == "yes" or
+        str(info.get("server_string", "")).startswith(("/", "unix:")))
 
 
 def _list(kind):
@@ -60,11 +75,37 @@ def _monitor(sink, sources):
     raise RuntimeError("No verified playback monitor is available for the selected output.")
 
 
+def _stream_command(stream, sinks, sources):
+    sink = next((item for item in sinks if str(item.get("index")) == str(stream.get("sink"))), None)
+    if sink is None or stream.get("index") is None:
+        raise RuntimeError("The selected application playback stream disappeared.")
+    base = ["parec", "--raw", "--format=s16le", "--rate=48000", "--channels=2", "--latency-msec=40"]
+    return base + [f"--device={_monitor(sink, sources)}", f"--monitor-stream={int(stream['index'])}"]
+
+
+def protected_commands():
+    """Only attach to attributable, non-reader streams on a local sound server."""
+    if not exclusion_available():
+        raise RuntimeError("Screen-reader exclusion requires a supported local audio server.")
+    sinks, sources = _list("sinks"), _list("sources")
+    commands = {}
+    for stream in _list("sink-inputs"):
+        identity = playback_identity(stream)
+        if identity is None:
+            continue
+        command = _stream_command(stream, sinks, sources)
+        key = identity, int(stream["index"]), str(stream.get("client")), tuple(command)
+        commands[key] = command
+    if len(commands) > 32:
+        raise RuntimeError("Too many playback streams to isolate safely.")
+    return commands
+
+
 def capture_commands(mode, target_pid, exclude_screen_reader):
     if not available():
         raise RuntimeError("Install the PulseAudio playback monitoring tools.")
     if mode == "desktop" and exclude_screen_reader:
-        raise RuntimeError("This audio service cannot reliably exclude the screen reader. Choose an application.")
+        return list(protected_commands().values())
     sinks = _list("sinks")
     sources = _list("sources")
     base = ["parec", "--raw", "--format=s16le", "--rate=48000", "--channels=2", "--latency-msec=40"]
@@ -83,10 +124,7 @@ def capture_commands(mode, target_pid, exclude_screen_reader):
     for stream in _list("sink-inputs"):
         if str(stream.get("properties", {}).get("application.process.id")) != str(target_pid):
             continue
-        sink = next((item for item in sinks if str(item.get("index")) == str(stream.get("sink"))), None)
-        if sink is None or stream.get("index") is None:
-            raise RuntimeError("The selected application playback stream disappeared.")
-        commands.append(base + [f"--device={_monitor(sink, sources)}", f"--monitor-stream={int(stream['index'])}"])
+        commands.append(_stream_command(stream, sinks, sources))
     if not commands or len(commands) > 16:
         raise RuntimeError("No supported playback streams remain for the selected application.")
     return commands
@@ -94,4 +132,7 @@ def capture_commands(mode, target_pid, exclude_screen_reader):
 
 class LinuxAudioCapture(ProcessAudioCapture):
     def __init__(self, mode, target_pid, exclude_screen_reader):
-        super().__init__(lambda: capture_commands(mode, target_pid, exclude_screen_reader))
+        if mode == "desktop" and exclude_screen_reader:
+            super().__init__(protected_commands, refresh_seconds=.5)
+        else:
+            super().__init__(lambda: capture_commands(mode, target_pid, exclude_screen_reader))

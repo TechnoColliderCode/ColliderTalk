@@ -204,6 +204,7 @@ class DesktopShareFlow(unittest.TestCase):
     def test_linux_requires_explicit_consent_to_unfiltered_audio(self):
         with patch("ui.desktop_audio_dialog.target", return_value="linux"), \
                 patch("backend.platforms.linux_audio.available", return_value=True), \
+                patch("backend.platforms.linux_audio.exclusion_available", return_value=False), \
                 patch("backend.platforms.linux_audio.application_available", return_value=False):
             def choose(dialog):
                 self.assertTrue(dialog.silent.isChecked())
@@ -216,3 +217,21 @@ class DesktopShareFlow(unittest.TestCase):
             self.share(choose)
         self.client.start_desktop_audio_share.assert_called_once_with(volume=1.0, mode="desktop",
                 target_pid=None, exclude_screen_reader=False)
+
+    def test_protected_desktop_audio_is_default_on_supported_unix(self):
+        for system in ("linux", "macos"):
+            with self.subTest(system=system), patch("ui.desktop_audio_dialog.target", return_value=system), \
+                    patch(f"backend.platforms.{system}_audio.available", return_value=True), \
+                    patch(f"backend.platforms.{system}_audio.exclusion_available", return_value=True), \
+                    patch(f"backend.platforms.{system}_audio.list_audio_apps", return_value=[]):
+                if self.bar.share_btn.isChecked():
+                    QTest.keyClick(self.bar.share_btn, Qt.Key.Key_Space)
+                self.client.start_desktop_audio_share.reset_mock()
+                def choose(dialog):
+                    self.assertTrue(dialog.entire_radio.isChecked())
+                    self.assertTrue(dialog.exclude_cb.isChecked())
+                    self.assertTrue(dialog.ok_btn.isEnabled())
+                    dialog.accept()
+                self.share(choose)
+                self.client.start_desktop_audio_share.assert_called_once_with(volume=1.0, mode="desktop",
+                        target_pid=None, exclude_screen_reader=True)

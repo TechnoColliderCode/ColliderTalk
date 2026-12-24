@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from backend.platforms import linux_audio
 from backend.platforms import macos_audio
+from backend.platforms import linux_reader_audio
 
 
 class LinuxAudioTests(unittest.TestCase):
@@ -30,14 +31,46 @@ class LinuxAudioTests(unittest.TestCase):
             linux_audio.capture_commands("application", 90001, False)
 
     def test_no_unverified_monitor_or_reader_exclusion_fallback(self):
-        with self.assertRaisesRegex(RuntimeError, "screen reader"):
-            linux_audio.capture_commands("desktop", None, True)
+        with patch.object(linux_audio, "exclusion_available", return_value=False):
+            with self.assertRaisesRegex(RuntimeError, "Screen-reader exclusion"):
+                linux_audio.capture_commands("desktop", None, True)
         self.inventory["sinks"][0]["monitor_source"] = 4
         with self.assertRaisesRegex(RuntimeError, "verified playback monitor"):
             linux_audio.capture_commands("application", 90001, False)
         with patch.object(linux_audio, "application_available", return_value=False):
             with self.assertRaisesRegex(RuntimeError, "isolated application"):
                 linux_audio.capture_commands("application", 90001, False)
+
+    def test_protected_plan_only_includes_attributed_non_reader_streams(self):
+        def identity(stream):
+            return (90001, 10) if stream["index"] == 5 else None
+        with patch.object(linux_audio, "exclusion_available", return_value=True), \
+                patch.object(linux_audio, "playback_identity", side_effect=identity):
+            plan = linux_audio.protected_commands()
+        self.assertEqual(len(plan), 1)
+        self.assertIn("--monitor-stream=5", next(iter(plan.values())))
+        self.assertNotIn("--monitor-stream=6", next(iter(plan.values())))
+
+    def test_reader_process_names(self):
+        for name in ("/usr/bin/orca", "Speech Dispatcher", "/usr/lib/speech-dispatcher-modules/sd_espeak-ng", "espeakup", "spd-say"):
+            self.assertTrue(linux_reader_audio.is_reader_name(name), name)
+        for name in ("Firefox", "Music Player", "/usr/bin/pacat"):
+            self.assertFalse(linux_reader_audio.is_reader_name(name), name)
+
+    def test_reader_descendant_and_unidentified_process_are_omitted(self):
+        processes = {7: (1000, 8, 100, ["/usr/bin/pacat"]),
+                     8: (1000, 1, 90, ["/usr/lib/speech-dispatcher-modules/sd_espeak-ng"]),
+                     9: (1000, 1, 99, ["/usr/bin/player"])}
+        def stream(pid):
+            return {"properties": {"application.process.id": str(pid)}}
+        with patch.object(linux_reader_audio.os, "getuid", return_value=1000, create=True), \
+                patch.object(linux_reader_audio, "_owner", return_value=1000), \
+                patch.object(linux_reader_audio, "_process", side_effect=processes.__getitem__):
+            self.assertIsNone(linux_reader_audio.playback_identity(stream(7), own_pid=99))
+            self.assertEqual(linux_reader_audio.playback_identity(stream(9), own_pid=99), (9, 99))
+        with patch.object(linux_reader_audio.os, "getuid", return_value=1000, create=True), \
+                patch.object(linux_reader_audio, "_owner", side_effect=OSError):
+            self.assertIsNone(linux_reader_audio.playback_identity(stream(7), own_pid=99))
 
 
 class MacAudioTests(unittest.TestCase):
@@ -46,7 +79,10 @@ class MacAudioTests(unittest.TestCase):
                 patch.object(macos_audio, "list_audio_apps", return_value=[{"pid": 42, "title": "Player"}]):
             self.assertEqual(macos_audio.capture_commands("application", 42, False)[0][-2:], ["application", "42"])
             self.assertEqual(macos_audio.capture_commands("desktop", None, False)[0][-2:], ["capture", "default"])
-            with self.assertRaises(RuntimeError):
-                macos_audio.capture_commands("desktop", None, True)
+            with patch.object(macos_audio, "exclusion_available", return_value=False):
+                with self.assertRaises(RuntimeError):
+                    macos_audio.capture_commands("desktop", None, True)
+            with patch.object(macos_audio, "exclusion_available", return_value=True):
+                self.assertEqual(macos_audio.capture_commands("desktop", None, True)[0][-2:], ["capture", "protected"])
             with self.assertRaises(RuntimeError):
                 macos_audio.capture_commands("application", 43, False)

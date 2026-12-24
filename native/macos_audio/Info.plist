@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>org.collidertalk.desktop.audio</string>
+    <key>CFBundleName</key>
+    <string>ColliderTalk audio capture</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Share only the playback audio you selected in ColliderTalk.</string>
+</dict>
+</plist>

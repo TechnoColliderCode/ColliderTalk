@@ -46,6 +46,28 @@ struct ColliderAudio {
     @MainActor static func main() async {
         do {
             let arguments = Array(CommandLine.arguments.dropFirst())
+            if arguments == ["capabilities"] {
+                let exclusion: Bool
+                if #available(macOS 14.2, *) { exclusion = protectedAudioAvailable() }
+                else { exclusion = false }
+                try FileHandle.standardOutput.write(contentsOf: JSONSerialization.data(withJSONObject: ["exclusion": exclusion]))
+                return
+            }
+            if arguments == ["self-test"] {
+                let excluded = ["com.apple.VoiceOver", "/usr/bin/say", "com.apple.speech.speechsynthesisd",
+                                "/System/Library/PrivateFrameworks/VoiceOver.framework/VoiceOver", "Vocalizer"]
+                let allowed = ["com.apple.Music", "com.apple.Safari", "/Applications/Player.app/Player"]
+                guard excluded.allSatisfy(readerAudioName), !allowed.contains(where: readerAudioName) else {
+                    throw CaptureError.invalidSelection
+                }
+                print("VoiceOver and speech service identity checks passed.")
+                return
+            }
+            if arguments == ["capture", "protected"] {
+                if #available(macOS 14.2, *) { try await runProtectedAudio() }
+                else { throw CaptureError.unavailable }
+                return
+            }
             if arguments == ["list"] {
                 // Listing running apps does not ask for screen capture permission.
                 let applications = NSWorkspace.shared.runningApplications.compactMap { app -> [String: Any]? in

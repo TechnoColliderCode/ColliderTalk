@@ -72,6 +72,23 @@ jobs:
         run: python ports/desktop/check_linux_audio.py
       - name: macOS playback helper discovery
         if: runner.os == 'macOS'
-        run: python -c 'from backend.platforms import macos_audio; assert macos_audio.available(); assert isinstance(macos_audio.list_audio_apps(), list)'
+        run: python -c 'from backend.platforms import macos_audio; assert macos_audio.available(); assert isinstance(macos_audio.list_audio_apps(), list); assert macos_audio.exclusion_available()'
       - name: Assemble and start the local development bundle
         run: python ports/desktop/build_app.py
+  pipewire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Install isolated playback fixture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pipewire pipewire-pulse wireplumber pulseaudio-utils dbus
+          python -m pip install numpy==2.5.5
+      - name: Isolated PipeWire playback monitoring and exclusion
+        run: python ports/desktop/check_linux_audio.py --pipewire

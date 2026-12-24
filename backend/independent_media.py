@@ -289,7 +289,7 @@ class Media:
                 self.send.append((cid, source, 7, 0, mono))
 
         self.desktop_audio = source
-        self.audio_deadline = time.monotonic() + 6
+        self.audio_deadline = time.monotonic() + (45 if target() == "macos" else 6)
         try:
             if source.start(consume, volume=volume):
                 return True

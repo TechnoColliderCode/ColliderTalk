@@ -30,9 +30,11 @@ class DesktopAudioShareDialog(QDialog):
             from backend.platforms import linux_audio
             self.audio_available = linux_audio.available()
             self.application_available = linux_audio.application_available()
+            self.exclusion_available = linux_audio.exclusion_available()
         elif self.independent and self.system == "macos":
             from backend.platforms import macos_audio
             self.audio_available = self.application_available = macos_audio.available()
+            self.exclusion_available = macos_audio.exclusion_available()
         self._apps = []
         self._valid_app_count = 0
         self.setObjectName("DesktopAudioShareDlg")
@@ -176,9 +178,12 @@ class DesktopAudioShareDialog(QDialog):
             screen = "the entire primary screen" if self.system == "windows" else "a screen approved by your operating system"
             prompt = (f"Share {screen} with this channel. Choose the audio to include. "
                       "Remote operating-system control stays off.")
-            if self.exclusion_available:
+            if self.exclusion_available and self.system == "windows":
                 prompt += (" Entire desktop audio can include notifications and calls. Screen-reader "
                            "exclusion applies to one detected reader process tree.")
+            elif self.exclusion_available:
+                prompt += (" Screen-reader exclusion shares identified application output while filtering "
+                           "the reader and its speech services. Unidentified playback is skipped.")
             elif self.audio_available:
                 prompt += (" Automatic screen-reader exclusion is unavailable. Select an isolated application "
                            "when supported, or explicitly uncheck exclusion to share unfiltered playback audio.")
@@ -191,7 +196,7 @@ class DesktopAudioShareDialog(QDialog):
             self.entire_radio.setText("&Entire desktop audio")
             self.entire_radio.setAccessibleName("Entire desktop audio")
             self.entire_radio.setAccessibleDescription("Share audio from the desktop using the screen-reader exclusion option.")
-            if self.system == "linux" and self.audio_available:
+            if self.system == "linux" and self.audio_available and not self.exclusion_available:
                 self.entire_radio.setText("Default playback &output audio")
                 self.entire_radio.setAccessibleName("Default playback output audio")
                 self.entire_radio.setAccessibleDescription("Share the default playback output, including screen reader speech if exclusion is unchecked.")
@@ -200,6 +205,8 @@ class DesktopAudioShareDialog(QDialog):
             self.single_radio.setAccessibleDescription("Share audio only from the selected application along with the approved screen.")
             self.exclude_cb.setText("Exclude &screen reader output")
             self.exclude_cb.setAccessibleName("Exclude screen reader output")
+            if self.exclusion_available and self.system != "windows":
+                self.exclude_cb.setAccessibleDescription("Exclude screen-reader and speech service playback. Unidentified audio sources are skipped.")
             self.silent = QRadioButton("Screen only, &no audio")
             self.silent.setAccessibleDescription("Share the approved screen without desktop audio.")
             layout.insertWidget(layout.indexOf(self.button_box), self.silent)
@@ -323,6 +330,16 @@ class DesktopAudioShareDialog(QDialog):
     def _update_controls(self, *_args):
         single = bool(self.single_radio.isChecked())
         has_app = bool(self._valid_app_count > 0)
+        if self.independent and self.system == "linux" and self.audio_available:
+            protected = self.exclude_cb.isChecked() and self.exclusion_available
+            label = "Entire desktop audio" if protected else "Default playback output audio"
+            text = "&Entire desktop audio" if protected else "Default playback &output audio"
+            if self.entire_radio.text() != text:
+                self.entire_radio.setText(text)
+                self.entire_radio.setAccessibleName(label)
+                self.entire_radio.setAccessibleDescription(
+                    "Share identified playback streams with screen-reader and speech service audio excluded."
+                    if protected else "Share the default playback output, including reader speech if exclusion is unchecked.")
         self.exclude_cb.setEnabled(self.audio_available and self.entire_radio.isChecked())
         self.app_label.setEnabled(single and has_app)
         self.app_combo.setEnabled(single and has_app)
