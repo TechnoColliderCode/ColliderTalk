@@ -94,7 +94,7 @@ class BearWareSettings(QWidget):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         info = QLabel("Remember one account for WebLogin servers across restarts. "
-                      "To sign in just once, use Ctrl+Enter on a saved server without setting up an account here. "
+                      "Choose WebLogin when adding or editing a server. If no account is remembered, connecting prompts for a one-time sign-in. "
                       "Ordinary server accounts and background monitors stay separate.")
         info.setWordWrap(True)
         layout.addWidget(info)

@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
+from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QPushButton
 import bearware_login as bw
 import bearware_store as vault
 from store import ServerEntry
@@ -34,6 +34,9 @@ class BearWareLoginTests(unittest.TestCase):
     def setUp(self):
         self.profile = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(vault.config, "DATA_DIR", self.profile))
+        for setting, filename in (("SERVERS_FILE", "servers.json"), ("SETTINGS_FILE", "settings.json"),
+                                  ("MONITORS_FILE", "monitors.json"), ("AUTH_FILE", "auth.json")):
+            self.enterContext(patch.object(vault.config, setting, str(Path(self.profile) / filename)))
         self.https = self.enterContext(patch("bearware_login.http.client.HTTPSConnection"))
         self.response = self.https.return_value.getresponse.return_value
         self.response.status = 200
@@ -201,6 +204,75 @@ class BearWareLoginTests(unittest.TestCase):
         self.assertEqual(dialog.result(), 0)
         self.https.assert_not_called()
 
+    def test_server_editor_weblogin_mode(self):
+        with patch("ui.speech.speak"), patch("monitor.MonitorService.start_service"):
+            window = MainWindow(independent=True)
+        self.addCleanup(window.close)
+        window.show()
+        entry = ServerEntry(name="Saved server", host="localhost", username="local", password="fixture")
+        editor = AddServerDialog(window.home_page, entry)
+        editor.show()
+        QTest.qWait(20)
+        self.addCleanup(editor.close)
+        self.assertEqual(editor.user_input.text(), "local")
+        self.assertTrue(editor.manual_layout.isRowVisible(editor.user_input))
+        editor.web.setFocus()
+        QTest.keyClick(editor.web, Qt.Key.Key_Space)
+        self.assertTrue(editor.web.isChecked())
+        self.assertFalse(editor.manual_layout.isRowVisible(editor.user_input))
+        QTest.keyClick(editor.web, Qt.Key.Key_Tab)
+        self.assertTrue(editor.web_manage.hasFocus())
+        seen = []
+        def close_account_dialog():
+            dialog = self.app.activeModalWidget()
+            settings = dialog.findChild(BearWareSettings)
+            seen.append(settings is not None and settings.sign_in.isEnabled())
+            dialog.accept()
+        QTimer.singleShot(0, close_account_dialog)
+        QTest.keyClick(editor.web_manage, Qt.Key.Key_Space)
+        self.assertEqual(seen, [True])
+        QTest.qWait(20)
+        self.assertTrue(editor.web_manage.hasFocus())
+        editor._on_save()
+        self.assertEqual(editor.result_data["username"], "bearware")
+        self.assertEqual(editor.result_data["password"], "")
+        updated = ServerEntry(server_id=entry.id, **editor.result_data)
+        reopened = AddServerDialog(window.home_page, updated)
+        self.addCleanup(reopened.close)
+        self.assertTrue(reopened.web.isChecked())
+        reopened.web.setChecked(False)
+        self.assertTrue(reopened.manual_layout.isRowVisible(reopened.user_input))
+        self.assertEqual(reopened.user_input.text(), "")
+        self.assertEqual(reopened.pass_input.text(), "")
+        with patch.object(window.server_store, "_servers", [updated]):
+            window.home_page.refresh_servers()
+            buttons = window.home_page.findChildren(QPushButton)
+            self.assertFalse(any(button.text() == "BearWare.dk" for button in buttons))
+            self.assertTrue(any(button.accessibleName() == "Edit Saved server" for button in buttons))
+            servers = window.home_page.server_list
+            servers.setCurrentRow(0)
+            self.assertIn("BearWare.dk WebLogin", servers.currentItem().data(Qt.ItemDataRole.AccessibleTextRole))
+            with patch.object(window.home_page, "_edit_server") as edit:
+                QTest.keyClick(servers, Qt.Key.Key_F2)
+                edit.assert_called_once_with(updated)
+
+    def test_edit_keeps_linked_monitor_credentials(self):
+        from list_sync import sync_server_and_monitor_lists
+        from store import ServerStore
+        from monitor_store import MonitorStore, MonitorEntry
+        servers = ServerStore(str(Path(self.profile) / "servers.json"))
+        monitors = MonitorStore(str(Path(self.profile) / "monitors.json"))
+        old = ServerEntry(host="localhost", username="local", password="fixture")
+        servers.add(old)
+        monitor = MonitorEntry.from_server(old)
+        monitors.add(monitor)
+        servers.update(ServerEntry(server_id=old.id, host=old.host, username="bearware"))
+        self.assertEqual(sync_server_and_monitor_lists(servers, monitors),
+                         {"monitors_added": 0, "servers_added": 0})
+        self.assertEqual(len(servers.servers), 1)
+        self.assertEqual(monitors.monitors[0].username, "local")
+        self.assertEqual(monitors.monitors[0].password, "fixture")
+
     def test_saved_foreground_loopback(self):
         self.remember()
         self.account.clear()
@@ -241,13 +313,16 @@ class BearWareLoginTests(unittest.TestCase):
         window = MainWindow(independent=True)
         self.addCleanup(window.close)
         window.show()
-        entry = ServerEntry(host="127.0.0.1", tcp_port=listener.getsockname()[1], username="local")
+        entry = ServerEntry(host="127.0.0.1", tcp_port=listener.getsockname()[1], username="bearware")
         dialog = AddServerDialog(window.home_page)
         dialog.host_input.setText(entry.host)
         dialog.pass_input.setText(self.secret)
         dialog.web.setChecked(True)
         dialog.encrypted.setChecked(True)
         self.assertFalse(dialog.pass_input.isEnabled())
+        self.assertFalse(dialog.manual_layout.isRowVisible(dialog.user_input))
+        self.assertFalse(dialog.manual_layout.isRowVisible(dialog.pass_input))
+        self.assertTrue(dialog.manual_layout.isRowVisible(dialog.web_manage))
         self.assertFalse(dialog.pass_input.text())
         dialog._on_save()
         self.assertEqual(dialog.result_data["username"], "bearware")
@@ -259,19 +334,19 @@ class BearWareLoginTests(unittest.TestCase):
             window.home_page._refresh_server_list()
             servers = window.home_page.server_list
             servers.setCurrentRow(0)
-            QTest.keyClick(servers, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+            QTest.keyClick(servers, Qt.Key.Key_Return)
             self.assertEqual(prompt.call_count, int(not remembered))
         self.assertIsNone(window.client)
         with patch.object(QMessageBox, "exec", return_value=QMessageBox.StandardButton.Yes), patch.object(
                 BearWareDialog, "prompt", return_value=self.account) as prompt:
-            window.home_page._connect_web(entry)
+            window.home_page._connect_to(entry)
             self.assertEqual(prompt.call_count, int(not remembered))
         deadline = time.monotonic() + 4
         while window.client and not window.client.logged_in and time.monotonic() < deadline:
             QTest.qWait(20)
         self.assertTrue(window.client and window.client.logged_in)
         self.assertFalse(window.client.audio.enabled)
-        self.assertEqual(entry.username, "local")
+        self.assertEqual(entry.username, "bearware")
         self.assertEqual(len(observed), 1)
         self.assertTrue(b'username="sample@bearware.dk"' in observed[0] and b'password=""' in observed[0])
         for value in (challenge, self.token, self.secret):

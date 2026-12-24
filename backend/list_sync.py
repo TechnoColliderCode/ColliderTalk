@@ -46,6 +46,11 @@ def ensure_monitor_for_server(monitor_store, server, nickname=""):
     """
     if monitor_store is None or server is None or is_web_login(server.username):
         return None, False
+    # A linked monitor may deliberately use its own server credentials.
+    for monitor in monitor_store.monitors:
+        if (monitor.server_id == server.id and
+                _norm_key(monitor.host, monitor.tcp_port, "") == _norm_key(server.host, server.tcp_port, "")):
+            return monitor, False
     monitor = find_matching_monitor(
         monitor_store, server.host, server.tcp_port, server.username)
     if monitor is not None:
@@ -83,6 +88,9 @@ def ensure_server_for_monitor(server_store, monitor):
     """
     if server_store is None or monitor is None:
         return None, False
+    linked = server_store.by_id(getattr(monitor, "server_id", None))
+    if linked and _norm_key(linked.host, linked.tcp_port, "") == _norm_key(monitor.host, monitor.tcp_port, ""):
+        return linked, False
     existing = find_matching_server(
         server_store, monitor.host, monitor.tcp_port,
         getattr(monitor, "username", ""))

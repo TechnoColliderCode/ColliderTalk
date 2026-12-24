@@ -100,6 +100,17 @@ def run(app, window_type):
         page = BearWareSettings(window)
         if not page.forget.isEnabled() or bearware_store.load()._token != account._token:
             return 23
+        from ui.home_page import AddServerDialog
+        editor = AddServerDialog(window.home_page, ServerEntry(host="127.0.0.1", username="local"))
+        editor.web.setChecked(True)
+        if (editor.manual_layout.isRowVisible(editor.user_input) or
+                editor.manual_layout.isRowVisible(editor.pass_input) or
+                not editor.manual_layout.isRowVisible(editor.web_manage) or
+                "fixture" not in editor.web_status.text()):
+            return 27
+        editor._on_save()
+        if editor.result_data["username"] != "bearware" or editor.result_data["password"]:
+            return 28
     finally:
         bearware_store.forget()
         account.clear()
