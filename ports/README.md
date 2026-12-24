@@ -16,13 +16,13 @@ Use one repository and one transport implementation. Keep the existing Windows i
 | backend/store.py, monitor_store.py, media_bot, monitor_client.py | Desktop application settings, saved servers, monitors and bot behavior. The domain rules need to be shared or reproduced through the native interface for Android. |
 | ui | Existing accessible Qt desktop interface for Windows, macOS and Linux. Preserve Discord-inspired layout, screen-reader navigation and visible controls. |
 | ports/desktop | Native and restricted media development build commands for macOS and Linux. |
-| ports/android | Gradle Android development preview, native accessible Views, connection and chat state, foreground voice device adapter, and NDK build with emulator tests. |
+| ports/android | Reusable Android Gradle transport library and JNI/NDK build, plus an isolated integration test preview. Production UI development belongs in the dedicated ColliderTalk-Android repository. |
 | installer | Current Windows packaging and release dependency review. Other hosts will have separate packaging recipes. |
 | tests | Existing local transport, media, UI, credentials and accessibility fixtures. Platform contracts and the host JVM test extend these checks. |
 
 The stable entry point is independent.py for desktop. The legacy SDK-dependent main.py remains separate. Avoid distributing the proprietary SDK in any independent target.
 
-Desktop macOS/Linux retain PySide6 and the same application logic with OS-specific capture and secure-storage implementations. Android's development preview uses native Views and the shared JNI/transport API, callable from Java or Kotlin. It implements ordinary login, channel selection, participant display, messaging and foreground voice. Saved accounts, full administration, additional media and background operation remain development work.
+Desktop macOS/Linux retain PySide6 and the same application logic with OS-specific capture and secure-storage implementations. Josepher's [ColliderTalk-Android](https://github.com/TechnoColliderCode/ColliderTalk-Android) repository owns the production Android interface. Its frontend can consume the shared Gradle library and JNI/transport API, callable from Java or Kotlin. The integration preview demonstrates ordinary login, channel selection, participant display, messaging and foreground voice. Migrate the existing Android frontend and services according to the [integration guide](android/INTEGRATION.md).
 
 ## Native interface
 

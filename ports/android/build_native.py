@@ -1,4 +1,5 @@
 """Cross-compile the shared transport, JNI bridge and speech DSP for Android."""
+import argparse
 import os
 from pathlib import Path
 import shutil
@@ -6,7 +7,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-OUTPUT = ROOT / "ports/android/app/build/generated/colliderJniLibs"
+OUTPUT = ROOT / "ports/android/transport/build/generated/colliderJniLibs"
 TARGETS = {"arm64-v8a": "aarch64-linux-android", "x86_64": "x86_64-linux-android"}
 API = 26
 NDK_VERSION = "27.1.12297006"
@@ -17,7 +18,12 @@ def run(*args, env=None, cwd=ROOT):
 
 
 def main():
-    abis = sys.argv[1:] or list(TARGETS)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("abis", nargs="*", choices=list(TARGETS))
+    parser.add_argument("--output", type=Path, default=OUTPUT)
+    args = parser.parse_args()
+    abis = args.abis or list(TARGETS)
+    output = args.output.resolve()
     if any(abi not in TARGETS for abi in abis):
         raise SystemExit("Supported Android ABIs: arm64-v8a, x86_64")
     ndk = os.environ.get("ANDROID_NDK_HOME")
@@ -40,9 +46,9 @@ def main():
         raise SystemExit("Expected one host NDK toolchain with a sysroot.")
     env["BINDGEN_EXTRA_CLANG_ARGS"] = f'--sysroot="{sysroots[0].as_posix()}"'
     for abi in abis:
-        run("cargo", "ndk", "-t", abi, "-P", str(API), "-o", str(OUTPUT),
+        run("cargo", "ndk", "-t", abi, "-P", str(API), "-o", str(output),
             "build", "--release", "--locked", env=env, cwd=ROOT / "native/collider_transport")
-        destination = OUTPUT / abi
+        destination = output / abi
         common = [f"-DCMAKE_TOOLCHAIN_FILE={toolchain}", f"-DANDROID_ABI={abi}",
                   f"-DANDROID_PLATFORM=android-{API}", "-DANDROID_STL=c++_static",
                   "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DCMAKE_BUILD_TYPE=Release"]

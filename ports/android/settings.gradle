@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = 'ColliderTalkAndroid'
-include ':app'
+include ':transport', ':preview'
