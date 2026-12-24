@@ -10,7 +10,10 @@ on:
       - 'native/android_bridge/**'
       - 'native/macos_audio/**'
       - 'backend/platforms/runtime.py'
+      - 'backend/platforms/macos_audio.py'
+      - 'backend/platforms/pcm_capture.py'
       - 'ports/desktop/build_native.py'
+      - 'ports/desktop/check_macos_audio.py'
   pull_request:
     paths:
       - '.github/workflows/native-platforms.yml'
@@ -19,7 +22,10 @@ on:
       - 'native/android_bridge/**'
       - 'native/macos_audio/**'
       - 'backend/platforms/runtime.py'
+      - 'backend/platforms/macos_audio.py'
+      - 'backend/platforms/pcm_capture.py'
       - 'ports/desktop/build_native.py'
+      - 'ports/desktop/check_macos_audio.py'
 
 permissions:
   contents: read
@@ -61,6 +67,11 @@ jobs:
           "LIBCLANG_PATH=$directory" >> $env:GITHUB_ENV
       - name: Build transport and speech DSP
         run: python ports/desktop/build_native.py
+      - name: macOS synthetic protected PCM isolation
+        if: runner.os == 'macOS'
+        run: |
+          python -m pip install numpy==2.5.5
+          python ports/desktop/check_macos_audio.py --allow-unavailable
       - name: Rust protocol and codec tests
         run: cargo test --manifest-path native/collider_transport/Cargo.toml --release --locked
       - name: JVM bridge loopback
