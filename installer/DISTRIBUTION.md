@@ -15,7 +15,25 @@ Microsoft permits redistribution by eligible Visual Studio licensees under the a
 
 The installer includes H.264 encoding through x264 and AAC encoding through FFmpeg for screen recording. Its media player and bot decode AAC and H.264, and the general-purpose linked FFmpeg libraries also decode HEVC, VP9, AV1 and other codecs. VP8 through libvpx, Opus and Speex support the TeamTalk media transport. Their upstream notices and any express patent grants accompany the corresponding source download.
 
-Patent permissions depend on the actual codec implementation, territory, use and distribution. FFmpeg's software licenses and source availability do not establish rights to third-party patents. The AVC program has a zero-royalty tier under certain conditions, which should be distinguished from coverage under the patent license. AAC and HEVC have separate licensing programs. AV1 and VP9 also have asserted patent portfolios outside upstream royalty-free commitments.
+### TeamTalk comparison
+
+BearWare's SDK documentation lists Opus, Speex and WebM for conferencing. The public library build enables libvpx, Opus and Speex, with Windows Media Foundation and FFmpeg under MSVC. Its Windows FFmpeg sample uses the upstream configuration without explicitly enabling GPL encoders such as x264. Windows Media Foundation supplies H.264 and AAC codecs. BearWare's freeware license describes redistribution of the official software, and the public documentation does not disclose patent pool agreements or fees.
+
+- [TeamTalk SDK codec documentation](https://bearware.dk/?page_id=393)
+- [TeamTalk library build options](https://github.com/BearWare/TeamTalk5/blob/master/Library/TeamTalkLib/CMakeLists.txt)
+- [TeamTalk Windows FFmpeg build](https://github.com/BearWare/TeamTalk5/blob/master/Library/TeamTalkLib/build/ffmpeg/build-ffmpeg-win.bat_sample)
+- [TeamTalk freeware license](https://github.com/BearWare/TeamTalk5/blob/master/Setup/Installer/Windows/License.txt)
+- [Windows Media Foundation formats](https://learn.microsoft.com/en-us/windows/win32/medfound/supported-media-formats-in-media-foundation)
+
+### Zero-cost target
+
+Opus includes royalty-free patent grants and VP8 includes Google's patent grant. Speex is distributed with its upstream permissive license. See [Opus licensing](https://opus-codec.org/license/) and [WebM licensing](https://www.webmproject.org/license/).
+
+Via LA's published AVC schedule lists a zero per-unit royalty for the first 100,000 eligible units annually. Its [AAC standard schedule](https://www.via-la.com/aac-license-fees-structures/) lists $0.98 per unit for the first 500,000 units. The AAC FAQ describes fees on sales of encoders or decoders. Applicability to a free installer and any initial or minimum fees require confirmation under the actual terms. HEVC, AV1 and VP9 have additional licensing programs or asserted patent portfolios.
+
+The project has no budget for patent-license payments. If the existing distribution cannot obtain coverage without fees, investigate system media facilities or separately supplied media components while retaining Opus, Speex and VP8 transport. Validate recording, media playback and bot behavior before changing the shipped codecs. Operating-system media availability alone does not establish downstream patent coverage.
+
+Patent permissions depend on the actual codec implementation, territory, use and distribution. FFmpeg's software licenses and source availability do not establish rights to third-party patents.
 
 - https://ffmpeg.org/legal.html
 - https://www.via-la.com/licensing-programs/avc-h-264/

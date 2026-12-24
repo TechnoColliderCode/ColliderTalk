@@ -58,7 +58,7 @@ def bundle():
                 z.write(check(name), "build/source-cache/" + name)
             for name in ("source-lock.json", "source_bundle.py", "build_codecs.sh", "build_av.py",
                          "verify_media.py", "requirements-independent.txt", "THIRD_PARTY.md",
-                         "DISTRIBUTION.md"):
+                         "DISTRIBUTION.md", "SOURCE_DOWNLOADS.md"):
                 z.write(HERE / name, "installer/" + name)
             for name in ("prepare_independent.ps1", "native/audio_processing/CMakeLists.txt",
                          "native/audio_processing/exports.def", "native/collider_transport/Cargo.lock"):

@@ -3,6 +3,12 @@ A TeamTalk5 client inspired by Discord's interface, while keeping things easy to
 
 For the separate SDK-free test build, see [Windows preview](#windows-preview-without-the-bearware-client-sdk).
 
+## Corresponding source downloads
+
+For each approved independent installer version, download the matching source ZIP and SHA-256 file from the [GitHub releases page](https://github.com/TechnoColliderCode/ColliderTalk/releases). The release notes identify the exact installer and source archive. The current independent build is a local evaluation build.
+
+The [upstream source download index](installer/SOURCE_DOWNLOADS.md) provides direct links to all pinned source archives. See the [source build instructions](installer/SOURCES.md) for verification and rebuilding.
+
 ## Install or upgrade on Windows
 
 Run `ColliderTalk-Setup.exe` from a trusted build. Close ColliderTalk before upgrading. Setup installs for the current user under `%LOCALAPPDATA%\Programs\ColliderTalk` by default. Keep the launcher and its `_internal` folder together.
