@@ -720,11 +720,14 @@ class IndependentClient:
         self.media.stop_audio()
 
     def is_desktop_audio_sharing(self):
-        return self.media.desktop_audio is not None
+        return self.media.desktop_audio is not None or self.media.pending_desktop_audio is not None
 
     def set_desktop_audio_volume(self, volume):
         if self.media.desktop_audio is not None:
             self.media.desktop_audio.set_volume(volume)
+        elif self.media.pending_desktop_audio is not None:
+            channel, options = self.media.pending_desktop_audio
+            self.media.pending_desktop_audio = (channel, (volume, *options[1:]))
 
     def start_desktop_share(self):
         return self.media.desktop.start()

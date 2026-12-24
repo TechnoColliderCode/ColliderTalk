@@ -49,7 +49,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libclang-dev libssl-dev pkg-config cmake nasm libvpx-dev zlib1g-dev ffmpeg libgl1 libegl1 libpulse0 libdbus-1-3 libxkbcommon0 libxcb-cursor0
+          sudo apt-get install -y clang libclang-dev libssl-dev pkg-config cmake nasm libvpx-dev zlib1g-dev ffmpeg libgl1 libegl1 libpulse0 libdbus-1-3 libxkbcommon0 libxcb-cursor0 pulseaudio pulseaudio-utils
       - name: macOS build dependencies
         if: runner.os == 'macOS'
         run: |
@@ -66,4 +66,7 @@ jobs:
       - name: Check keyboard navigation, media and platform services
         run: |
           export COLLIDERTALK_PROFILE_ROOT="$RUNNER_TEMP/collidertalk-test-profile"
-          python -m unittest -v test_navigation test_desktop_share_flow test_channel_codec test_marker_auth test_desktop_formats test_recording_codecs test_platforms test_command_errors
+          python -m unittest -v test_navigation test_desktop_share_flow test_channel_codec test_marker_auth test_desktop_formats test_recording_codecs test_platforms test_command_errors test_linux_audio
+      - name: Isolated Linux playback monitoring
+        if: runner.os == 'Linux'
+        run: python ports/desktop/check_linux_audio.py

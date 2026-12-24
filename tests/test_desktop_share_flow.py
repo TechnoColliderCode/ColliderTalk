@@ -66,6 +66,30 @@ class DesktopShareFlow(unittest.TestCase):
             source.stop.assert_called_once()
             self.assertEqual(media.send[-1][2], 15)
 
+    def test_portal_does_not_start_audio_before_first_approved_frame(self):
+        from independent_media import Media
+        import time
+        client = Mock(my_channel_id=7)
+        client.audio.mixer.samples = 960
+        media = Media(client)
+        media.allowed = Mock(return_value=True)
+        media.desktop.session = 1
+        media.desktop.source = Mock(image=None, error=None)
+        with patch("independent_media.target", return_value="linux"), \
+                patch("backend.platforms.linux_audio.LinuxAudioCapture") as factory:
+            factory.return_value.error = None
+            factory.return_value.is_running.return_value = True
+            factory.return_value.ready.is_set.return_value = False
+            self.assertTrue(media.start_audio(1, "application", 42, False))
+            media.expire(time.monotonic())
+            factory.assert_not_called()
+            media.desktop.source.image = object()
+            media.expire(time.monotonic())
+            factory.assert_called_once_with("application", 42, False)
+            self.assertIsNone(media.pending_desktop_audio)
+            media.stop_audio()
+            factory.return_value.stop.assert_called_once()
+
     def share(self, choose):
         observed = []
         errors = []
@@ -175,3 +199,19 @@ class DesktopShareFlow(unittest.TestCase):
             self.share(choose)
         self.client.start_desktop_share.assert_called_once_with()
         self.client.start_desktop_audio_share.assert_not_called()
+
+    def test_linux_requires_explicit_consent_to_unfiltered_audio(self):
+        with patch("ui.desktop_audio_dialog.target", return_value="linux"), \
+                patch("backend.platforms.linux_audio.available", return_value=True), \
+                patch("backend.platforms.linux_audio.application_available", return_value=False):
+            def choose(dialog):
+                self.assertTrue(dialog.silent.isChecked())
+                self.assertTrue(dialog.exclude_cb.isChecked())
+                dialog.entire_radio.setChecked(True)
+                self.assertFalse(dialog.ok_btn.isEnabled())
+                dialog.exclude_cb.setChecked(False)
+                self.assertTrue(dialog.ok_btn.isEnabled())
+                dialog.accept()
+            self.share(choose)
+        self.client.start_desktop_audio_share.assert_called_once_with(volume=1.0, mode="desktop",
+                target_pid=None, exclude_screen_reader=False)

@@ -24,7 +24,12 @@ class DesktopAudioShareDialog(QDialog):
         super().__init__(parent)
         self.settings_store = settings_store
         self.independent = bool(getattr(parent, "independent", False))
-        self.audio_available = target() == "windows"
+        self.system = target()
+        self.audio_available = self.exclusion_available = self.application_available = self.system == "windows"
+        if self.independent and self.system == "linux":
+            from backend.platforms import linux_audio
+            self.audio_available = linux_audio.available()
+            self.application_available = linux_audio.application_available()
         self._apps = []
         self._valid_app_count = 0
         self.setObjectName("DesktopAudioShareDlg")
@@ -107,6 +112,7 @@ class DesktopAudioShareDialog(QDialog):
         self.exclude_cb = QCheckBox(tr(settings_store, "Exclude &screen reader"))
         self.exclude_cb.setObjectName("excludeScreenReaderCheck")
         self.exclude_cb.setChecked(True)
+        self.exclude_cb.toggled.connect(self._update_controls)
         self.exclude_cb.setAccessibleName(tr(settings_store, "Exclude screen reader"))
         self.exclude_cb.setAccessibleDescription(
             tr(settings_store, "Excludes screen reader speech output from stream."))
@@ -164,11 +170,15 @@ class DesktopAudioShareDialog(QDialog):
         if self.independent:
             self.setWindowTitle("Share screen and audio")
             self.setAccessibleName("Share screen and audio")
-            prompt = ("Share the entire primary screen with this channel. Choose the audio to include. "
+            screen = "the entire primary screen" if self.system == "windows" else "a screen approved by your operating system"
+            prompt = (f"Share {screen} with this channel. Choose the audio to include. "
                       "Remote operating-system control stays off.")
-            if self.audio_available:
+            if self.exclusion_available:
                 prompt += (" Entire desktop audio can include notifications and calls. Screen-reader "
                            "exclusion applies to one detected reader process tree.")
+            elif self.audio_available:
+                prompt += (" Automatic screen-reader exclusion is unavailable. Select an isolated application "
+                           "when supported, or explicitly uncheck exclusion to share the default playback output.")
             else:
                 prompt += " Desktop audio capture is unavailable on this platform."
             warning = QLabel(prompt)
@@ -178,19 +188,23 @@ class DesktopAudioShareDialog(QDialog):
             self.entire_radio.setText("&Entire desktop audio")
             self.entire_radio.setAccessibleName("Entire desktop audio")
             self.entire_radio.setAccessibleDescription("Share audio from the desktop using the screen-reader exclusion option.")
+            if self.system == "linux" and self.audio_available:
+                self.entire_radio.setText("Default playback &output audio")
+                self.entire_radio.setAccessibleName("Default playback output audio")
+                self.entire_radio.setAccessibleDescription("Share the default playback output, including screen reader speech if exclusion is unchecked.")
             self.single_radio.setText("Single &application audio")
             self.single_radio.setAccessibleName("Single application audio")
-            self.single_radio.setAccessibleDescription("Share audio only from the selected application. The primary screen is still shared.")
+            self.single_radio.setAccessibleDescription("Share audio only from the selected application along with the approved screen.")
             self.exclude_cb.setText("Exclude &screen reader output")
             self.exclude_cb.setAccessibleName("Exclude screen reader output")
             self.silent = QRadioButton("Screen only, &no audio")
-            self.silent.setAccessibleDescription("Share the primary screen without desktop audio.")
+            self.silent.setAccessibleDescription("Share the approved screen without desktop audio.")
             layout.insertWidget(layout.indexOf(self.button_box), self.silent)
             self.silent.toggled.connect(self._update_controls)
             self.entire_radio.setEnabled(self.audio_available)
-            self.single_radio.setEnabled(self.audio_available)
+            self.single_radio.setEnabled(self.application_available)
             default_audio = settings_store.get("independent_desktop_audio_default", True) if settings_store else True
-            if not self.audio_available or not default_audio:
+            if not self.audio_available or not self.exclusion_available or not default_audio:
                 self.silent.setChecked(True)
                 self.silent.setFocus()
             else:
@@ -225,6 +239,8 @@ class DesktopAudioShareDialog(QDialog):
                 self.app_combo.setAccessibleDescription("Select an application that is still available before sharing.")
                 (self.app_combo if self.app_combo.isEnabled() else self.entire_radio).setFocus()
                 return
+        if not self.ok_btn.isEnabled():
+            return
         super().accept()
 
     def done(self, result):
@@ -243,7 +259,11 @@ class DesktopAudioShareDialog(QDialog):
 
     def _refresh_apps(self):
         try:
-            fresh = list_audio_apps() if self.audio_available else []
+            if self.system == "linux" and self.application_available:
+                from backend.platforms.linux_audio import list_audio_apps as list_linux_apps
+                fresh = list_linux_apps()
+            else:
+                fresh = list_audio_apps() if self.application_available else []
         except Exception:
             fresh = []
         selected_pid = self._selected_pid_value() if self._apps else None
@@ -300,7 +320,8 @@ class DesktopAudioShareDialog(QDialog):
         self.exclude_cb.setEnabled(self.audio_available and self.entire_radio.isChecked())
         self.app_label.setEnabled(single and has_app)
         self.app_combo.setEnabled(single and has_app)
-        self.ok_btn.setEnabled((not single) or (has_app and self._selected_pid_value() is not None))
+        exclusion_blocked = self.entire_radio.isChecked() and self.exclude_cb.isChecked() and not self.exclusion_available
+        self.ok_btn.setEnabled(not exclusion_blocked and ((not single) or (has_app and self._selected_pid_value() is not None)))
 
     def selected_mode(self):
         return "application" if self.single_radio.isChecked() else "desktop"

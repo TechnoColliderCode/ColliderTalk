@@ -13,6 +13,7 @@ from PySide6.QtGui import QImage
 from independent_desktop import Desktop
 from independent_video import Decoder, Encoder
 import windows_media
+from backend.platforms.runtime import target
 
 
 def decoded_frames(path, audio, video, token):
@@ -41,6 +42,7 @@ class Media:
         self.client = client
         self.desktop = Desktop(self)
         self.camera = self.player = self.desktop_audio = None
+        self.pending_desktop_audio = None
         self.frames = {}
         self.decoders = {}
         self.send = deque(maxlen=12)
@@ -128,6 +130,15 @@ class Media:
         if self.desktop.awaiting and now >= self.desktop.awaiting[3]:
             self.desktop.awaiting = None
             self.client.notice("Pointer not acknowledged. Ask the sharer to allow pointing.")
+        if self.pending_desktop_audio is not None:
+            channel, options = self.pending_desktop_audio
+            if (channel != self.client.my_channel_id or not self.desktop.session or
+                    not self.allowed(65536, 12) or self.desktop.source is None or self.desktop.source.error):
+                self.pending_desktop_audio = None
+            elif self.desktop.source.image is not None:
+                self.pending_desktop_audio = None
+                if not self.start_audio(*options):
+                    self.client.notice("Desktop audio could not start. Screen sharing continues.")
         source = self.desktop_audio
         if source is not None:
             error = source.error
@@ -240,19 +251,26 @@ class Media:
             bar.camera_btn.setAccessibleDescription("Camera off")
 
     def stop_audio(self):
+        self.pending_desktop_audio = None
         source, self.desktop_audio = self.desktop_audio, None
         if source is not None:
             source.stop()
 
     def start_audio(self, volume, mode, target_pid, exclude_screen_reader):
-        from desktop_audio import DesktopAudioCapture
-        if (not self.desktop.session or self.player or self.desktop_audio
+        if (not self.desktop.session or self.player or self.desktop_audio or self.pending_desktop_audio
                 or not self.allowed(65536, 12) or mode not in ("application", "desktop")
                 or (mode == "application" and not target_pid)):
             return False
         cid = self.client.my_channel_id
+        if self.desktop.source is not None and self.desktop.source.image is None:
+            self.pending_desktop_audio = (cid, (volume, mode, target_pid, exclude_screen_reader))
+            return True
+        if target() == "linux":
+            from backend.platforms.linux_audio import LinuxAudioCapture as Capture
+        else:
+            from desktop_audio import DesktopAudioCapture as Capture
         samples = self.client.audio.mixer.samples
-        source = DesktopAudioCapture(mode, target_pid, exclude_screen_reader)
+        source = Capture(mode, target_pid, exclude_screen_reader)
         pending = bytearray()
 
         def consume(pcm, rate, channels, timestamp):
@@ -279,7 +297,7 @@ class Media:
         return False
 
     def start_file(self, path):
-        if self.desktop_audio is not None:
+        if self.desktop_audio is not None or self.pending_desktop_audio is not None:
             self.client.notice("Stop desktop audio before streaming a file.")
             return False
         audio = self.allowed(65536, 12)
