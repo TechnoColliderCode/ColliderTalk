@@ -168,16 +168,25 @@ class Desktop:
     def revoke(self):
         self.permission_generation += 1
         uid, self.controller = self.controller, None
-        self.auth = None
+        grant, self.auth = self.auth, None
         self.marker = self.last_sequence = None
         if uid:
-            self.media.client.unsubscribe_user(uid, 128)
-            self.media.client.notice("Shared pointer access ended.")
+            client = self.media.client
+            client.unsubscribe_user(uid, 128)
+            if grant and client.get_user(uid):
+                client._command("message", type=4, destuserid=uid, content=grant.end_notice)
+            client.notice("Shared pointer access ended.")
+
+    def end_viewer_grant(self, uid, view, context):
+        if view.signer.end(context):
+            if self.awaiting and self.awaiting[0] == uid:
+                self.awaiting = None
+            self.media.client.notice("Signed pointing ended. Ask the sharer for a new grant.")
 
     def point(self, uid, view, x, y):
         client = self.media.client
         account = client.my_account_info()
-        if (not view or view is not self.views.get(uid) or not view.surface
+        if (not view or view is not self.views.get(uid) or not view.surface or not view.signer
                 or time.monotonic() - view.updated > 8
                 or not (0 <= x < view.surface.width and 0 <= y < view.surface.height)
                 or (account.get("user_type") != 2 and not account.get("user_rights", 0) & 32768)):
@@ -189,7 +198,7 @@ class Desktop:
                 client.notice("Signed pointing expired. Ask for a new grant.")
                 return False
         self.awaiting = (uid, view.session, self.sequence, time.monotonic() + 3)
-        self.media.send.append((client.my_channel_id, view, 19, clock(),
+        self.media.send.append((client.my_channel_id, (view, view.signer.context), 19, clock(),
                                 (uid, view.session, self.sequence, [(x, y, 0xffffffff, 0)])))
         return True
 
@@ -208,6 +217,8 @@ class Desktop:
         if tag == "proof" and uid == self.controller and self.auth:
             if client.window.server_page.user_subscriptions(user) & 128:
                 self._marker(uid, data, proof=True)
+        elif tag == "end" and (view := self.views.get(uid)) and view.signer:
+            self.end_viewer_grant(uid, view, data)
         elif tag == "challenge" and (view := self.views.get(uid)) and view.signer:
             if view.signer.challenge(data, client.my_channel_id, uid, client.my_user_id, view.session):
                 client.notice("Signed pointing ready for this screen.")

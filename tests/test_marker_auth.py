@@ -24,6 +24,41 @@ class MarkerAuthentication(unittest.TestCase):
         self.assertIsNone(self.grant.match(self.mark))
         self.assertFalse(self.signer.challenge(self.invitation, *self.ids))
 
+    def test_end_is_idempotent_and_scoped_to_one_grant(self):
+        tag, context = unpack(self.grant.end_notice)
+        self.assertEqual(tag, "end")
+        self.assertTrue(self.signer.end(context))
+        self.assertFalse(self.signer.end(context))
+        self.assertIsNone(self.signer.proof(7, 5, 10, 5))
+        self.assertFalse(self.signer.challenge(self.invitation, *self.ids))
+        new = MarkerGrant(self.signer.code, *self.ids)
+        self.assertTrue(self.signer.challenge(unpack(new.challenge)[1], *self.ids))
+        self.assertFalse(self.signer.end(context))
+        self.assertIsNotNone(self.signer.proof(7, 6, 10, 5))
+
+    def test_revocation_discards_pending_marker_before_flush(self):
+        import sys
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "backend"), *sys.path]):
+            from independent_media import Media
+
+        client = Mock(my_channel_id=5)
+        client.my_account_info.return_value = {"user_type": 2}
+        media = Media(client)
+        view = SimpleNamespace(session=7, signer=self.signer, updated=0,
+                               surface=SimpleNamespace(width=100, height=100))
+        media.desktop.views[10] = view
+        session = Mock(channel_id=5)
+        with patch("independent_desktop.time.monotonic", return_value=self.signer.deadline - 59):
+            view.updated = self.signer.deadline - 59
+            self.assertTrue(media.desktop.point(10, view, 15, 32))
+            media.desktop.end_viewer_grant(10, view, self.grant.context)
+            self.assertIsNone(media.desktop.awaiting)
+            media.flush(session)
+            session.desktop_input_packet.assert_not_called()
+
     def test_changed_coordinates_key_or_signature(self):
         def changed(data, index):
             return data[:index] + bytes([data[index] ^ 1]) + data[index+1:]

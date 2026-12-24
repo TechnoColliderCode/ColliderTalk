@@ -41,6 +41,7 @@ class MarkerSigner:
         self.public = self._key.public_key().public_bytes_raw()
         self.code = fingerprint(self.public)
         self.context = None
+        self.ended = False
         self.seen = set()
 
     def challenge(self, data, channel, owner, viewer, sid):
@@ -53,12 +54,20 @@ class MarkerSigner:
             return False
         self.seen.add(context)
         self.context = context
+        self.ended = False
         self.counter = 0
         self.deadline = time.monotonic() + 60
         return True
 
+    def end(self, context):
+        # A notification can only narrow access, never restore a grant.
+        if not self.context or context != self.context or self.ended:
+            return False
+        self.ended = True
+        return True
+
     def proof(self, sid, seq, x, y):
-        if not self.context or time.monotonic() >= self.deadline or self.counter >= 240:
+        if self.ended or not self.context or time.monotonic() >= self.deadline or self.counter >= 240:
             return None
         if sid != _CONTEXT.unpack(self.context)[3]:
             return None
@@ -76,6 +85,7 @@ class MarkerGrant:
         self.code = code
         self.context = _CONTEXT.pack(channel, owner, viewer, sid, secrets.token_bytes(16))
         self.challenge = pack("challenge", self.context + bytes.fromhex(code))
+        self.end_notice = pack("end", self.context)
         self.last = 0
         self.deadline = time.monotonic() + 60
         self.marks = {}

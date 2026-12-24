@@ -984,7 +984,20 @@ class Interop(unittest.TestCase):
             self.wait(peer, "end")
             until(lambda: desktop.marker is not None)
             self.assertEqual(desktop.marker[:2], (10, 5))
-            desktop.revoke()
+            modal = PointerPermission(controls, [client.get_user(uid)])
+            modal.open()
+            until(modal.people.hasFocus)
+            QTest.keyClick(modal.people, Qt.Key.Key_F12,
+                           Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+            self.assertIsNone(desktop.controller)
+            self.assertTrue(modal.people.hasFocus())
+            modal.reject()
+            window.activateWindow()
+            grid._tiles[1].setFocus()
+            tag, end_context = unpack(self.wait(peer, "text_message")["message"])
+            self.assertEqual(tag, "end")
+            self.assertTrue(signer.end(end_context))
+            self.assertIsNone(signer.proof(desktop.session, 62, 10, 5))
             self.assertNotIn("CTPOINT1|", window.server_page.chat_panel.chat_display.toPlainText())
             peer.command("subscribe", userid=client.my_user_id, sublocal=128)
             self.wait(peer, "end")
@@ -1007,6 +1020,10 @@ class Interop(unittest.TestCase):
                     return True
             until(pointed)
             until(lambda: desktop.awaiting is None)
+            peer.command("message", type=4, destuserid=client.my_user_id, content=grant.end_notice)
+            self.wait(peer, "end")
+            until(lambda: view.signer.ended)
+            self.assertFalse(desktop.point(uid, view, 2, 3))
             with patch("desktop_audio.DesktopAudioCapture") as factory:
                 source = factory.return_value
                 source.error = None

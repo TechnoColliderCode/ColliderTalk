@@ -73,7 +73,7 @@ Two independent previews can use TeamTalk to mark a location in the sharer's pre
 1. The viewer opens **Send pointer** and reads the public verification code with the arrow keys. It changes with the viewing session.
 2. The sharer opens **Allow pointing**, chooses a name and ID with the arrow keys, and enters the viewer's 32 hexadecimal characters. Spaces are optional. Verify the complete code with the person through a trusted route, for example in person. A code delivered solely by the same untrusted server cannot establish someone's identity.
 3. Tab to **Allow pointing** and press Space. Escape cancels. The viewer waits for the signed pointing announcement, then sends horizontal and vertical percentages. The sharer sees a marker and hears its location when announcements are available.
-4. To end the 60-second grant early, choose **Revoke pointing** or press **Ctrl+Shift+F12** while ColliderTalk has focus. The shortcut works from chat and is local to ColliderTalk.
+4. To end the 60-second grant early, choose **Revoke pointing** or press **Ctrl+Shift+F12** while ColliderTalk has focus, including in chat or a ColliderTalk dialog. The sharer stops accepting markers immediately. Updated viewers also stop sending signed points when the end notice arrives. If the notice cannot reach the viewer, the grant still expires locally.
 
 This needs both desktop input and private custom messages. If either is unavailable, signed pointing fails. **Allow unverified pointing for older clients** explicitly skips signature checks for preview markers. Leave it unchecked for signed sessions.
 

@@ -61,8 +61,12 @@ class Media:
                     session.send_media(kind, timestamp, body)
             elif kind in (19, 21):
                 uid, sid = parts[:2]
-                if kind == 19 and token is self.desktop.views.get(uid) and token.session == sid:
-                    session.desktop_input_packet(*parts)
+                if kind == 19:
+                    view, context = token
+                    if (view is self.desktop.views.get(uid) and view.session == sid
+                            and view.signer and view.signer.context == context and not view.signer.ended
+                            and (context is None or time.monotonic() < view.signer.deadline)):
+                        session.desktop_input_packet(*parts)
                 elif kind == 21 and self.desktop.controller == uid and self.desktop.session == sid:
                     session.desktop_input_packet(*parts)
             elif kind == 7:
@@ -95,6 +99,10 @@ class Media:
                 self.client.window.server_page.voice_grid.refresh()
 
     def expire(self, now):
+        for uid, view in list(self.desktop.views.items()):
+            signer = view.signer
+            if signer and signer.context and not signer.ended and now >= signer.deadline:
+                self.desktop.end_viewer_grant(uid, view, signer.context)
         if self.desktop.awaiting and now >= self.desktop.awaiting[3]:
             self.desktop.awaiting = None
             self.client.notice("Pointer not acknowledged. Ask the sharer to allow pointing.")

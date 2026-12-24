@@ -4,9 +4,9 @@ import time
 
 from PySide6.QtWidgets import (
     QPushButton, QDialog, QDialogButtonBox, QSpinBox, QFormLayout,
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QComboBox, QLineEdit, QCheckBox
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QComboBox, QLineEdit, QCheckBox
 )
-from PySide6.QtCore import Qt, QRectF
+from PySide6.QtCore import Qt, QRectF, QEvent
 from PySide6.QtGui import QImage, QPainter, QColor, QKeySequence, QShortcut
 
 from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, TEXT, TEXT_DIM, BORDER
@@ -168,6 +168,8 @@ class DesktopViewer(QWidget):
             self.revoke_key.setContext(Qt.ShortcutContext.ApplicationShortcut)
             self.revoke_key.setAutoRepeat(False)
             self.revoke_key.activated.connect(self._revoke)
+            # Qt blocks shortcuts belonging to the main window during modal dialogs.
+            QApplication.instance().installEventFilter(self)
             self.point = QPushButton("Send pointer")
             self.point.clicked.connect(self._point)
             self.stop_sound = QPushButton("Stop shared audio")
@@ -179,6 +181,20 @@ class DesktopViewer(QWidget):
         self.canvas = _DesktopCanvas()
         self.canvas.set_placeholder(tr(server_page.main_window.settings_store, "Waiting For The Screen To Share..."))
         layout.addWidget(self.canvas, 1)
+
+    def eventFilter(self, obj, event):
+        if (event.type() == QEvent.Type.Show and isinstance(obj, QDialog)
+                and obj.isModal() and not hasattr(obj, "_pointer_revoke_key")):
+            window = self.server_page.main_window
+            owner = obj.parent()
+            while owner is not None and owner is not window:
+                owner = owner.parent()
+            if owner is window or obj.parent() is None:
+                shortcut = QShortcut(QKeySequence("Ctrl+Shift+F12"), obj)
+                shortcut.setAutoRepeat(False)
+                shortcut.activated.connect(self._revoke)
+                obj._pointer_revoke_key = shortcut
+        return False
 
     def sync_controls(self, client, uid):
         desktop = client.media.desktop
@@ -195,6 +211,15 @@ class DesktopViewer(QWidget):
             self.grant.setAccessibleDescription("Choose one participant to mark your preview for 60 seconds.")
         self.stop_sound.setVisible(client.is_desktop_audio_sharing())
         self.point.setVisible(uid in desktop.views)
+        view = desktop.views.get(uid)
+        if view and view.signer:
+            if view.signer.ended:
+                status = "Signed pointing ended. Open to read your code for a new grant."
+            elif view.signer.context:
+                status = "Signed pointing is active."
+            else:
+                status = "Open to read your verification code."
+            self.point.setAccessibleDescription(status)
         marker = desktop.marker
         self.canvas.marker = marker if uid == -1 and marker and marker[2] > time.monotonic() else None
         index = self.sharer_combo.findData(uid)
@@ -275,6 +300,10 @@ class DesktopViewer(QWidget):
         form.addRow(buttons)
         if (dialog.exec() and window.client is client and uid == self.server_page.selected_desktop_sharer()
                 and view.session == sid):
+            if view.signer and view.signer.ended:
+                client.notice("Signed pointing ended. Ask the sharer for a new grant.")
+                dialog.deleteLater()
+                return
             x = coords[0].value() * (view.surface.width - 1) // 100
             y = coords[1].value() * (view.surface.height - 1) // 100
             if not desktop.point(uid, view, x, y):
