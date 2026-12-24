@@ -13,6 +13,7 @@ from PySide6.QtCore import QTimer
 
 from independent_audio import Audio, sound_devices
 from independent_media import Media
+from marker_auth import PREFIX as MARKER_PREFIX
 from independent_session import IndependentSession, TransportError, SERVER_FIELDS
 
 DEFAULT_OPUS = "[3,48000,1,2048,10,1,0,32000,1,0,1920,1]"
@@ -272,7 +273,7 @@ class IndependentClient:
             elif event in ("loggedout", "removeuser", "addfile", "removefile", "file_complete"):
                 self.events.put((event, data))
             elif event == "text_message":
-                if data["msg_type"] == 4 and data["message"].startswith("CTPOINT1|"):
+                if data["msg_type"] == 4 and data["message"].startswith(MARKER_PREFIX):
                     self.events.put(("pointer_auth", data))
                 elif data["message"].lstrip().startswith("CTPFP|"):
                     if data["msg_type"] == 4:

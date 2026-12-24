@@ -68,14 +68,14 @@ The preview keeps completed chat and the current draft during automatic reconnec
 
 ### Signed pointing
 
-Two independent previews can use TeamTalk to mark a location in the sharer's preview. Windows clicks and typing remain disabled.
+Use the same updated ColliderTalk independent preview at both ends. Signed pointing marks a location in the sharer's preview. Windows clicks and typing remain disabled.
 
-1. The viewer opens **Send pointer** and reads the public verification code with the arrow keys. It changes with the viewing session.
-2. The sharer opens **Allow pointing**, chooses a name and ID with the arrow keys, and enters the viewer's 32 hexadecimal characters. Spaces are optional. Verify the complete code with the person through a trusted route, for example in person. A code delivered solely by the same untrusted server cannot establish someone's identity.
-3. Tab to **Allow pointing** and press Space. Escape cancels. The viewer waits for the signed pointing announcement, then sends horizontal and vertical percentages. The sharer sees a marker and hears its location when announcements are available.
+1. The viewer opens **Send pointer**. The sharer opens **Allow pointing** and chooses the viewer by name and ID. Both people have a read-only public code they can read with the arrow keys.
+2. Verify both complete codes through a trusted route, for example in person. Each person enters the other person's 32 hexadecimal characters. Spaces and capitalization do not matter. A code delivered solely by an untrusted server cannot establish the person's identity. All pointing messages travel through TeamTalk.
+3. The sharer tabs to **Allow pointing** and presses Space. Escape cancels. Once the invitation arrives and the code matches, the viewer chooses horizontal and vertical percentages and presses **Send pointer**. The sharer sees the marker and can hear its position. The viewer receives a signed confirmation.
 4. To end the 60-second grant early, choose **Revoke pointing** or press **Ctrl+Shift+F12** while ColliderTalk has focus, including in chat or a ColliderTalk dialog. The sharer stops accepting markers immediately. Updated viewers also stop sending signed points when the end notice arrives. If the notice cannot reach the viewer, the grant still expires locally.
 
-This needs both desktop input and private custom messages. If either is unavailable, signed pointing fails. **Allow unverified pointing for older clients** explicitly skips signature checks for preview markers. Leave it unchecked for signed sessions.
+This needs both desktop input and private custom messages. If either is unavailable, signed pointing fails. Earlier previews cannot verify the updated protocol. The optional unverified checkboxes skip identity checks for markers. Leave both unchecked for signed pointing.
 
 Encrypted voice has only passed a synthetic TLS and UDP test. An encrypted TeamTalk Pro server and a separate reference client are still needed. The preview keeps voice disabled when the server supplies no usable channel key. Do not turn off encryption to work around a failed connection.
 

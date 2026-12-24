@@ -64,6 +64,36 @@ class ServerNavigation(unittest.TestCase):
         self.assertFalse(dialog.isVisible())
         self.assertEqual(dialog.result(), 0)
 
+    def test_pointing_verification_focus_and_code_mismatch(self):
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QPushButton
+        from ui.desktop_viewer import PointVerification
+        from marker_auth import MarkerSigner, MarkerGrant, unpack
+        signer = MarkerSigner()
+        grant = MarkerGrant(signer.code, 1, 2, 3, 4)
+        ok = QPushButton()
+        widget = PointVerification(signer, ok)
+        self.addCleanup(widget.close)
+        widget.show()
+        widget.pin.setFocus()
+        self.app.processEvents()
+        self.assertTrue(widget.public.isReadOnly())
+        self.assertIn("viewer", widget.public.accessibleName())
+        self.assertFalse(ok.isEnabled())
+        self.assertTrue(signer.challenge(unpack(grant.challenge)[1], 1, 2, 3, 4))
+        with patch("ui.accessibility.announce") as announce:
+            widget.pin.setText("wrong" * 7)
+            self.assertFalse(ok.isEnabled())
+            self.assertIn("mismatch", announce.call_args.args[0])
+            self.assertFalse(widget.legacy.isEnabled())
+            widget.pin.setText(grant.identity.code.upper())
+            self.assertTrue(ok.isEnabled())
+            self.assertTrue(widget.pin.hasFocus())
+            self.assertFalse(signer.verified)
+            self.assertTrue(signer.end(unpack(grant.end_notice)[1]))
+            widget.refresh()
+            self.assertFalse(ok.isEnabled())
+
     def test_voice_grid_reference_colors(self):
         from ui.style import MAIN_STYLESHEET
 

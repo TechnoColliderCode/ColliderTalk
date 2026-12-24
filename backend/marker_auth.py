@@ -9,7 +9,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 
-PREFIX = "CTPOINT1|"
+PREFIX = "CTPOINT2|"
 _CONTEXT = struct.Struct(">IHHB16s")  # channel, owner, viewer, desktop, grant nonce
 _MARK = struct.Struct("<BBHHII")
 
@@ -30,7 +30,19 @@ def unpack(message):
 
 
 def signed_bytes(context, counter, mark):
-    return b"ColliderTalk/preview-marker/v1\x00" + context + counter + mark
+    return b"ColliderTalk/preview-marker/v2\x00" + context + counter + mark
+
+
+def owner_bytes(tag, context, payload=b""):
+    return b"ColliderTalk/preview-owner/v2/" + tag + b"\x00" + context + payload
+
+
+class MarkerOwner:
+    """Ephemeral sharer identity displayed before a single grant."""
+    def __init__(self):
+        self.key = Ed25519PrivateKey.generate()
+        self.public = self.key.public_key().public_bytes_raw()
+        self.code = fingerprint(self.public)
 
 
 class MarkerSigner:
@@ -41,17 +53,27 @@ class MarkerSigner:
         self.public = self._key.public_key().public_bytes_raw()
         self.code = fingerprint(self.public)
         self.context = None
+        self.verified = False
         self.ended = False
         self.seen = set()
 
     def challenge(self, data, channel, owner, viewer, sid):
-        if len(data) != _CONTEXT.size + 16 or data[-16:].hex() != self.code:
+        if len(data) != _CONTEXT.size + 16 + 32 + 64:
             return False
-        context = data[:-16]
-        if _CONTEXT.unpack(context)[:4] != (channel, owner, viewer, sid):
+        context, signature = data[:-64], data[-64:]
+        if context[-48:-32].hex() != self.code or _CONTEXT.unpack_from(context)[:4] != (channel, owner, viewer, sid):
             return False
         if context in self.seen or len(self.seen) >= 256:
             return False
+        try:
+            public = Ed25519PublicKey.from_public_bytes(context[-32:])
+            public.verify(signature, owner_bytes(b"grant", context))
+        except (InvalidSignature, ValueError):
+            return False
+        if self.context and not self.ended and time.monotonic() < self.deadline:
+            return False
+        self.verified = False
+        self.owner = public
         self.seen.add(context)
         self.context = context
         self.ended = False
@@ -59,17 +81,44 @@ class MarkerSigner:
         self.deadline = time.monotonic() + 60
         return True
 
-    def end(self, context):
-        # A notification can only narrow access, never restore a grant.
-        if not self.context or context != self.context or self.ended:
+    def matches_owner(self, code):
+        if not self.context or self.ended or time.monotonic() >= self.deadline:
+            return False
+        return fingerprint(self.context[-32:]) == code
+
+    def verify_owner(self, code):
+        self.verified = self.matches_owner(code)
+        return self.verified
+
+    def receipt(self, data, seq):
+        if (not self.verified or self.ended or time.monotonic() >= self.deadline
+                or len(data) != 66 or data[:2] != bytes([self.counter, seq])):
+            return False
+        try:
+            self.owner.verify(data[2:], owner_bytes(b"receipt", self.context, data[:2]))
+            return True
+        except InvalidSignature:
+            return False
+
+    def end(self, signature=None):
+        if not self.context or self.ended:
+            return False
+        if signature is None:
+            if time.monotonic() < self.deadline:
+                return False
+            self.ended = True
+            return True
+        try:
+            self.owner.verify(signature, owner_bytes(b"end", self.context))
+        except InvalidSignature:
             return False
         self.ended = True
         return True
 
     def proof(self, sid, seq, x, y):
-        if self.ended or not self.context or time.monotonic() >= self.deadline or self.counter >= 240:
+        if self.ended or not self.verified or time.monotonic() >= self.deadline or self.counter >= 240:
             return None
-        if sid != _CONTEXT.unpack(self.context)[3]:
+        if sid != _CONTEXT.unpack_from(self.context)[3]:
             return None
         self.counter += 1
         counter = bytes([self.counter])
@@ -81,15 +130,23 @@ class MarkerSigner:
 class MarkerGrant:
     """Match a signed TeamTalk custom message and UDP marker, in either order."""
 
-    def __init__(self, code, channel, owner, viewer, sid):
+    def __init__(self, code, channel, owner, viewer, sid, identity=None):
         self.code = code
-        self.context = _CONTEXT.pack(channel, owner, viewer, sid, secrets.token_bytes(16))
-        self.challenge = pack("challenge", self.context + bytes.fromhex(code))
-        self.end_notice = pack("end", self.context)
+        self.identity = identity or MarkerOwner()
+        self.context = (_CONTEXT.pack(channel, owner, viewer, sid, secrets.token_bytes(16))
+                        + bytes.fromhex(code) + self.identity.public)
+        key = self.identity.key
+        self.challenge = pack("challenge", self.context + key.sign(owner_bytes(b"grant", self.context)))
+        self.end_notice = pack("end", key.sign(owner_bytes(b"end", self.context)))
         self.last = 0
         self.deadline = time.monotonic() + 60
         self.marks = {}
         self.proofs = {}
+
+    def receipt(self, seq):
+        payload = bytes([self.last, seq])
+        signature = self.identity.key.sign(owner_bytes(b"receipt", self.context, payload))
+        return pack("receipt", payload + signature)
 
     def match(self, data, proof=False):
         now = time.monotonic()
@@ -108,7 +165,7 @@ class MarkerGrant:
             if len(data) != _MARK.size:
                 return
             sid, seq, _, _, key, state = _MARK.unpack(data)
-            if sid != _CONTEXT.unpack(self.context)[3] or key != 0xffffffff or state:
+            if sid != _CONTEXT.unpack_from(self.context)[3] or key != 0xffffffff or state:
                 return
             self.marks[seq] = (now + 2, data)
         if seq not in self.marks or seq not in self.proofs:

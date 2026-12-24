@@ -144,7 +144,7 @@ class Desktop:
         self.auth = None
         self.sequence = secrets.randbelow(256)
 
-    def grant(self, uid, code):
+    def grant(self, uid, code, identity=None):
         client = self.media.client
         user = client.get_user(uid)
         if code is not None and (len(code) != 32 or any(c not in "0123456789abcdef" for c in code)):
@@ -159,7 +159,7 @@ class Desktop:
         self.expires = time.monotonic() + 60
         self.next_point = 0
         if code is not None:
-            self.auth = MarkerGrant(code, client.my_channel_id, client.my_user_id, uid, self.session)
+            self.auth = MarkerGrant(code, client.my_channel_id, client.my_user_id, uid, self.session, identity)
             if not client._command("message", type=4, destuserid=uid, content=self.auth.challenge):
                 self.revoke()
                 return False
@@ -177,13 +177,13 @@ class Desktop:
                 client._command("message", type=4, destuserid=uid, content=grant.end_notice)
             client.notice("Shared pointer access ended.")
 
-    def end_viewer_grant(self, uid, view, context):
-        if view.signer.end(context):
+    def end_viewer_grant(self, uid, view, signature=None):
+        if view.signer.end(signature):
             if self.awaiting and self.awaiting[0] == uid:
                 self.awaiting = None
             self.media.client.notice("Signed pointing ended. Ask the sharer for a new grant.")
 
-    def point(self, uid, view, x, y):
+    def point(self, uid, view, x, y, *, legacy=False):
         client = self.media.client
         account = client.my_account_info()
         if (not view or view is not self.views.get(uid) or not view.surface or not view.signer
@@ -191,8 +191,10 @@ class Desktop:
                 or not (0 <= x < view.surface.width and 0 <= y < view.surface.height)
                 or (account.get("user_type") != 2 and not account.get("user_rights", 0) & 32768)):
             return False
+        if legacy != (view.signer.context is None):
+            return False
         self.sequence = (self.sequence + 1) % 256
-        if view.signer and view.signer.context:
+        if not legacy:
             proof = view.signer.proof(view.session, self.sequence, x, y)
             if not proof or not client._command("message", type=4, destuserid=uid, content=proof):
                 client.notice("Signed pointing expired. Ask for a new grant.")
@@ -219,15 +221,23 @@ class Desktop:
                 self._marker(uid, data, proof=True)
         elif tag == "end" and (view := self.views.get(uid)) and view.signer:
             self.end_viewer_grant(uid, view, data)
+        elif tag == "receipt" and (view := self.views.get(uid)) and view.signer:
+            if (self.awaiting and self.awaiting[:2] == (uid, view.session)
+                    and time.monotonic() < self.awaiting[3] and view.signer.receipt(data, self.awaiting[2])):
+                self.awaiting = None
+                client.notice("Sharer confirmed the signed pointer.")
         elif tag == "challenge" and (view := self.views.get(uid)) and view.signer:
             if view.signer.challenge(data, client.my_channel_id, uid, client.my_user_id, view.session):
-                client.notice("Signed pointing ready for this screen.")
+                client.notice("Pointing invitation received. Verify the sharer's code in Send pointer.")
 
     def pointer_input(self, uid, kind, body):
         data = fields(body)[1]
         now = time.monotonic()
         client = self.media.client
         if kind == 21:
+            view = self.views.get(uid)
+            if not view or (view.signer and view.signer.context):
+                return
             if self.awaiting and (uid, *data) == self.awaiting[:3] and now < self.awaiting[3]:
                 self.awaiting = None
                 client.notice("Pointer acknowledged.")
@@ -254,6 +264,8 @@ class Desktop:
         self.last_sequence = seq
         self.next_point = now + .25
         self.marker = (x, y, now + 4)
+        if self.auth:
+            client._command("message", type=4, destuserid=uid, content=self.auth.receipt(seq))
         self.media.send.append((client.my_channel_id, self, 21, clock(), (uid, sid, seq)))
         label = "Signed pointer" if self.auth else "Unverified pointer"
         client.notice(f"{label} at {x * 100 // self.previous.shape[1]} percent across, "

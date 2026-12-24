@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QPushButton, QDialog, QDialogButtonBox, QSpinBox, QFormLayout,
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QComboBox, QLineEdit, QCheckBox
 )
-from PySide6.QtCore import Qt, QRectF, QEvent
+from PySide6.QtCore import Qt, QRectF, QEvent, QTimer
 from PySide6.QtGui import QImage, QPainter, QColor, QKeySequence, QShortcut
 
 from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, TEXT, TEXT_DIM, BORDER
@@ -65,6 +65,14 @@ class _DesktopCanvas(QWidget):
         painter.end()
 
 
+def public_code(code, role):
+    field = QLineEdit(" ".join(code[i:i+4] for i in range(0, len(code), 4)))
+    field.setReadOnly(True)
+    field.setAccessibleName(f"Your {role} verification code")
+    field.setAccessibleDescription("Read with the arrow keys. Verify the full code with the other person through a trusted route.")
+    return field
+
+
 class PointerPermission(QDialog):
     def __init__(self, parent, users):
         super().__init__(parent)
@@ -82,10 +90,14 @@ class PointerPermission(QDialog):
         for user in users:
             self.people.addItem(f"{user.get('nickname') or 'User'} (ID {user['user_id']})", user["user_id"])
         form.addRow("&Participant", self.people)
+        from marker_auth import MarkerOwner
+        self.identity = MarkerOwner()
+        self.public = public_code(self.identity.code, "sharer")
+        form.addRow("Your &sharer code", self.public)
         self.code = QLineEdit()
         self.code.setMaxLength(64)
         self.code.setAccessibleName("Viewer verification code, 32 hexadecimal characters")
-        hint = ("Ask the viewer to open Send pointer. Verify their code through a trusted source. "
+        hint = ("Ask the viewer to open Send pointer. Exchange both codes through a trusted source. "
                 "A code from this server alone cannot confirm their identity.")
         self.code.setAccessibleDescription(hint)
         explanation = QLabel(hint)
@@ -120,8 +132,61 @@ class PointerPermission(QDialog):
     def _update(self):
         code = self.verification_code()
         self.code.setEnabled(code is not None)
+        self.public.setEnabled(code is not None)
         valid = code is None or (len(code) == 32 and all(c in "0123456789abcdef" for c in code))
         self.allow.setEnabled(self.people.currentIndex() > 0 and valid)
+
+
+class PointVerification(QWidget):
+    """Do not silently switch to an unsigned marker while waiting for a grant."""
+    def __init__(self, signer, ok):
+        super().__init__()
+        self.signer, self.ok = signer, ok
+        form = QFormLayout(self)
+        form.setContentsMargins(0, 0, 0, 0)
+        self.public = public_code(signer.code, "viewer")
+        form.addRow("Your &viewer code", self.public)
+        self.pin = QLineEdit()
+        self.pin.setMaxLength(64)
+        self.pin.setAccessibleName("Sharer verification code, 32 hexadecimal characters")
+        self.pin.setAccessibleDescription("Enter the full code you verified with the sharer through a trusted route.")
+        form.addRow("&Sharer code", self.pin)
+        self.legacy = QCheckBox("Send an &unverified marker to an older client")
+        form.addRow(self.legacy)
+        self.status = QLabel()
+        form.addRow(self.status)
+        self.pin.textChanged.connect(self.refresh)
+        self.legacy.toggled.connect(self.refresh)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(200)
+        self.refresh()
+
+    def refresh(self):
+        signer = self.signer
+        legacy = not signer.context and self.legacy.isChecked()
+        self.legacy.setEnabled(not signer.context)
+        self.pin.setEnabled(not legacy and not signer.verified and not signer.ended)
+        code = "".join(self.pin.text().lower().split())
+        if signer.ended:
+            message = "Pointing ended. Ask for a new grant."
+        elif legacy:
+            message = "Unverified marker only."
+        elif not signer.context:
+            message = "Waiting for the sharer's invitation."
+        elif signer.verified or signer.matches_owner(code):
+            message = "Sharer code matches."
+        elif len(code) >= 32:
+            message = "Code mismatch. Check the sharer's code."
+        else:
+            message = "Enter the sharer's code."
+        if self.status.text() != message:
+            self.status.setText(message)
+            self.pin.setAccessibleDescription(message)
+            if self.isVisible():
+                from .accessibility import announce
+                announce(message)
+        self.ok.setEnabled(legacy or ((signer.verified or signer.matches_owner(code)) and not signer.ended))
 
 
 class DesktopViewer(QWidget):
@@ -215,8 +280,10 @@ class DesktopViewer(QWidget):
         if view and view.signer:
             if view.signer.ended:
                 status = "Signed pointing ended. Open to read your code for a new grant."
-            elif view.signer.context:
+            elif view.signer.verified:
                 status = "Signed pointing is active."
+            elif view.signer.context:
+                status = "Open and verify the sharer's code."
             else:
                 status = "Open to read your verification code."
             self.point.setAccessibleDescription(status)
@@ -255,12 +322,12 @@ class DesktopViewer(QWidget):
         dialog = PointerPermission(self, choices)
         ok = dialog.exec()
         uid, label = dialog.people.currentData(), dialog.people.currentText()
-        code = dialog.verification_code()
+        code, identity = dialog.verification_code(), dialog.identity
         dialog.deleteLater()
         if ok and client is window.client:
             if generation != desktop.permission_generation:
                 client.notice("Participants or screen share changed. Pointing was not granted.")
-            elif uid and desktop.grant(uid, code):
+            elif uid and desktop.grant(uid, code, identity):
                 self.sync_controls(client, self.server_page.selected_desktop_sharer())
                 mode = "Signature required" if code else "Unverified pointing"
                 client.notice(f"{mode} for {label} for 60 seconds. Ctrl+Shift+F12 revokes pointing.")
@@ -273,19 +340,20 @@ class DesktopViewer(QWidget):
         uid = self.server_page.selected_desktop_sharer()
         desktop = client.media.desktop
         view = desktop.views.get(uid)
-        if not view or not view.surface:
+        if not view or not view.surface or not view.signer:
             return
         sid = view.session
         dialog = QDialog(self)
         dialog.setWindowTitle("Send pointer to sharer's preview")
         form = QFormLayout(dialog)
-        if view.signer:
-            code = view.signer.code
-            public = QLineEdit(" ".join(code[i:i+4] for i in range(0, len(code), 4)))
-            public.setReadOnly(True)
-            public.setAccessibleName("Your public verification code for this screen")
-            public.setAccessibleDescription("Use the arrow keys to read the code. Give it to the sharer through a trusted route.")
-            form.addRow("&Verification code", public)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        signer = view.signer
+        send = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        send.setText("&Send pointer")
+        send.setAutoDefault(False)
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
+        verification = PointVerification(signer, send)
+        form.addRow(verification)
         coords = []
         for label in ("Percent &across", "Percent &down"):
             spin = QSpinBox()
@@ -294,19 +362,24 @@ class DesktopViewer(QWidget):
             spin.setValue(50)
             form.addRow(label, spin)
             coords.append(spin)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
+        verification.public.setFocus()
         if (dialog.exec() and window.client is client and uid == self.server_page.selected_desktop_sharer()
-                and view.session == sid):
+                and view.session == sid and view.signer is signer):
             if view.signer and view.signer.ended:
                 client.notice("Signed pointing ended. Ask the sharer for a new grant.")
                 dialog.deleteLater()
                 return
+            if signer.context and not signer.verified and not signer.verify_owner(
+                    "".join(verification.pin.text().lower().split())):
+                client.notice("Sharer code did not match. No marker sent.")
+                dialog.deleteLater()
+                return
             x = coords[0].value() * (view.surface.width - 1) // 100
             y = coords[1].value() * (view.surface.height - 1) // 100
-            if not desktop.point(uid, view, x, y):
+            if not desktop.point(uid, view, x, y, legacy=not signer.context and verification.legacy.isChecked()):
                 client.notice("Cannot send pointer. Check desktop input rights and the active share.")
         dialog.deleteLater()
 

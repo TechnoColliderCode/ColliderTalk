@@ -102,7 +102,7 @@ class Media:
         for uid, view in list(self.desktop.views.items()):
             signer = view.signer
             if signer and signer.context and not signer.ended and now >= signer.deadline:
-                self.desktop.end_viewer_grant(uid, view, signer.context)
+                self.desktop.end_viewer_grant(uid, view)
         if self.desktop.awaiting and now >= self.desktop.awaiting[3]:
             self.desktop.awaiting = None
             self.client.notice("Pointer not acknowledged. Ask the sharer to allow pointing.")
