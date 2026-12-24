@@ -30,6 +30,7 @@ class ServerNavigation(unittest.TestCase):
         )
         self.users = client.server_users()
         client.channel_users = lambda channel: self.users
+        client.get_user = lambda uid: next((user for user in self.users if user["user_id"] == uid), None)
         self.page = ServerPage(SimpleNamespace(settings_store=settings, client=client))
         self.addCleanup(self.page.close)
         self.page.resize(1450, 820)
@@ -296,12 +297,40 @@ class ServerNavigation(unittest.TestCase):
         main.settings_store.get = dict(user_audio={key: {"muted_voice": True}},
             user_subscriptions={key: SUBSCRIBE_ALL ^ SUBSCRIBE_USER_MSG}).get
         page.apply_user_subscriptions(self.users[1])
-        client.set_user_muted.assert_called_once_with(2, True)
+        client.set_user_muted.assert_not_called()
         client.unsubscribe_user.assert_called_once_with(2, SUBSCRIBE_USER_MSG)
         page._dm_parts[2] = "unfinished"
         self.assertFalse(page.accepts_message(dict(from_user_id=2, msg_type=1)))
         self.assertFalse(page._dm_parts)
         self.assertTrue(page.accepts_message(dict(from_user_id=2, msg_type=2)))
+
+    def test_mute_menu_reads_current_stream_state_by_user_id(self):
+        from unittest.mock import Mock, patch
+        from ui.user_actions import UserActions
+        page = self.page
+        main = page.main_window
+        main.independent = True
+        client = main.client
+        for user in self.users:
+            user.update(username="shared", client_name="same client", is_muted=False, is_media_muted=False)
+        client.get_user = lambda uid: next((user for user in self.users if user["user_id"] == uid), None)
+        client.set_user_muted = Mock(side_effect=lambda uid, muted, stream="voice":
+            client.get_user(uid).update({"is_media_muted" if stream == "media" else "is_muted": muted}) or True)
+        key = page.user_audio_key(self.users[0])
+        main.settings_store.get = dict(user_audio={key: {"muted_voice": True, "muted_media": True}}).get
+        main.settings_store.set = Mock()
+        page.on_user_update = Mock()
+        selected = UserActions(page, self.users[0], page)
+        other = UserActions(page, self.users[1], page)
+        with patch("ui.user_actions.announce"):
+            self.assertFalse(selected._stream_muted("media"))
+            selected._set_stream_mute("media", True)
+            self.assertTrue(selected._stream_muted("media"))
+            self.assertFalse(other._stream_muted("media"))
+            self.assertFalse(selected._stream_muted("voice"))
+            selected._set_stream_mute("media", False)
+            self.assertFalse(selected._stream_muted("media"))
+        main.settings_store.set.assert_not_called()
 
     def test_moderation_menu_uses_actual_rights(self):
         from ui.user_actions import UserActions

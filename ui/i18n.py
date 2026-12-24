@@ -568,6 +568,8 @@ TRANSLATIONS = {
         "Voice muted for {name}.": "Voz silenciada para {name}.",
         "Voice unmuted for {name}.": "Voz sin silenciar para {name}.",
         "Media file muted for {name}.": "Archivo multimedia silenciado para {name}.",
+        "Media file muted": "Archivo multimedia silenciado",
+        "Could not change this client's mute state.": "No se pudo cambiar el estado de silencio de este cliente.",
         "Media file unmuted for {name}.": "Archivo multimedia sin silenciar para {name}.",
         "Press Enter or the Menu key to open options": "Pulsa Enter o la tecla Menú para abrir las opciones",
         "{index} of {total}": "{index} de {total}",

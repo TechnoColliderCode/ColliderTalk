@@ -606,6 +606,8 @@ class ChannelSidebar(QWidget):
         acc = tr(s, "User {name}", name=name)
         if muted:
             acc += ", " + tr(s, "muted")
+        if user.get("is_media_muted", False):
+            acc += ", " + tr(s, "Media file muted")
         status_msg = (user.get("status_message") or "").strip()
         if status_msg:
             acc += ", " + status_msg

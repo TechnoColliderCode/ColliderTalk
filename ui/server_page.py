@@ -901,12 +901,9 @@ class ServerPage(QWidget):
         mask = self.user_subscriptions(user)
         disabled = SUBSCRIBE_ALL & ~mask
         client = self.main_window.client
-        if client and getattr(self.main_window, "independent", False):
-            pref = self.user_audio_pref(user)
-            if "muted_media" in pref:
-                client.set_user_muted(uid, pref["muted_media"], stream="media")
-            if "muted_voice" in pref:
-                client.set_user_muted(uid, pref["muted_voice"])
+        # Legacy username-keyed audio records cannot identify an individual
+        # connection when several clients use the same TeamTalk account.
+        # Local mutes belong to the independent client's live mixer instead.
         if not disabled:
             return
         if client:

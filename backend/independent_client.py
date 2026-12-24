@@ -532,7 +532,8 @@ class IndependentClient:
         media_left, media_right = mix.stereo.get(-user_id, (True, True))
         return dict(user, is_camera_on=user_id in self.media.frames,
                     volume_media=int(mix.levels.get(-user_id, 1.0)*1000),
-                    stereo_media_left=media_left, stereo_media_right=media_right, is_talking=user_id in self._talking, is_muted=user_id in mix.muted,
+                    stereo_media_left=media_left, stereo_media_right=media_right, is_talking=user_id in self._talking,
+                    is_muted=user_id in mix.muted, is_media_muted=-user_id in mix.muted,
                     volume_voice=int(mix.levels.get(user_id, 1.0)*1000),
                     stereo_voice_left=left, stereo_voice_right=right)
 
@@ -663,14 +664,21 @@ class IndependentClient:
         return True
 
     def set_user_muted(self, user_id, muted, stream="voice"):
+        if user_id <= 0 or user_id not in self._users:
+            return False
         if stream == "media":
             user_id = -user_id
         elif stream != "voice":
             return False
         mix = self.audio.mixer
+        if bool(muted) == (user_id in mix.muted):
+            return True
+        # Drop queued samples and restart sequence tracking for only this
+        # user's selected stream. The next packet can play immediately.
+        mix.frames.pop(user_id, None)
+        mix.sequence.pop(user_id, None)
         if muted:
             mix.muted.add(user_id)
-            mix.frames.pop(user_id, None)
         else:
             mix.muted.discard(user_id)
         return True

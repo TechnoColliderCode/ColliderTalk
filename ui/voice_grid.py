@@ -303,6 +303,8 @@ class UserTile(QFrame):
 
         s = self.server_page.main_window.settings_store if self.server_page else None
         parts = [f"{name}, {status}"]
+        if u.get("is_media_muted", False):
+            parts.append(tr(s, "Media file muted"))
         if u.get("status_message"):
             parts.append(u["status_message"])
         if self._camera_on or bool(u.get("is_camera_on", False)):

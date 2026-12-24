@@ -95,12 +95,12 @@ class UserActions:
         voice_action = mute_menu.addAction(tr(s, "Mute Voice"))
         voice_action.setCheckable(True)
         voice_action.setChecked(self._stream_muted("voice"))
-        voice_action.triggered.connect(lambda: self._set_stream_mute("voice"))
+        voice_action.triggered.connect(lambda checked: self._set_stream_mute("voice", checked))
 
         media_action = mute_menu.addAction(tr(s, "Mute Media File"))
         media_action.setCheckable(True)
         media_action.setChecked(self._stream_muted("media"))
-        media_action.triggered.connect(lambda: self._set_stream_mute("media"))
+        media_action.triggered.connect(lambda checked: self._set_stream_mute("media", checked))
 
         if not self.is_me and uid:
             menu.addSeparator()
@@ -346,6 +346,11 @@ class UserActions:
         dlg.exec()
 
     def _stream_muted(self, stream):
+        if self.independent:
+            client = self._get_client()
+            current = client.get_user(self.user.get("user_id", 0)) if client and client is self._session else None
+            field = "is_media_muted" if stream == "media" else "is_muted"
+            return bool(current and current.get(field, False))
         pref = {}
         if self.server_page is not None:
             pref = self.server_page.user_audio_pref(self.user)
@@ -357,14 +362,19 @@ class UserActions:
             return bool(pref.get("muted", False))
         return bool(self.user.get("is_muted", False))
 
-    def _set_stream_mute(self, stream):
+    def _set_stream_mute(self, stream, muted=None):
         uid = self.user.get("user_id", 0)
         name = self.user.get("nickname", "") or self.user.get("username", "Unknown")
         client = self._get_client()
         if client and uid:
-            muted = not self._stream_muted(stream)
-            client.set_user_muted(uid, muted, stream=stream)
-            if self.server_page is not None:
+            if self.independent and client is not self._session:
+                return
+            if muted is None:
+                muted = not self._stream_muted(stream)
+            if client.set_user_muted(uid, muted, stream=stream) is False:
+                announce(tr(self.server_page.main_window.settings_store, "Could not change this client's mute state."))
+                return
+            if self.server_page is not None and not self.independent:
                 if stream == "media":
                     self.server_page.save_user_audio_pref(self.user, muted_media=muted)
                 else:
@@ -375,7 +385,10 @@ class UserActions:
             else:
                 key = "Voice muted for {name}." if muted else "Voice unmuted for {name}."
             announce(tr(s, key, name=name))
-            self._changed()
+            if self.independent:
+                self.server_page.on_user_update(client.get_user(uid) or {})
+            else:
+                self._changed()
 
     def _toggle_subscription(self, bit, label):
         sp = self.server_page

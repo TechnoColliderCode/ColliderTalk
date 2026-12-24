@@ -586,7 +586,7 @@ class Interop(unittest.TestCase):
 
         until(lambda: client.logged_in and client.my_channel_id)
         until(lambda: not client.get_user(peer.user_id)["local_subscriptions"] & SUBSCRIBE_USER_MSG)
-        self.assertTrue(client.get_user(peer.user_id)["is_muted"])
+        self.assertFalse(client.get_user(peer.user_id)["is_muted"])
         page._show_server_management()
         dialog = page.server_management_page
         table = dialog.accounts_table
@@ -861,6 +861,107 @@ class Interop(unittest.TestCase):
             fallback.assert_not_called()
         source.set_volume(0)
         self.assertEqual(source._to_pcm16(bytes([127]*4), audio.WAVE_FORMAT_PCM, 16, 2, 48000), bytes(4))
+
+    def test_mute_menu_isolated_for_clients_sharing_one_account(self):
+        from independent_audio import Audio
+        from store import ServerEntry
+        from ui.accessibility import AccessibleMenu
+        from ui.main_window import MainWindow
+        from ui.user_actions import UserActions
+
+        self.enterContext(patch("ui.speech.speak"))
+        self.enterContext(patch("ui.user_actions.announce"))
+        self.enterContext(patch("sounds.play_event"))
+        self.enterContext(patch("independent_client.sound_devices", return_value=([], 0, 0)))
+        self.enterContext(patch.object(Audio, "play"))
+        self.enterContext(patch("monitor.MonitorService.start_service"))
+        first, second = self.login("Streaming client"), self.login("Speaking client")
+        window = MainWindow(independent=True)
+        self.addCleanup(window.close)
+        previous = window.settings_store.get("user_audio", {})
+        self.addCleanup(window.settings_store.set, "user_audio", previous)
+        # The previous format was ambiguous, even for accounts with the same
+        # nickname and client software. Never restore it onto both users.
+        window.settings_store.set("user_audio", {f"127.0.0.1:{self.port}::tester":
+                                  {"muted_voice": True, "muted_media": True}})
+        window.show()
+        window.connect_to_server(ServerEntry(name="Local mute fixture", host="127.0.0.1", tcp_port=self.port,
+            udp_port=self.port, username="manager", password=self.password))
+        client, page = window.client, window.server_page
+        a, b = first.user_id, second.user_id
+        mix = client.audio.mixer
+
+        def until(check):
+            deadline = time.monotonic() + 5
+            while not check() and time.monotonic() < deadline:
+                QTest.qWait(15)
+            self.assertTrue(check())
+
+        def mute_action(uid, label):
+            menu = AccessibleMenu(page)
+            UserActions(page, client.get_user(uid), page).build_menu(menu)
+            submenu = next(action.menu() for action in menu.actions() if action.text() == "Mute")
+            return menu, next(action for action in submenu.actions() if action.text() == label)
+
+        def state(uid, field):
+            return client.get_user(uid)[field]
+
+        until(lambda: client.logged_in and client.audio.active and client.get_user(a) and client.get_user(b))
+        self.assertEqual(client.get_user(a)["username"], client.get_user(b)["username"])
+        self.assertEqual(client.get_user(a)["client_name"], client.get_user(b)["client_name"])
+        self.assertFalse(state(a, "is_muted") or state(b, "is_muted"))
+        self.assertFalse(state(a, "is_media_muted") or state(b, "is_media_muted"))
+        initial_subscriptions = (client.get_user(a)["local_subscriptions"], client.get_user(b)["local_subscriptions"])
+
+        menu, action = mute_action(a, "Mute Media File")
+        self.assertFalse(action.isChecked())
+        action.trigger()
+        self.assertTrue(state(a, "is_media_muted"))
+        self.assertFalse(state(b, "is_media_muted"))
+        self.assertFalse(state(a, "is_muted"))
+        menu, action = mute_action(b, "Mute Media File")
+        self.assertFalse(action.isChecked())
+        tile = next(tile for tile in page.voice_grid._tiles if tile.user["user_id"] == a)
+        self.assertIn("Media file muted", tile.accessibleName())
+
+        late = self.login("Another client on the same account")
+        until(lambda: client.get_user(late.user_id))
+        self.assertFalse(state(late.user_id, "is_media_muted"))
+        samples = mix.samples
+        pcm = [int(6000 * math.sin(i / 12)) for i in range(samples)]
+        first.send_media_audio(pcm)
+        second.send_media_audio(pcm)
+        until(lambda: -a in mix.sequence and -b in mix.frames)
+        self.assertNotIn(-a, mix.frames)
+        self.assertGreater(mix.mix().max(), 500)
+
+        menu, action = mute_action(a, "Mute Media File")
+        self.assertTrue(action.isChecked())
+        action.trigger()
+        self.assertFalse(state(a, "is_media_muted"))
+        first.send_media_audio(pcm)
+        second.send_media_audio(pcm)
+        until(lambda: -a in mix.frames and -b in mix.frames)
+        self.assertGreater(mix.mix().max(), 500)
+
+        menu, action = mute_action(b, "Mute Voice")
+        action.trigger()
+        self.assertTrue(state(b, "is_muted"))
+        self.assertFalse(state(a, "is_muted") or state(b, "is_media_muted"))
+        first.send_voice(pcm)
+        second.send_voice(pcm)
+        until(lambda: a in mix.frames and b in mix.sequence)
+        self.assertNotIn(b, mix.frames)
+        menu, action = mute_action(b, "Mute Voice")
+        self.assertTrue(action.isChecked())
+        action.trigger()
+        second.send_voice(pcm)
+        until(lambda: b in mix.frames)
+        self.assertFalse(state(b, "is_muted"))
+        self.assertEqual((client.get_user(a)["local_subscriptions"], client.get_user(b)["local_subscriptions"]),
+                         initial_subscriptions)
+        self.assertTrue(client.connected)
+        self.assertIs(window.client, client)
 
     def test_synthetic_camera_and_media_file(self):
         from ui.main_window import MainWindow
