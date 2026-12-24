@@ -192,6 +192,9 @@ class SettingsPage(QWidget):
         self._add_nav_item("Preferences", prefs)
 
         sound = self._build_sound_page()
+        if getattr(self.main_window, "independent", False):
+            from .admin_fields import scrollable
+            sound = scrollable(sound)
         self._add_nav_item("Sound Configuration", sound)
 
         # 2. Change Nickname
@@ -580,6 +583,14 @@ class SettingsPage(QWidget):
             cb.setChecked(bool(self.main_window.settings_store.get(key, True)))
             cb.setStyleSheet(f"color: {TEXT}; font-size: 13px;")
             layout.addWidget(cb)
+        if getattr(self.main_window, "independent", False):
+            self.channel_gain_cb = QCheckBox("Use the channel's automatic gain target when available")
+            self.channel_gain_cb.setAccessibleDescription(
+                "Optional. A change in the channel target while transmitting mutes your microphone until you unmute.")
+            self.channel_gain_cb.setChecked(bool(self.main_window.settings_store.get("follow_channel_agc", False)))
+            self.channel_gain_cb.setEnabled(self.agc_cb.isChecked())
+            self.agc_cb.toggled.connect(self.channel_gain_cb.setEnabled)
+            layout.addWidget(self.channel_gain_cb)
 
         self.voice_activation_enabled_cb = QCheckBox(tr(self.main_window.settings_store, "Enable Voice Activation (off by default)"))
         self.voice_activation_enabled_cb.setChecked(bool(self.main_window.settings_store.get("voice_activation", False)))
@@ -782,6 +793,8 @@ class SettingsPage(QWidget):
         self.main_window.settings_store.set("output_device", output_id)
         self.main_window.settings_store.set("echo_cancellation", self.echo_cb.isChecked())
         self.main_window.settings_store.set("agc", self.agc_cb.isChecked())
+        if hasattr(self, "channel_gain_cb"):
+            self.main_window.settings_store.set("follow_channel_agc", self.channel_gain_cb.isChecked())
         self.main_window.settings_store.set("denoise", self.denoise_cb.isChecked())
         self.main_window.settings_store.set("voice_activation", self.voice_activation_enabled_cb.isChecked())
         self.main_window.settings_store.set("voice_activation_level", self.voice_activation_slider.value() / 100.0)

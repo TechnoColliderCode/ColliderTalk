@@ -56,6 +56,7 @@ class IndependentClient:
         self._voice_error = ""
         self._thread = None
         self.audio = Audio(self._transmit, self.notice, self._mute)
+        self.follow_channel_agc = False
         self.media = Media(self)
         self.timer = QTimer(self.audio)
         self.timer.setInterval(10)
@@ -405,6 +406,7 @@ class IndependentClient:
             elif self.audio.enabled and (reason := self._mic_blocker()):
                 self._mute()
                 self.notice(reason)
+            self._sync_channel_gain()
             name, data = "channel_update", {}
         elif name == "membership":
             if self.audio.recording:
@@ -539,6 +541,7 @@ class IndependentClient:
     def _reset_audio(self, samples):
         self.media.reset()
         self._mute()
+        self._sync_channel_gain()
         self.incoming.clear()
         self._talking.clear()
         self.audio.joined(bool(samples), samples)
@@ -650,8 +653,22 @@ class IndependentClient:
         self.audio.activation = bool(enabled)
         self.audio.threshold = float(level_float)
 
+    def _sync_channel_gain(self):
+        target = 10000
+        if self.my_channel_id and self.follow_channel_agc and self.audio.processing[1]:
+            enabled, level = self.channel_details(self.my_channel_id).get("audiocfg", (0, 0))
+            if enabled and type(level) is int and 1 <= level <= 32000:
+                target = level
+        if self.audio.agc_target != target:
+            if self.audio.enabled:
+                self._mute()
+                self.notice("Channel gain changed. Microphone muted. Unmute to use the new level.")
+            self.audio.agc_target = target
+
     def apply_audio_settings(self, settings):
         self.audio.set_processing(settings)
+        self.follow_channel_agc = bool(settings.get("follow_channel_agc", self.follow_channel_agc))
+        self._sync_channel_gain()
         self.audio.gain = float(settings.get("input_gain", 1.0))
         self.audio.mixer.volume = max(0, min(100, float(settings.get("output_volume", 100)))) / 100
 
@@ -794,7 +811,7 @@ class IndependentClient:
         params = {k: fields[k] for k in ("name", "topic", "password") if k in fields}
         if "max_users" in fields:
             params["maxusers"] = fields["max_users"]
-        for key in ("oppassword", "diskquota", "voicetot", "mediafiletot", "switchdelay", "userdata", "audiocodec"):
+        for key in ("oppassword", "diskquota", "voicetot", "mediafiletot", "switchdelay", "userdata", "audiocodec", "audiocfg"):
             if key in fields:
                 params[key] = fields[key]
         if "mode_mask" in fields:

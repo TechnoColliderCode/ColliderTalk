@@ -113,6 +113,7 @@ class Audio(QObject):
         self.capture = bytearray()
         self.processor = None
         self.processing = (False, False, False)
+        self.agc_target = 10000
         self.retry_at = 0.0
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -133,7 +134,7 @@ class Audio(QObject):
             self.processor = None
         if self.source and any(self.processing):
             try:
-                self.processor = Processor(*self.processing)
+                self.processor = Processor(*self.processing, target=self.agc_target)
             except (OSError, RuntimeError, AttributeError):
                 self.notice("Speech processing unavailable. Using unprocessed microphone audio.")
 

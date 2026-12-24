@@ -60,6 +60,8 @@ The preview uses the same three-column view, keyboard shortcuts, voice grid and 
 
 In Sound settings, you can enable echo cancellation, automatic gain control and denoising. These have been tested with synthetic audio only. Use headphones until you have checked echo cancellation on your own setup.
 
+**Use the channel's automatic gain target when available** is off by default. It requires local automatic gain control. If you opt in, SpeexDSP uses the channel target with an 18 dB gain cap. A target change while transmitting mutes your microphone. Unmute when ready. Leaving the channel restores the local target. An authorized administrator can set or clear the target in **Channel Properties > Channel modes and limits**.
+
 The preview keeps completed chat and the current draft during automatic reconnection. Direct messages open without moving keyboard focus. Saved private history is local, in plain text, scoped to the server and the two account names. Anonymous conversations and messages between connections using the same account stay in memory only. Earlier files identified only by numeric user ID are left untouched and are no longer loaded by the preview.
 
 **Servers and DMs stay visible during a call.** Switch views without leaving the channel. Use the current server button between them to return to the channel list. The microphone, camera and shared screen can remain live while browsing. Check the button's accessible name for their state. Choosing a different server asks before leaving the call.

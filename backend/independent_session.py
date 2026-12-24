@@ -367,6 +367,16 @@ class IndependentSession:
             for key in ("topic", "audiocodec"):
                 if key in fields:
                     channel[key] = fields[key]
+            if "audiocfg" in fields:
+                # An invalid target must never become microphone gain.
+                channel.pop("audiocfg", None)
+                try:
+                    cfg = json.loads(fields["audiocfg"])
+                    if (isinstance(cfg, list) and len(cfg) == 2 and all(type(v) is int for v in cfg)
+                            and cfg[0] in (0, 1) and 0 <= cfg[1] <= 32000):
+                        channel["audiocfg"] = tuple(cfg)
+                except (TypeError, ValueError, RecursionError):
+                    pass
             for key, alias in (("type", "channel_type"), ("maxusers", "max_users"),
                                ("diskquota", "disk_quota"), ("voicetot", "voicetot"),
                                ("mediafiletot", "mediafiletot"), ("userdata", "userdata"),

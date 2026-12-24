@@ -18,6 +18,51 @@ class SyntheticAudio(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_channel_gain_is_optional_and_remutes(self):
+        from independent_client import IndependentClient, DEFAULT_OPUS
+        client = IndependentClient(Mock(), Mock())
+        self.addCleanup(client.stop)
+        client.notice = Mock()
+        device = self.enterContext(patch("independent_audio._device"))
+        client._dispatch("connect_success", dict(user_id=7, voice=True, reason=""))
+        room = dict(channel_id=2, audiocodec=DEFAULT_OPUS, audiocfg=(1, 12000), voice_samples=1920)
+        client._dispatch("channels", [room])
+        client._dispatch("membership", (2, 1920, []))
+        client.apply_audio_settings(dict(agc=True))
+        self.assertEqual(client.audio.agc_target, 10000)
+        client.apply_audio_settings(dict(follow_channel_agc=True))
+        self.assertEqual(client.audio.agc_target, 12000)
+        client.audio.enabled = True
+        client.outgoing.append([0] * 1920)
+        client._dispatch("channels", [dict(room, audiocfg=(1, 8000))])
+        self.assertEqual(client.audio.agc_target, 8000)
+        self.assertFalse(client.audio.enabled)
+        self.assertFalse(client.outgoing)
+        self.assertIn("muted", client.notice.call_args.args[0])
+        client._dispatch("channels", [dict(room, audiocfg=(1, 50000))])
+        self.assertEqual(client.audio.agc_target, 10000)
+        client._dispatch("channels", [room])
+        client.apply_audio_settings(dict(agc=False))
+        self.assertEqual(client.audio.agc_target, 10000)
+        client.apply_audio_settings(dict(agc=True))
+        client._dispatch("membership", (0, 0, []))
+        self.assertEqual(client.audio.agc_target, 10000)
+        device.assert_not_called()
+
+    def test_speex_gain_target_applied(self):
+        import ctypes as ct
+        from independent_dsp import Processor
+        for target in (1, 9600, 32000):
+            processor = Processor(False, True, False, target=target)
+            self.addCleanup(processor.close)
+            value = ct.c_int()
+            # SPEEX_PREPROCESS_GET_AGC_TARGET in speex_preprocess.h
+            self.assertEqual(processor.dll.speex_preprocess_ctl(processor.pre, 47, ct.byref(value)), 0)
+            self.assertEqual(value.value, target)
+        for target in (0, 32001, -1):
+            with self.assertRaises(ValueError):
+                Processor(False, True, False, target=target)
+
     def test_mic_gate_and_late_room_metadata(self):
         from independent_client import IndependentClient, DEFAULT_OPUS
         client = IndependentClient(Mock(), Mock())

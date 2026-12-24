@@ -180,6 +180,19 @@ class ChannelPropertiesDialog(QDialog):
         picker = CodecPicker(details.get("audiocodec") or "")
         self.codec = picker.combo
         form.addRow("Audio codec", picker)
+        enabled, target = details.get("audiocfg", (0, 0))
+        self.channel_agc = QCheckBox("Request automatic microphone gain for this channel")
+        self.channel_agc.setChecked(bool(enabled))
+        form.addRow(self.channel_agc)
+        self.gain_target = QSpinBox()
+        self.gain_target.setAccessibleName("Channel automatic gain target")
+        self.gain_target.setRange(1, 32000)
+        self.gain_target.setSingleStep(1000)
+        self.gain_target.setValue(target or 9600)
+        self.gain_target.setEnabled(bool(enabled))
+        self.channel_agc.toggled.connect(self.gain_target.setEnabled)
+        form.addRow("Gain target", self.gain_target)
+        self.original_agc = (int(enabled), self.gain_target.value())
         self.extra = {}
         for key, name, default in (("voicetot", "Voice time limit (ms)", 0),
                                    ("mediafiletot", "Media time limit (ms)", 0),
@@ -208,6 +221,9 @@ class ChannelPropertiesDialog(QDialog):
             raise ValueError("Switch delay requires single transmitter mode.")
         if self.codec.currentIndex():
             changes["audiocodec"] = self.codec.currentData()
+        enabled = int(self.channel_agc.isChecked())
+        if enabled != self.original_agc[0] or (enabled and self.gain_target.value() != self.original_agc[1]):
+            changes["audiocfg"] = [enabled, self.gain_target.value() if enabled else 0]
         if self.clear_op.isChecked() or self.op_password.text():
             changes["oppassword"] = "" if self.clear_op.isChecked() else self.op_password.text()
         quota = int(self.quota.text())

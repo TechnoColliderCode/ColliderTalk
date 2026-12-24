@@ -32,7 +32,9 @@ def library():
 
 
 class Processor:
-    def __init__(self, denoise, agc, echo):
+    def __init__(self, denoise, agc, echo, target=10000):
+        if type(target) is not int or not 1 <= target <= 32000:
+            raise ValueError("Invalid automatic gain target")
         self.dll = library()
         self.references = deque(maxlen=12)
         self.pre = self.echo = None
@@ -42,7 +44,7 @@ class Processor:
                 self.pre = self.dll.speex_preprocess_state_init(FRAME, RATE)
                 if not self.pre:
                     raise RuntimeError("Speech processor unavailable")
-                for control, value in ((DENOISE, denoise), (AGC, agc), (MAX_GAIN, 18), (TARGET, 10000)):
+                for control, value in ((DENOISE, denoise), (AGC, agc), (MAX_GAIN, 18), (TARGET, target)):
                     if self.dll.speex_preprocess_ctl(self.pre, control, ct.byref(ct.c_int(value))):
                         raise RuntimeError("Speech processor setting unavailable")
             if echo:
