@@ -1,6 +1,7 @@
 """Build the shared transport and speech DSP for the current desktop host."""
 import ctypes
 from pathlib import Path
+import platform
 import subprocess
 import sys
 
@@ -20,6 +21,11 @@ def main():
     run("cargo", "build", "--manifest-path", "native/collider_transport/Cargo.toml", "--release", "--locked")
     run("cmake", "-S", "native/audio_processing", "-B", "build/dsp", "-DCMAKE_BUILD_TYPE=Release")
     run("cmake", "--build", "build/dsp", "--config", "Release")
+    if system == "macos":
+        folder = ROOT / "build/macos_audio"
+        folder.mkdir(parents=True, exist_ok=True)
+        run("swiftc", "-O", "-parse-as-library", "-target", f"{platform.machine()}-apple-macos14.0",
+            "native/macos_audio/main.swift", "-o", str(folder / "collider_macos_audio"))
     transport = ctypes.CDLL(str(native_library_path("collider_transport", ROOT)))
     transport.ct_abi_version.restype = ctypes.c_uint32
     if transport.ct_abi_version() != 1:

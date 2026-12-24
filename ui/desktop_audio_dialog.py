@@ -30,6 +30,9 @@ class DesktopAudioShareDialog(QDialog):
             from backend.platforms import linux_audio
             self.audio_available = linux_audio.available()
             self.application_available = linux_audio.application_available()
+        elif self.independent and self.system == "macos":
+            from backend.platforms import macos_audio
+            self.audio_available = self.application_available = macos_audio.available()
         self._apps = []
         self._valid_app_count = 0
         self.setObjectName("DesktopAudioShareDlg")
@@ -178,7 +181,7 @@ class DesktopAudioShareDialog(QDialog):
                            "exclusion applies to one detected reader process tree.")
             elif self.audio_available:
                 prompt += (" Automatic screen-reader exclusion is unavailable. Select an isolated application "
-                           "when supported, or explicitly uncheck exclusion to share the default playback output.")
+                           "when supported, or explicitly uncheck exclusion to share unfiltered playback audio.")
             else:
                 prompt += " Desktop audio capture is unavailable on this platform."
             warning = QLabel(prompt)
@@ -262,6 +265,9 @@ class DesktopAudioShareDialog(QDialog):
             if self.system == "linux" and self.application_available:
                 from backend.platforms.linux_audio import list_audio_apps as list_linux_apps
                 fresh = list_linux_apps()
+            elif self.system == "macos" and self.application_available:
+                from backend.platforms.macos_audio import list_audio_apps as list_mac_apps
+                fresh = list_mac_apps()
             else:
                 fresh = list_audio_apps() if self.application_available else []
         except Exception:

@@ -70,3 +70,6 @@ jobs:
       - name: Isolated Linux playback monitoring
         if: runner.os == 'Linux'
         run: python ports/desktop/check_linux_audio.py
+      - name: macOS playback helper discovery
+        if: runner.os == 'macOS'
+        run: python -c 'from backend.platforms import macos_audio; assert macos_audio.available(); assert isinstance(macos_audio.list_audio_apps(), list)'

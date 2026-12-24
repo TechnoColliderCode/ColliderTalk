@@ -8,6 +8,7 @@ on:
       - 'native/collider_transport/**'
       - 'native/audio_processing/**'
       - 'native/android_bridge/**'
+      - 'native/macos_audio/**'
       - 'backend/platforms/runtime.py'
       - 'ports/desktop/build_native.py'
   pull_request:
@@ -16,6 +17,7 @@ on:
       - 'native/collider_transport/**'
       - 'native/audio_processing/**'
       - 'native/android_bridge/**'
+      - 'native/macos_audio/**'
       - 'backend/platforms/runtime.py'
       - 'ports/desktop/build_native.py'
 

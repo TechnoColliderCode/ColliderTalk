@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from backend.platforms import linux_audio
+from backend.platforms import macos_audio
 
 
 class LinuxAudioTests(unittest.TestCase):
@@ -37,3 +38,15 @@ class LinuxAudioTests(unittest.TestCase):
         with patch.object(linux_audio, "application_available", return_value=False):
             with self.assertRaisesRegex(RuntimeError, "isolated application"):
                 linux_audio.capture_commands("application", 90001, False)
+
+
+class MacAudioTests(unittest.TestCase):
+    def test_screen_reader_exclusion_requires_verified_support(self):
+        with patch.object(macos_audio, "available", return_value=True), \
+                patch.object(macos_audio, "list_audio_apps", return_value=[{"pid": 42, "title": "Player"}]):
+            self.assertEqual(macos_audio.capture_commands("application", 42, False)[0][-2:], ["application", "42"])
+            self.assertEqual(macos_audio.capture_commands("desktop", None, False)[0][-2:], ["capture", "default"])
+            with self.assertRaises(RuntimeError):
+                macos_audio.capture_commands("desktop", None, True)
+            with self.assertRaises(RuntimeError):
+                macos_audio.capture_commands("application", 43, False)

@@ -267,6 +267,8 @@ class Media:
             return True
         if target() == "linux":
             from backend.platforms.linux_audio import LinuxAudioCapture as Capture
+        elif target() == "macos":
+            from backend.platforms.macos_audio import MacAudioCapture as Capture
         else:
             from desktop_audio import DesktopAudioCapture as Capture
         samples = self.client.audio.mixer.samples

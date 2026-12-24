@@ -190,7 +190,8 @@ class DesktopShareFlow(unittest.TestCase):
 
 
     def test_unavailable_platform_offers_screen_only(self):
-        with patch("ui.desktop_audio_dialog.target", return_value="macos"):
+        with patch("ui.desktop_audio_dialog.target", return_value="macos"), \
+                patch("backend.platforms.macos_audio.available", return_value=False):
             def choose(dialog):
                 self.assertTrue(dialog.silent.isChecked())
                 self.assertFalse(dialog.entire_radio.isEnabled())
