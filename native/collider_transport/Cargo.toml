@@ -19,5 +19,9 @@ speex-sys = "0.4.0"
 speexdsp-resampler = "0.1.0"
 tempfile = "3.27.0"
 
+[target.'cfg(target_os = "android")'.dependencies]
+# Android does not expose a stable system OpenSSL ABI to NDK applications.
+native-tls = { version = "0.2", features = ["vendored"] }
+
 [profile.release]
 strip = true

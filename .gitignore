@@ -41,3 +41,5 @@ Desktop.ini
 dist_installer/
 .venv/
 /native/collider_transport/target/
+/ports/android/.gradle/
+/ports/android/local.properties
