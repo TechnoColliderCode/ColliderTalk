@@ -18,6 +18,7 @@ from marker_auth import PREFIX as MARKER_PREFIX
 from independent_session import IndependentSession, TransportError, SERVER_FIELDS
 from command_errors import describe
 from backend.platforms.runtime import native_library_path
+from backend.teamtalk_values import SUBSCRIBE_ALL, SUBSCRIBE_VOICE, SUBSCRIBE_MEDIAFILE
 
 DEFAULT_OPUS = "[3,48000,1,2048,10,1,0,32000,1,0,1920,1]"
 
@@ -41,6 +42,8 @@ class IndependentClient:
         self.connected = self.logged_in = False
         self.my_user_id = self.my_channel_id = 0
         self._users = {}
+        self._subscription_token = 0
+        self._pending_subscriptions = {}
         self._channels = {}
         self._files = []
         self._talking = {}
@@ -93,6 +96,7 @@ class IndependentClient:
         self.audio.joined(False)
         self.outgoing.clear()
         self.incoming.clear()
+        self._pending_subscriptions.clear()
         self.connected = self.logged_in = False
 
     def _run(self, host, port, udp, encrypted):
@@ -143,6 +147,7 @@ class IndependentClient:
         block = None
         confirmations = {}
         user_requests = {}
+        subscription_requests = {}
         known_accounts = set()
         actions = {
             "newaccount": "User account created", "delaccount": "User account removed",
@@ -163,6 +168,11 @@ class IndependentClient:
                         token, command = args
                         result = session.command(command, **kwargs)
                         queries[result] = dict(token=token, command=command, rows=[], ok=False, page=kwargs)
+                        continue
+                    if method == "subscription":
+                        token, uid, bits, enabled = args
+                        result = session.command("subscribe" if enabled else "unsubscribe", userid=uid, sublocal=bits)
+                        subscription_requests[result] = token
                         continue
                     result = getattr(session, method)(*args, **kwargs)
                     if method in ("join_channel", "join_channel_by_path", "leave_channel",
@@ -194,6 +204,8 @@ class IndependentClient:
                     self.events.put(("login_failed", {"message": str(exc)}))
                     return
                 except (OSError, TransportError, KeyError, ValueError) as exc:
+                    if method == "subscription":
+                        self.events.put(("subscription_result", (args[0], False)))
                     if method == "web_login":
                         self.events.put(("login_failed", {"message": "Could not complete BearWare.dk login."}))
                         return
@@ -256,6 +268,11 @@ class IndependentClient:
                     query["rows"].append(data)
             if event in ("ok", "error", "end"):
                 completed_id = data.get("command_id", int(data.get("id", -1)))
+                subscription = subscription_requests.pop(completed_id, None)
+                if subscription is not None:
+                    self.events.put(("subscription_result", (subscription, event == "ok")))
+                    if event == "end":
+                        self.notice("The server did not confirm the subscription change.")
                 action = confirmations.pop(completed_id, None)
                 request_title = user_requests.pop(completed_id, None)
                 if action and event == "ok":
@@ -342,10 +359,10 @@ class IndependentClient:
             if (not self.audio.active or cid != self.my_channel_id or now - received > 0.25
                     or self._users.get(uid, {}).get("channel_id") != cid):
                 continue
+            mask = self.subscription_mask(uid)
             if "kind" in packet or packet.get("media"):
                 if not self.window:
                     continue
-                mask = self.window.server_page.user_subscriptions(self._users[uid])
                 if packet.get("kind") in (19, 21):
                     if mask & (128 if packet["kind"] == 19 else 64):
                         self.media.desktop.receive(packet)
@@ -360,6 +377,8 @@ class IndependentClient:
                     self.media.receive(packet, now)
                 elif not self.audio.deaf:
                     self.audio.mixer.push(dict(packet, user_id=-uid))
+                continue
+            if not mask & SUBSCRIBE_VOICE:
                 continue
             if not self.audio.deaf:
                 self.audio.mixer.push(packet)
@@ -381,6 +400,20 @@ class IndependentClient:
             users, channels, self._account, self._server = data
             self._users = {u["user_id"]: u for u in users}
             self._channels = {c["channel_id"]: c for c in channels}
+            return
+        elif name == "subscription_result":
+            token, ok = data
+            request = self._pending_subscriptions.pop(token, None)
+            if request is not None:
+                uid, bits, enabled = request
+                if ok and uid in self._users:
+                    user = self._users[uid]
+                    actual = user.get("local_subscriptions", SUBSCRIBE_ALL)
+                    user["local_subscriptions"] = actual | bits if enabled else actual & ~bits
+                if uid in self._users:
+                    self.handle(dict(_name="user_update", user=self.get_user(uid)))
+                    if ok:
+                        self.handle(dict(_name="subscription_confirmed", user=self.get_user(uid), bits=bits, enabled=enabled))
             return
         elif name == "pointer_auth":
             self.media.desktop.custom(data)
@@ -459,6 +492,9 @@ class IndependentClient:
                     mix.levels.pop(-uid, None)
                     mix.stereo.pop(-uid, None)
             if name == "loggedout":
+                for token, (target, _, _) in list(self._pending_subscriptions.items()):
+                    if target == uid:
+                        self._pending_subscriptions.pop(token)
                 self._users.pop(uid, None)
                 self._avatars.pop(uid, None)
                 self._talking.pop(uid, None)
@@ -560,11 +596,42 @@ class IndependentClient:
     def _command(self, key, **fields):
         return self._enqueue("command", key, **fields)
 
+    def subscription_mask(self, user_id, requested=False):
+        user = self._users.get(user_id)
+        if user is None:
+            return 0
+        mask = user.get("local_subscriptions", SUBSCRIBE_ALL)
+        for uid, bits, enabled in self._pending_subscriptions.values():
+            if uid != user_id:
+                continue
+            if not enabled:
+                mask &= ~bits
+            elif requested:
+                mask |= bits
+        return mask & SUBSCRIBE_ALL
+
+    def _change_subscription(self, user_id, subscriptions, enabled):
+        bits = int(subscriptions) & SUBSCRIBE_ALL
+        if user_id not in self._users or not bits:
+            return False
+        self._subscription_token += 1
+        token = self._subscription_token
+        if not self._enqueue("subscription", token, user_id, bits, enabled):
+            return False
+        self._pending_subscriptions[token] = (user_id, bits, enabled)
+        if not enabled:
+            mix = self.audio.mixer
+            for stream, key in ((SUBSCRIBE_VOICE, user_id), (SUBSCRIBE_MEDIAFILE, -user_id)):
+                if bits & stream:
+                    mix.frames.pop(key, None)
+                    mix.sequence.pop(key, None)
+        return True
+
     def subscribe_user(self, user_id, subscriptions):
-        return self._command("subscribe", userid=user_id, sublocal=subscriptions)
+        return self._change_subscription(user_id, subscriptions, True)
 
     def unsubscribe_user(self, user_id, subscriptions):
-        return self._command("unsubscribe", userid=user_id, sublocal=subscriptions)
+        return self._change_subscription(user_id, subscriptions, False)
 
     def _mute(self):
         self.set_mic_enabled(False)
@@ -648,6 +715,8 @@ class IndependentClient:
         return True
 
     def set_user_volume(self, user_id, volume_float, stream="voice"):
+        if user_id <= 0 or user_id not in self._users:
+            return False
         if stream == "media":
             user_id = -user_id
         elif stream != "voice":
@@ -656,6 +725,8 @@ class IndependentClient:
         return True
 
     def set_user_stereo(self, user_id, stream="voice", mute_left=False, mute_right=False):
+        if user_id <= 0 or user_id not in self._users:
+            return False
         if stream == "media":
             user_id = -user_id
         elif stream != "voice":

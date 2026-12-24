@@ -31,6 +31,7 @@ class ServerNavigation(unittest.TestCase):
         self.users = client.server_users()
         client.channel_users = lambda channel: self.users
         client.get_user = lambda uid: next((user for user in self.users if user["user_id"] == uid), None)
+        client.subscription_mask = lambda uid, requested=False: (client.get_user(uid) or {}).get("local_subscriptions", 511)
         self.page = ServerPage(SimpleNamespace(settings_store=settings, client=client))
         self.addCleanup(self.page.close)
         self.page.resize(1450, 820)
@@ -298,7 +299,9 @@ class ServerNavigation(unittest.TestCase):
             user_subscriptions={key: SUBSCRIBE_ALL ^ SUBSCRIBE_USER_MSG}).get
         page.apply_user_subscriptions(self.users[1])
         client.set_user_muted.assert_not_called()
-        client.unsubscribe_user.assert_called_once_with(2, SUBSCRIBE_USER_MSG)
+        client.unsubscribe_user.assert_not_called()
+        self.assertTrue(page.accepts_message(dict(from_user_id=2, msg_type=1)))
+        self.users[1]["local_subscriptions"] = SUBSCRIBE_ALL ^ SUBSCRIBE_USER_MSG
         page._dm_parts[2] = "unfinished"
         self.assertFalse(page.accepts_message(dict(from_user_id=2, msg_type=1)))
         self.assertFalse(page._dm_parts)
@@ -330,6 +333,31 @@ class ServerNavigation(unittest.TestCase):
             self.assertFalse(selected._stream_muted("voice"))
             selected._set_stream_mute("media", False)
             self.assertFalse(selected._stream_muted("media"))
+        main.settings_store.set.assert_not_called()
+
+    def test_shared_account_subscription_menu_reads_selected_client(self):
+        from unittest.mock import Mock, patch
+        from teamtalk_values import SUBSCRIBE_ALL, SUBSCRIBE_MEDIAFILE
+        from ui.user_actions import UserActions
+        main = self.page.main_window
+        main.independent = True
+        client = main.client
+        for user in self.users:
+            user.update(username="shared", local_subscriptions=SUBSCRIBE_ALL)
+        client.unsubscribe_user = Mock(side_effect=lambda uid, bit:
+            client.get_user(uid).update(local_subscriptions=client.subscription_mask(uid) & ~bit) or True)
+        client.subscribe_user = Mock(side_effect=lambda uid, bit:
+            client.get_user(uid).update(local_subscriptions=client.subscription_mask(uid) | bit) or True)
+        main.settings_store.set = Mock()
+        selected = UserActions(self.page, self.users[0], self.page)
+        with patch("ui.user_actions.announce"):
+            selected._toggle_subscription(SUBSCRIBE_MEDIAFILE, "Media Files", False)
+            self.assertFalse(self.page.user_subscriptions(self.users[0]) & SUBSCRIBE_MEDIAFILE)
+            self.assertTrue(self.page.user_subscriptions(self.users[1]) & SUBSCRIBE_MEDIAFILE)
+            selected._toggle_subscription(SUBSCRIBE_MEDIAFILE, "Media Files", True)
+            self.assertTrue(self.page.user_subscriptions(self.users[0]) & SUBSCRIBE_MEDIAFILE)
+        client.unsubscribe_user.assert_called_once_with(1, SUBSCRIBE_MEDIAFILE)
+        client.subscribe_user.assert_called_once_with(1, SUBSCRIBE_MEDIAFILE)
         main.settings_store.set.assert_not_called()
 
     def test_moderation_menu_uses_actual_rights(self):

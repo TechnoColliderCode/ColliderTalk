@@ -106,13 +106,13 @@ class UserActions:
             menu.addSeparator()
             subs_menu = AccessibleMenu(tr(s, "Subscriptions"), menu)
             menu.addMenu(subs_menu)
-            mask = self.server_page.user_subscriptions(self.user)
+            mask = self.server_page.user_subscriptions(self.user, requested=True)
             for _key, bit, label in SUBSCRIPTION_ITEMS:
                 sub_action = subs_menu.addAction(tr(s, label))
                 sub_action.setCheckable(True)
                 sub_action.setChecked(bool(mask & bit))
                 sub_action.triggered.connect(
-                    lambda checked=False, b=bit, lbl=label: self._toggle_subscription(b, lbl))
+                    lambda checked=False, b=bit, lbl=label: self._toggle_subscription(b, lbl, checked))
 
             trans_action = menu.addAction(tr(s, "Transmission Control"))
             trans_action.setEnabled(not self.independent or bool(channel and "modify" in rights))
@@ -296,7 +296,8 @@ class UserActions:
             glay.addLayout(stereo_row)
 
             vlay.addWidget(group)
-            sections[key] = (slider, mute_left_cb, mute_right_cb, start_pct)
+            sections[key] = (slider, mute_left_cb, mute_right_cb, start_pct,
+                             mute_left_cb.isChecked(), mute_right_cb.isChecked())
 
         btn_row = QHBoxLayout()
         default_btn = QPushButton(tr(s, "Default"))
@@ -308,8 +309,12 @@ class UserActions:
         btn_row.addWidget(cancel_btn)
         vlay.addLayout(btn_row)
 
+        reset_requested = False
+
         def reset_defaults():
-            for key, (slider, ml, mr, _) in sections.items():
+            nonlocal reset_requested
+            reset_requested = True
+            for slider, ml, mr, *_ in sections.values():
                 slider.setValue(to_pct(SOUND_VOLUME_DEFAULT))
                 ml.setChecked(False)
                 mr.setChecked(False)
@@ -319,23 +324,27 @@ class UserActions:
 
         def apply_all():
             client = self._get_client()
+            if self.independent and (client is not self._session or not client or not client.get_user(uid)):
+                announce(tr(s, "Participant or channel changed. Reopen the participant menu."))
+                dlg.reject()
+                return
             if client and uid:
-                for key, (slider, ml, mr, _) in sections.items():
+                for key, (slider, ml, mr, initial_pct, initial_left, initial_right) in sections.items():
                     pct = int(slider.value())
                     raw = to_permille(pct)
                     fraction = raw / 1000.0
-                    ok = client.set_user_volume(uid, fraction, stream=key)
-                    client.set_user_stereo(uid, stream=key,
-                                           mute_left=ml.isChecked(),
-                                           mute_right=mr.isChecked())
-                    volume_debug_log(
-                        f"apply uid={uid} stream={key} pct={pct} raw={raw} tt_ok={ok}")
                     vol_field = "volume_voice" if key == "voice" else "volume_media"
                     lf = "stereo_voice_left" if key == "voice" else "stereo_media_left"
                     rf = "stereo_voice_right" if key == "voice" else "stereo_media_right"
-                    self.user[vol_field] = raw
-                    self.user[lf] = not ml.isChecked()
-                    self.user[rf] = not mr.isChecked()
+                    if not self.independent or reset_requested or pct != initial_pct:
+                        ok = client.set_user_volume(uid, fraction, stream=key)
+                        volume_debug_log(f"apply uid={uid} stream={key} pct={pct} raw={raw} tt_ok={ok}")
+                        self.user[vol_field] = raw
+                    if (not self.independent or reset_requested or
+                            (ml.isChecked(), mr.isChecked()) != (initial_left, initial_right)):
+                        client.set_user_stereo(uid, stream=key, mute_left=ml.isChecked(), mute_right=mr.isChecked())
+                        self.user[lf] = not ml.isChecked()
+                        self.user[rf] = not mr.isChecked()
             # Volumes are deliberately NOT remembered between sessions
             # (official TeamTalk behaviour), so nothing is stored here.
             dlg.accept()
@@ -390,14 +399,21 @@ class UserActions:
             else:
                 self._changed()
 
-    def _toggle_subscription(self, bit, label):
+    def _toggle_subscription(self, bit, label, enabled=None):
         sp = self.server_page
         if sp is None or self.is_me:
             return
-        mask = sp.toggle_user_subscription(self.user, bit)
+        if self.independent and self._get_client() is not self._session:
+            return
+        mask = sp.toggle_user_subscription(self.user, bit, enabled)
         name = self.user.get("nickname", "") or self.user.get("username", "Unknown")
         s = sp.main_window.settings_store
+        if mask is None:
+            announce(tr(s, "Could not change this client's subscription."))
+            return
         key = "{label} from {name} enabled" if mask & bit else "{label} from {name} disabled"
+        if self.independent:
+            key = "Requested enabling {label} from {name}." if mask & bit else "Requested disabling {label} from {name}."
         announce(tr(s, key, label=tr(s, label), name=name))
 
     def _toggle_selected_for_move(self):

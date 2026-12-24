@@ -27,7 +27,7 @@ import sounds
 from .home_page import HomePage
 from .accessibility import announce
 from .notifications import InAppNotification, ReconnectDialog
-from teamtalk_values import STATUSMODE_QUESTION
+from teamtalk_values import STATUSMODE_QUESTION, SUBSCRIPTION_ITEMS
 from command_errors import describe
 from .i18n import tr
 
@@ -896,6 +896,13 @@ class MainWindow(QMainWindow):
                 dialog.refresh_confirmed(event["refresh"])
         elif name == "server_command_error":
             self._queue_server_error(event)
+        elif name == "subscription_confirmed":
+            user = event["user"]
+            participant = user.get("nickname") or user.get("username") or "User"
+            key = "{label} from {name} enabled" if event["enabled"] else "{label} from {name} disabled"
+            for _, bit, label in SUBSCRIPTION_ITEMS:
+                if event["bits"] & bit:
+                    self._announce(tr(self.settings_store, key, label=tr(self.settings_store, label), name=participant))
         elif name == "transport_notice":
             text = event["message"]
             self._log_event(text, "error")

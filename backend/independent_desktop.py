@@ -247,7 +247,6 @@ class Desktop:
             return False
         if (not self.session or not user or uid == client.my_user_id or self.controller
                 or user["channel_id"] != client.my_channel_id
-                or not client.window.server_page.user_subscriptions(user) & 128
                 or not client.subscribe_user(uid, 128)):
             return False
         self.controller = uid
@@ -446,7 +445,7 @@ class Desktop:
             client = self.media.client
             user = client.get_user(self.controller)
             if (now >= self.expires or not user or user["channel_id"] != client.my_channel_id
-                    or not client.window.server_page.user_subscriptions(user) & 128):
+                    or not client.window.server_page.user_subscriptions(user, requested=True) & 128):
                 self.revoke()
         if not self.session or now < self.next_send:
             return

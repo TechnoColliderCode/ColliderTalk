@@ -585,7 +585,7 @@ class Interop(unittest.TestCase):
             self.assertTrue(condition())
 
         until(lambda: client.logged_in and client.my_channel_id)
-        until(lambda: not client.get_user(peer.user_id)["local_subscriptions"] & SUBSCRIBE_USER_MSG)
+        self.assertTrue(client.get_user(peer.user_id)["local_subscriptions"] & SUBSCRIBE_USER_MSG)
         self.assertFalse(client.get_user(peer.user_id)["is_muted"])
         page._show_server_management()
         dialog = page.server_management_page
@@ -963,6 +963,147 @@ class Interop(unittest.TestCase):
         self.assertTrue(client.connected)
         self.assertIs(window.client, client)
 
+    def test_volume_and_subscriptions_isolated_for_shared_account(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QCheckBox, QGroupBox, QPushButton, QSlider
+        from independent_audio import Audio
+        from store import ServerEntry
+        from teamtalk_values import SUBSCRIBE_ALL, SUBSCRIBE_MEDIAFILE, SUBSCRIBE_USER_MSG, SUBSCRIBE_VOICE
+        from ui.accessibility import AccessibleMenu
+        from ui.main_window import MainWindow
+        from ui.user_actions import UserActions
+
+        self.enterContext(patch("ui.speech.speak"))
+        self.enterContext(patch("ui.user_actions.announce"))
+        self.enterContext(patch("sounds.play_event"))
+        self.enterContext(patch("independent_client.sound_devices", return_value=([], 0, 0)))
+        self.enterContext(patch.object(Audio, "play"))
+        self.enterContext(patch("monitor.MonitorService.start_service"))
+        first, second = self.login("Volume client"), self.login("Other client")
+        window = MainWindow(independent=True)
+        self.addCleanup(window.close)
+        previous = window.settings_store.get("user_subscriptions", {})
+        self.addCleanup(window.settings_store.set, "user_subscriptions", previous)
+        window.settings_store.set("user_subscriptions", {f"127.0.0.1:{self.port}::tester": SUBSCRIBE_ALL ^ SUBSCRIBE_MEDIAFILE})
+        window.show()
+        window.connect_to_server(ServerEntry(name="Local subscription fixture", host="127.0.0.1", tcp_port=self.port,
+            udp_port=self.port, username="manager", password=self.password))
+        client, page = window.client, window.server_page
+        a, b = first.user_id, second.user_id
+        mix = client.audio.mixer
+
+        def until(check):
+            deadline = time.monotonic() + 5
+            while not check() and time.monotonic() < deadline:
+                QTest.qWait(15)
+            self.assertTrue(check())
+
+        def edit_volume(uid, change):
+            failures = []
+            def interact():
+                dialog = QApplication.activeModalWidget()
+                try:
+                    groups = dialog.findChildren(QGroupBox)
+                    change(groups[0], groups[1])
+                    next(button for button in dialog.findChildren(QPushButton) if button.text() == "OK").click()
+                except Exception as error:
+                    failures.append(error)
+                    if dialog:
+                        dialog.reject()
+            QTimer.singleShot(0, interact)
+            UserActions(page, client.get_user(uid), page)._show_volume_dialog()
+            if failures:
+                raise failures[0]
+
+        def choose_first(voice, media):
+            voice.findChild(QSlider).setValue(0)
+            media.findChild(QSlider).setValue(35)
+            media.findChildren(QCheckBox)[0].setChecked(True)
+
+        def choose_second(voice, media):
+            self.assertEqual(voice.findChild(QSlider).value(), 50)
+            self.assertEqual(media.findChild(QSlider).value(), 50)
+            self.assertFalse(any(box.isChecked() for box in media.findChildren(QCheckBox)))
+            voice.findChild(QSlider).setValue(60)
+            voice.findChildren(QCheckBox)[1].setChecked(True)
+
+        def subscription(uid, label):
+            menu = AccessibleMenu(page)
+            UserActions(page, client.get_user(uid), page).build_menu(menu)
+            submenu = next(action.menu() for action in menu.actions() if action.text() == "Subscriptions")
+            return menu, next(action for action in submenu.actions() if action.text() == label)
+
+        until(lambda: client.logged_in and client.audio.active and client.get_user(a) and client.get_user(b))
+        self.assertEqual(client.get_user(a)["username"], client.get_user(b)["username"])
+        initial_a, initial_b = client.subscription_mask(a), client.subscription_mask(b)
+        self.assertTrue(initial_a & SUBSCRIBE_MEDIAFILE and initial_b & SUBSCRIBE_MEDIAFILE)
+        edit_volume(a, choose_first)
+        edit_volume(b, choose_second)
+        self.assertEqual(client.get_user(a)["volume_voice"], 0)
+        self.assertEqual(client.get_user(b)["volume_media"], 1000)
+        self.assertGreater(client.get_user(b)["volume_voice"], 1000)
+        self.assertFalse(client.get_user(a)["stereo_media_left"])
+        self.assertTrue(client.get_user(b)["stereo_media_left"])
+        self.assertFalse(client.get_user(b)["stereo_voice_right"])
+        self.assertTrue(client.get_user(a)["stereo_voice_right"])
+
+        pcm = [int(6000 * math.sin(i / 12)) for i in range(mix.samples)]
+        first.send_voice(pcm)
+        until(lambda: a in mix.frames)
+        self.assertFalse(mix.mix().any())
+        first.send_media_audio(pcm)
+        until(lambda: -a in mix.frames)
+        stereo = mix.mix()
+        self.assertFalse(stereo[:, 0].any())
+        self.assertGreater(stereo[:, 1].max(), 100)
+        second.send_voice(pcm)
+        until(lambda: b in mix.frames)
+        stereo = mix.mix()
+        self.assertGreater(stereo[:, 0].max(), 500)
+        self.assertFalse(stereo[:, 1].any())
+        client.set_user_volume(a, .731, "media")
+        edit_volume(a, lambda voice, media: voice.findChild(QSlider).setValue(20))
+        self.assertEqual(client.get_user(a)["volume_media"], 731)
+        self.assertFalse(client.get_user(a)["stereo_media_left"])
+
+        menu, action = subscription(a, "Media Files")
+        self.assertTrue(action.isChecked())
+        action.trigger()
+        self.assertFalse(client.subscription_mask(a) & SUBSCRIBE_MEDIAFILE)
+        menu, action = subscription(b, "Media Files")
+        self.assertTrue(action.isChecked())
+        until(lambda: not client.get_user(a)["local_subscriptions"] & SUBSCRIBE_MEDIAFILE)
+        self.assertEqual(client.subscription_mask(b), initial_b)
+        self.assertTrue(client.subscription_mask(a) & SUBSCRIBE_VOICE)
+        first.send_media_audio(pcm)
+        second.send_media_audio(pcm)
+        until(lambda: -b in mix.frames)
+        self.assertNotIn(-a, mix.frames)
+        mix.mix()
+        menu, action = subscription(a, "User Messages")
+        self.assertTrue(action.isChecked())
+        action.trigger()
+        self.assertFalse(page.accepts_message(dict(from_user_id=a, msg_type=1)))
+        self.assertTrue(page.accepts_message(dict(from_user_id=b, msg_type=1)))
+        until(lambda: not client.get_user(a)["local_subscriptions"] & SUBSCRIBE_USER_MSG)
+        late = self.login("Late shared-account client")
+        until(lambda: client.get_user(late.user_id))
+        self.assertTrue(client.subscription_mask(late.user_id) & SUBSCRIBE_MEDIAFILE)
+        self.assertTrue(client.subscription_mask(late.user_id) & SUBSCRIBE_USER_MSG)
+
+        for label, bit in (("Media Files", SUBSCRIBE_MEDIAFILE), ("User Messages", SUBSCRIBE_USER_MSG)):
+            menu, action = subscription(a, label)
+            self.assertFalse(action.isChecked())
+            action.trigger()
+            until(lambda: client.get_user(a)["local_subscriptions"] & bit)
+        self.assertTrue(page.accepts_message(dict(from_user_id=a, msg_type=1)))
+        first.send_media_audio(pcm)
+        until(lambda: -a in mix.frames)
+        self.assertGreater(mix.mix()[:, 1].max(), 100)
+        self.assertEqual(client.subscription_mask(a), initial_a)
+        self.assertEqual(client.subscription_mask(b), initial_b)
+        self.assertIs(window.client, client)
+
     def test_synthetic_camera_and_media_file(self):
         from ui.main_window import MainWindow
         from store import ServerEntry
@@ -1162,6 +1303,9 @@ class Interop(unittest.TestCase):
             self.assertIn("blocked", viewer.presentation())
             self.assertTrue(signer.verify_owner(desktop.auth.identity.code))
             self.assertEqual(viewer.presentation()["data"], screen.tobytes())
+            # The receiver must have processed the server's confirmation of
+            # the new subscription before accepting pointer packets again.
+            until(lambda: client.subscription_mask(uid) & 128)
             peer.desktop_input_packet(client.my_user_id, desktop.session, 61, [(10, 5, 0xffffffff, 0)])
             until(lambda: 61 in desktop.auth.marks)
             self.assertIsNone(desktop.marker)

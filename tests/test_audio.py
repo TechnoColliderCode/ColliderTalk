@@ -49,6 +49,37 @@ class SyntheticAudio(unittest.TestCase):
         self.assertEqual(client.audio.agc_target, 10000)
         device.assert_not_called()
 
+    def test_pending_subscriptions_are_per_user_and_rollback_on_rejection(self):
+        from independent_client import IndependentClient
+        from teamtalk_values import SUBSCRIBE_ALL, SUBSCRIBE_MEDIAFILE
+        client = IndependentClient(Mock(), Mock())
+        self.addCleanup(client.stop)
+        client._users = {uid: dict(user_id=uid, username="shared", local_subscriptions=SUBSCRIBE_ALL)
+                         for uid in (1, 2)}
+        self.assertTrue(client.unsubscribe_user(1, SUBSCRIBE_MEDIAFILE))
+        token = client._subscription_token
+        self.assertFalse(client.subscription_mask(1) & SUBSCRIBE_MEDIAFILE)
+        self.assertTrue(client.subscription_mask(2) & SUBSCRIBE_MEDIAFILE)
+        client._dispatch("subscription_result", (token, False))
+        self.assertTrue(client.subscription_mask(1) & SUBSCRIBE_MEDIAFILE)
+        self.assertTrue(client.unsubscribe_user(1, SUBSCRIBE_MEDIAFILE))
+        first = client._subscription_token
+        self.assertTrue(client.subscribe_user(1, SUBSCRIBE_MEDIAFILE))
+        second = client._subscription_token
+        self.assertTrue(client.subscription_mask(1, requested=True) & SUBSCRIBE_MEDIAFILE)
+        self.assertFalse(client.subscription_mask(1) & SUBSCRIBE_MEDIAFILE)
+        client._dispatch("subscription_result", (first, True))
+        self.assertFalse(client.subscription_mask(1) & SUBSCRIBE_MEDIAFILE)
+        client._dispatch("subscription_result", (second, True))
+        self.assertTrue(client.subscription_mask(1) & SUBSCRIBE_MEDIAFILE)
+        self.assertTrue(client.subscription_mask(2) & SUBSCRIBE_MEDIAFILE)
+        self.assertTrue(client.unsubscribe_user(1, SUBSCRIBE_MEDIAFILE))
+        stale = client._subscription_token
+        client._dispatch("loggedout", dict(user_id=1))
+        client._dispatch("loggedin", dict(user_id=1, username="shared", local_subscriptions=SUBSCRIBE_ALL))
+        client._dispatch("subscription_result", (stale, True))
+        self.assertTrue(client.subscription_mask(1) & SUBSCRIBE_MEDIAFILE)
+
     def test_speex_gain_target_applied(self):
         import ctypes as ct
         from independent_dsp import Processor

@@ -833,9 +833,12 @@ class ServerPage(QWidget):
     # user. The SDK subscribes to everything by default, so only the
     # disabled bits need to be applied (via TT_DoUnsubscribe).
 
-    def user_subscriptions(self, user):
+    def user_subscriptions(self, user, requested=False):
         """Enabled subscription bits for a user; defaults to everything."""
         from teamtalk_values import SUBSCRIBE_ALL
+        if getattr(self.main_window, "independent", False):
+            client = self.main_window.client
+            return client.subscription_mask(int(user.get("user_id", 0)), requested=requested) if client else 0
         store = self.main_window.settings_store
         subs = dict(store.get("user_subscriptions", {}) or {})
         key = self.user_audio_key(user)
@@ -859,16 +862,19 @@ class ServerPage(QWidget):
             subs[key] = mask
         store.set("user_subscriptions", subs)
 
-    def toggle_user_subscription(self, user, bit):
+    def toggle_user_subscription(self, user, bit, enabled=None):
         """Toggle one subscription bit, apply it live, return the new mask."""
-        mask = self.user_subscriptions(user)
         uid = int(user.get("user_id", 0) or 0)
-        if bit & mask:
-            mask &= ~bit
-        else:
-            mask |= bit
-        self.set_user_subscriptions(user, mask)
+        mask = self.user_subscriptions(user, requested=True)
+        enabled = not bool(bit & mask) if enabled is None else bool(enabled)
+        mask = mask | bit if enabled else mask & ~bit
         client = self.main_window.client
+        if getattr(self.main_window, "independent", False):
+            if not client or not uid:
+                return None
+            command = client.subscribe_user if enabled else client.unsubscribe_user
+            return mask if command(uid, bit) else None
+        self.set_user_subscriptions(user, mask)
         if client and uid:
             if bit & mask:
                 client.subscribe_user(uid, bit)
@@ -894,6 +900,10 @@ class ServerPage(QWidget):
 
     def apply_user_subscriptions(self, user):
         """Apply stored subscriptions when a user logs in."""
+        # Account names are ambiguous when several clients share one login.
+        # The independent client uses the server's per-user subscription state.
+        if getattr(self.main_window, "independent", False):
+            return
         uid = int(user.get("user_id", 0) or 0)
         if not uid or uid == self.my_user_id:
             return
@@ -901,9 +911,6 @@ class ServerPage(QWidget):
         mask = self.user_subscriptions(user)
         disabled = SUBSCRIBE_ALL & ~mask
         client = self.main_window.client
-        # Legacy username-keyed audio records cannot identify an individual
-        # connection when several clients use the same TeamTalk account.
-        # Local mutes belong to the independent client's live mixer instead.
         if not disabled:
             return
         if client:
