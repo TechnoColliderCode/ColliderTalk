@@ -6,7 +6,7 @@ root = Path(SPECPATH).parent
 backend = root / "backend"
 native = root / "native/collider_transport"
 name = "ColliderTalk-Independent"
-data = [(str(root / "build/notification-tones/standard"), "backend/sounds"),
+data = [(str(backend / "sounds"), "backend/sounds"),
         (str(root / "build/recorder/FFmpeg-n9.0.2/ffmpeg.exe"), "backend"),
         (str(native / "licenses"), "licenses")]
 binaries = [(str(native / "target/release/collider_transport.dll"), "."),
@@ -20,7 +20,13 @@ a = Analysis([str(root / "independent.py")], pathex=[str(backend)], binaries=bin
 # Qt's automatic plugin collection also brings in Virtual Keyboard, QML and PDF.
 unused = {"qtvirtualkeyboardplugin.dll", "qt6virtualkeyboard.dll", "qpdf.dll", "qt6pdf.dll",
           "qt6quick.dll", "qt6qml.dll", "qt6qmlmeta.dll", "qt6qmlmodels.dll", "qt6qmlworkerscript.dll"}
-a.binaries = [row for row in a.binaries if Path(row[0]).name.lower() not in unused]
+# Windows 10 and later provide these system components.
+def system_crt(name):
+    return name == "ucrtbase.dll" or name.startswith("api-ms-win-")
+
+a.binaries = [row for row in a.binaries
+              if Path(row[0]).name.lower() not in unused
+              and not system_crt(Path(row[0]).name.lower())]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name=name, console=False, upx=False)
 coll = COLLECT(exe, a.binaries, a.datas, name=name, upx=False)

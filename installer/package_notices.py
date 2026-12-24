@@ -117,7 +117,7 @@ def crates(lines):
 def multimedia(lines):
     lines.extend(["", "FFmpeg runtime reports"])
     exe = BIN / "backend/ffmpeg.exe"
-    if (BIN / "imageio_ffmpeg").exists() or list((BIN / "backend").rglob("*.mp3")):
+    if (BIN / "imageio_ffmpeg").exists():
         raise ValueError("Unexpected third-party media in independent build")
     for flag, required in {
         "-muxers": {"s16le", "mp4", "rawvideo"},
@@ -198,6 +198,26 @@ def inventory(lines):
         raise ValueError("Unexpected Qt Virtual Keyboard or vendor binary")
     if "nvdacontrollerclient.dll" in names or not {"prism.dll", "_prism_cffi.pyd"} <= names:
         raise ValueError("Unexpected screen reader dependencies")
+    if any(n == "ucrtbase.dll" or n.startswith("api-ms-win-") for n in names):
+        raise ValueError("Unexpected Windows system CRT files")
+    lines.extend(["", "Microsoft runtime inventory (publisher eligibility required)"])
+    supplied_runtimes = {}
+    for dist in metadata.distributions():
+        for entry in dist.files or ():
+            if entry.name.lower().startswith(("msvcp", "vcruntime")) and entry.suffix.lower() == ".dll":
+                supplied = dist.locate_file(entry)
+                digest = hashlib.sha256(supplied.read_bytes()).hexdigest()
+                supplied_runtimes.setdefault(digest, []).append(f"{dist.name} {dist.version}/{entry}")
+    for supplied in Path(sys.base_prefix).glob("vcruntime*.dll"):
+        digest = hashlib.sha256(supplied.read_bytes()).hexdigest()
+        supplied_runtimes.setdefault(digest, []).append("CPython " + sys.version.split()[0] + "/" + supplied.name)
+    for file in paths:
+        if file.name.lower().startswith(("msvcp", "vcruntime")):
+            digest = hashlib.sha256(file.read_bytes()).hexdigest()
+            origins = supplied_runtimes.get(digest)
+            if not origins:
+                raise ValueError(f"Unknown runtime source for {file.name}")
+            lines.append(file.relative_to(APP).as_posix() + " SHA-256 " + digest + " | " + ", ".join(origins))
     lines.extend(["", "NVDA speech and braille via Prism. See prismatoid/NOTICE.",
                   "", "Native files including Qt plugins and bindings, SHA-256"])
     for file in paths:

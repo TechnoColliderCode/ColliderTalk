@@ -7,12 +7,11 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-import wave
 
 import av
 import imageio_ffmpeg
 
-from installer import notification_tones, source_bundle
+from installer import source_bundle
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
@@ -36,20 +35,13 @@ class RedistributionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             source_bundle.check("fixture")
 
-    def test_all_events_have_distinct_generated_sounds(self):
-        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        notification_tones.generate(directory)
-        self.enterContext(patch.object(sounds, "_BUNDLED_SOUNDS_DIR", str(directory / "standard")))
-        self.enterContext(patch.object(sounds, "_SCHEME_DIRS", (str(directory / "schemes"),)))
-        self.assertCountEqual(sounds.available_sound_schemes(), ["bundled", "Bell", "Soft"])
-        samples = set()
-        for scheme in sounds.available_sound_schemes():
-            with patch.object(sounds, "_ACTIVE_SCHEME", scheme):
-                for event in notification_tones.NOTES:
-                    with wave.open(sounds._resolve_sound_path(event)) as tone:
-                        self.assertEqual(tone.getframerate(), 24000)
-                        samples.add(tone.readframes(tone.getnframes()))
-        self.assertEqual(len(samples), 3 * len(notification_tones.NOTES))
+    def test_original_event_sounds(self):
+        standard = (ROOT / "dist/ColliderTalk-Independent/_internal/backend/sounds"
+                    if os.environ.get("COLLIDER_CHECK_EXE") == "packaged" else ROOT / "backend/sounds")
+        with patch.object(sounds, "_BUNDLED_SOUNDS_DIR", str(standard)), patch.object(sounds, "_ACTIVE_SCHEME", "bundled"):
+            for event, filename in sounds._BUNDLED_EVENT_FILES.items():
+                self.assertEqual(Path(sounds._resolve_sound_path(event)).read_bytes(),
+                                 (ROOT / "backend/sounds" / filename).read_bytes())
 
     def test_local_media_inputs(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))

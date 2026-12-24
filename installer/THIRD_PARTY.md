@@ -12,7 +12,7 @@ This application uses dynamically loaded Qt, PySide6 and Shiboken. See the [Qt f
 
 The application loads Qt libraries from _internal/PySide6. Compatible modified libraries can be tested by replacing the corresponding DLLs and plugins in a private copy of the application directory while the program is closed. Preserve users' ability to modify, relink and debug these libraries. Consult the [Qt LGPL obligations](https://www.qt.io/development/open-source-lgpl-obligations). The companion source ZIP includes the relevant Qt modules and Qt for Python sources and scripts. Keep it available with the installer.
 
-The Python package licenses apply separately from embedded libraries. CPython includes additional notices. See the PyInstaller bootloader license and exception under python. Qt includes the Mesa 11.2.2 software OpenGL renderer using LLVM 3.6.2. See the Mesa and LLVM notices under upstream and their archives in the source ZIP. The build uses OpenSSL 3.5.9 through Python and OpenSSL 4.1.1 through cryptography. See upstream for their licenses and notices. Microsoft Windows runtime files remain under the applicable Microsoft terms. The publisher must confirm eligibility under the [Visual Studio redistribution terms](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files). The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php).
+The Python package licenses apply separately from embedded libraries. CPython includes additional notices. See the PyInstaller bootloader license and exception under python. Qt includes the Mesa 11.2.2 software OpenGL renderer using LLVM 3.6.2. See the Mesa and LLVM notices under upstream and their archives in the source ZIP. The build uses OpenSSL 3.5.9 through Python and OpenSSL 4.1.1 through cryptography. See upstream for their licenses and notices. Microsoft Windows runtime files remain under the applicable Microsoft terms. Windows supplies the system UCRT and API-set libraries. The remaining app-local MSVC runtime files are listed in the binary inventory. See DISTRIBUTION.md in the source ZIP for the publisher eligibility and patent review. The publisher must confirm eligibility under the [Visual Studio redistribution terms](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files). The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php).
 
 ## Source and multimedia
 
@@ -28,7 +28,7 @@ See LGPL-2.1.txt and LGPL-3.0.txt for library terms. Compatible replacements can
 
 ## Sounds
 
-The independent installer generates standard, Bell and Soft tones mathematically. No third-party recordings are used. The original project sound packs are excluded. Imported schemes remain the user's own files.
+The standard recordings and optional original sound schemes come from Josepher's collection. Alex confirmed permission to use them for distribution. Imported schemes remain the user's own files.
 
 ## Native libraries and accessibility
 

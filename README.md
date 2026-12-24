@@ -132,7 +132,7 @@ To build the preview, install 64-bit CPython 3.14, uv, Git for Windows, WinLibs 
 
 The build writes `dist_installer\ColliderTalk-Independent-Setup.exe` and an adjacent SHA-256 checksum. To run from source after building the native transport, use `python independent.py`.
 
-The installer uses the classic Inno wizard with light or dark mode selected by Windows. Choose a folder, optional Bell and Soft sound schemes, Start menu folder and desktop shortcut. The mandatory client includes 19 generated sounds, all accessibility features and license notices. The original recordings stay outside the package. Import personal sound schemes in Settings. Launch and notice viewing are optional at the end.
+The installer uses the classic Inno wizard with light or dark mode selected by Windows. Choose a folder, optional original sound schemes, Start menu folder and desktop shortcut. The mandatory client includes 19 original notification sounds, all accessibility features and license notices. Josepher confirmed that the recordings can be used for distribution. Import personal sound schemes in Settings. Launch and notice viewing are optional at the end.
 
 Find **Third-party notices** in the Start menu or **Settings > About**. The build produces `ColliderTalk-Independent-Sources.zip` and its SHA-256 in the same output folder. See [dependency notices](installer/THIRD_PARTY.md) and [source build instructions](installer/SOURCES.md). Run `python installer/source_bundle.py` to verify cached sources, and `python installer/verify_media.py` for the frozen libraries. Keep matching source and installer files together. Public release remains blocked pending publisher review, including the application license and runtime redistribution terms.
 

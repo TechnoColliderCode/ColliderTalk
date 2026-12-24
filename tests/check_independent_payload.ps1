@@ -41,15 +41,15 @@ if ($LASTEXITCODE) { throw 'Source archive verification failed.' }
 $id = [guid]::NewGuid().ToString()
 $work = Join-Path $root "build\install-$id"
 $target = Join-Path $work 'payload'
-$tones = Join-Path $root 'build\notification-tones\schemes'
+$tones = Join-Path $root 'backend\sound_schemes'
 $iss = Get-Content -LiteralPath "$root\installer\ColliderTalk-Independent.iss" -Raw
 $rules = ($iss -split '\[Files\]')[1].Split('[')[0].Trim()
 $expected = @(
     'Source: "..\dist\ColliderTalk-Independent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: client'
-    'Source: "..\build\notification-tones\schemes\*"; DestDir: "{app}\_internal\backend\sound_schemes"; Flags: ignoreversion recursesubdirs; Components: sounds'
+    'Source: "..\backend\sound_schemes\*"; DestDir: "{app}\_internal\backend\sound_schemes"; Flags: ignoreversion recursesubdirs; Components: sounds'
 )
 if (($rules -replace "\r","") -cne ($expected -join "`n")) { throw 'Review changed Inno file rules.' }
-$rules = $rules.Replace('..\dist\ColliderTalk-Independent', $source).Replace('..\build\notification-tones\schemes', $tones)
+$rules = $rules.Replace('..\dist\ColliderTalk-Independent', $source).Replace('..\backend\sound_schemes', $tones)
 $components = ($iss -split '\[Types\]')[1].Split('[')[0]
 $choices = ($iss -split '\[Components\]')[1].Split('[')[0]
 New-Item -ItemType Directory -Path $work | Out-Null

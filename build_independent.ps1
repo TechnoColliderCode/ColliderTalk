@@ -40,8 +40,6 @@ try {
     $version = python -c "import sys; sys.path.insert(0, 'backend'); from config import APP_VERSION; print(APP_VERSION)"
     if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid app version.' }
 
-    python installer/notification_tones.py
-    if ($LASTEXITCODE) { throw 'Sound generation failed.' }
     python -m PyInstaller --noconfirm installer/ColliderTalk-Independent.spec
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
 

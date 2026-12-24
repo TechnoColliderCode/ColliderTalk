@@ -179,7 +179,5 @@ def _resolve_sound_path(name):
                     return custom_path
     bundled_name = _BUNDLED_EVENT_FILES.get(name)
     if bundled_name:
-        original = os.path.join(_BUNDLED_SOUNDS_DIR, bundled_name)
-        generated = os.path.splitext(original)[0] + ".wav"
-        return generated if os.path.isfile(generated) else original
+        return os.path.join(_BUNDLED_SOUNDS_DIR, bundled_name)
     return ""

@@ -26,6 +26,7 @@ DisableFinishedPage=no
 AlwaysShowDirOnReadyPage=yes
 AlwaysShowGroupOnReadyPage=yes
 ArchitecturesAllowed=x64compatible
+MinVersion=10.0
 InfoBeforeFile=BeforeInstall.txt
 PrivilegesRequired=lowest
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -44,14 +45,14 @@ Name: "custom"; Description: "Custom installation"; Flags: iscustom
 
 [Components]
 Name: "client"; Description: "ColliderTalk client, standard sounds and third-party notices"; Types: full client custom; Flags: fixed
-Name: "sounds"; Description: "Additional sound schemes (Bell and Soft)"; Types: full
+Name: "sounds"; Description: "Additional sound schemes"; Types: full
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
 Source: "..\dist\ColliderTalk-Independent\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: client
-Source: "..\build\notification-tones\schemes\*"; DestDir: "{app}\_internal\backend\sound_schemes"; Flags: ignoreversion recursesubdirs; Components: sounds
+Source: "..\backend\sound_schemes\*"; DestDir: "{app}\_internal\backend\sound_schemes"; Flags: ignoreversion recursesubdirs; Components: sounds
 
 [Icons]
 Name: "{group}\ColliderTalk-Independent"; Filename: "{app}\{#MyAppExeName}"
