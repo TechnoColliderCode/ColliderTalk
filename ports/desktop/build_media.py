@@ -5,6 +5,8 @@ The pinned FFmpeg/PyAV source archives are verified with the existing source loc
 """
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -23,7 +25,7 @@ def run(args, cwd, env=None):
 def main():
     if target() not in ("macos", "linux"):
         raise SystemExit("For Unix desktop development only; Windows uses prepare_independent.ps1.")
-    prefix = ROOT / "build/portable-media"
+    prefix = ROOT / "build/portable-media-collider"
     prefix.mkdir(parents=True, exist_ok=True)
     ffmpeg = next(name for name in LOCK if name.startswith("FFmpeg-"))
     av = next(name for name in LOCK if name.startswith("av-") and name.endswith(".tar.gz"))
@@ -32,7 +34,14 @@ def main():
         with tarfile.open(check(ffmpeg, fetch=True)) as archive:
             archive.extractall(source, filter="data")
         tree = next(source.glob("FFmpeg-*"))
-        run(["./configure", f"--prefix={prefix}", "--disable-autodetect", "--disable-network",
+        # Qt Multimedia can load its own FFmpeg libraries before PyAV. Keep
+        # the restricted codec stack in a distinct loader namespace on Unix.
+        # Mach-O links symbols to their dylib; ELF also needs distinct symbol versions.
+        if target() == "linux":
+            for version_script in tree.glob("lib*/lib*.v"):
+                text = version_script.read_text()
+                version_script.write_text(re.sub(r"(?m)^(LIB[A-Z0-9_]+_MAJOR)\s*\{", r"COLLIDER_\1 {", text))
+        run(["./configure", f"--prefix={prefix}", "--build-suffix=-collider", "--disable-autodetect", "--disable-network",
              "--disable-doc", "--disable-debug", "--disable-programs", "--enable-shared",
              "--disable-static", "--enable-libvpx", "--enable-zlib", "--disable-indevs",
              "--disable-outdevs", "--disable-encoders", "--enable-encoder=libvpx_vp8,wrapped_avframe,pcm_s16le,rawvideo",
@@ -42,6 +51,10 @@ def main():
              "--enable-decoder=vp8,ffv1,pcm_s16le"], tree)
         run(["make", f"-j{min(os.cpu_count() or 1, 8)}"], tree)
         run(["make", "install"], tree)
+        # PyAV queries canonical pkg-config package names. Alias the metadata
+        # rather than aliasing the actual shared libraries, whose names must stay distinct.
+        for metadata in (prefix / "lib/pkgconfig").glob("*-collider.pc"):
+            shutil.copy2(metadata, metadata.with_name(metadata.name.replace("-collider.pc", ".pc")))
         env = os.environ.copy()
         for key, value in (("PKG_CONFIG_PATH", str(prefix / "lib/pkgconfig")),
                            ("LD_LIBRARY_PATH", str(prefix / "lib")),
