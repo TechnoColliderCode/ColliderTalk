@@ -12,6 +12,7 @@ from PySide6.QtGui import QGuiApplication, QImage
 from independent_frames import DesktopSurface
 from independent_video import field, fields
 from marker_auth import MarkerGrant, MarkerSigner, unpack
+from backend.platforms.runtime import target
 
 
 def clock():
@@ -232,6 +233,8 @@ class Desktop:
         self.pending = {}
         self.next_send = 0
         self.preview = None
+        self.source = None
+        self.source_deadline = 0
         self.controller = self.marker = self.last_sequence = self.awaiting = None
         self.permission_generation = 0
         self.auth = None
@@ -388,11 +391,31 @@ class Desktop:
         self.previous = None
         self.next_send = 0
         self.last_full = 0
+        if target() in ("macos", "linux"):
+            from backend.platforms.qt_screen import ScreenSource
+            try:
+                self.source = ScreenSource()
+                self.source_deadline = time.monotonic() + 60
+                self.source.start()
+            except Exception:
+                self.stop()
+                self.media.client.notice("Screen capture could not be initialized.")
+                return False
+            if self.source.error:
+                reason = self.source.error
+                self.stop()
+                self.media.client.notice(reason)
+                return False
+            self.media.client.notice("Waiting for the operating system to approve screen capture.")
         return True
 
     def stop(self):
         self.revoke()
         self.media.stop_audio()
+        if self.source is not None:
+            self.source.stop()
+            self.source = None
+            self.source_deadline = 0
         if self.session:
             self.media.send.append((self.media.client.my_channel_id, self, 15, clock(),
                                     [field(1, bytes([self.session]))]))
@@ -405,12 +428,15 @@ class Desktop:
             bar.share_btn.setAccessibleDescription("Screen sharing off")
 
     def capture(self):
-        screen = QGuiApplication.primaryScreen()
-        if not screen:
-            return None
-        self.preview = screen.grabWindow(0).toImage().scaled(612, 340, Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation).convertToFormat(QImage.Format.Format_RGB32)
-        if self.preview.isNull():
+        if self.source is not None:
+            self.preview = self.source.image
+        else:
+            screen = QGuiApplication.primaryScreen()
+            if not screen:
+                return None
+            self.preview = screen.grabWindow(0).toImage().scaled(612, 340, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation).convertToFormat(QImage.Format.Format_RGB32)
+        if self.preview is None or self.preview.isNull():
             return None
         return np.frombuffer(bytes(self.preview.constBits()), np.uint8).reshape(
             self.preview.height(), self.preview.width(), 4)
@@ -427,6 +453,19 @@ class Desktop:
         if not self.media.allowed(16384, 16):
             self.stop()
             return
+        if self.source is not None:
+            reason = self.source.error
+            if not reason and self.source.image is None and now >= self.source_deadline:
+                reason = "The operating system did not provide a screen capture."
+            if reason:
+                self.stop()
+                self.media.client.notice(reason)
+                return
+            if self.source.image is None:
+                return
+            if self.source_deadline:
+                self.source_deadline = 0
+                self.media.client.notice("Screen sharing started.")
         if not self.pending:
             image = self.capture()
             if image is None:

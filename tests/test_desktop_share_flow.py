@@ -37,6 +37,35 @@ class DesktopShareFlow(unittest.TestCase):
             return_value=[{"pid": 42, "title": "Player"}, {"pid": 43, "title": "Browser"}]))
         self.enterContext(patch("ui.desktop_audio_dialog.target", return_value="windows"))
 
+    def test_portal_screen_waits_for_permission_and_stops_on_revocation(self):
+        from collections import deque
+        import time
+        from PySide6.QtGui import QImage
+        from independent_desktop import Desktop
+
+        source = Mock(image=None, error=None)
+        media = Mock()
+        media.allowed.return_value = True
+        media.send = deque()
+        desktop = Desktop(media)
+        with patch("independent_desktop.target", return_value="linux"), \
+                patch("backend.platforms.qt_screen.ScreenSource", return_value=source):
+            self.assertTrue(desktop.start())
+            source.start.assert_called_once()
+            desktop.tick(time.monotonic())
+            self.assertFalse(media.send)
+            source.image = QImage(102, 40, QImage.Format.Format_RGB32)
+            source.image.fill(0xFF123456)
+            desktop.tick(time.monotonic())
+            self.assertTrue(desktop.pending)
+            self.assertEqual(media.send[-1][2], 11)
+            source.error = "Permission revoked"
+            desktop.tick(time.monotonic() + 1)
+            self.assertFalse(desktop.session)
+            self.assertFalse(desktop.pending)
+            source.stop.assert_called_once()
+            self.assertEqual(media.send[-1][2], 15)
+
     def share(self, choose):
         observed = []
         errors = []
