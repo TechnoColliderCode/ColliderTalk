@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 
 from .pcm_capture import ProcessAudioCapture
 from .linux_reader_audio import playback_identity
@@ -75,10 +76,14 @@ def _monitor(sink, sources):
     raise RuntimeError("No verified playback monitor is available for the selected output.")
 
 
+class PlaybackStreamPending(RuntimeError):
+    """The audio server has advertised a stream but has not linked its output."""
+
+
 def _stream_command(stream, sinks, sources):
     sink = next((item for item in sinks if str(item.get("index")) == str(stream.get("sink"))), None)
     if sink is None or stream.get("index") is None:
-        raise RuntimeError("The selected application playback stream disappeared.")
+        raise PlaybackStreamPending("The selected application playback stream is not linked to an output.")
     base = ["parec", "--raw", "--format=s16le", "--rate=48000", "--channels=2", "--latency-msec=40"]
     return base + [f"--device={_monitor(sink, sources)}", f"--monitor-stream={int(stream['index'])}"]
 
@@ -87,13 +92,19 @@ def protected_commands():
     """Only attach to attributable, non-reader streams on a local sound server."""
     if not exclusion_available():
         raise RuntimeError("Screen-reader exclusion requires a supported local audio server.")
+    streams = _list("sink-inputs")
     sinks, sources = _list("sinks"), _list("sources")
     commands = {}
-    for stream in _list("sink-inputs"):
+    for stream in streams:
         identity = playback_identity(stream)
         if identity is None:
             continue
-        command = _stream_command(stream, sinks, sources)
+        try:
+            command = _stream_command(stream, sinks, sources)
+        except PlaybackStreamPending:
+            # PipeWire may publish streams before their graph links exist.
+            # Omit the unlinked stream until the next verified inventory.
+            continue
         key = identity, int(stream["index"]), str(stream.get("client")), tuple(command)
         commands[key] = command
     if len(commands) > 32:
@@ -106,10 +117,9 @@ def capture_commands(mode, target_pid, exclude_screen_reader):
         raise RuntimeError("Install the PulseAudio playback monitoring tools.")
     if mode == "desktop" and exclude_screen_reader:
         return list(protected_commands().values())
-    sinks = _list("sinks")
-    sources = _list("sources")
     base = ["parec", "--raw", "--format=s16le", "--rate=48000", "--channels=2", "--latency-msec=40"]
     if mode == "desktop":
+        sinks, sources = _list("sinks"), _list("sources")
         default = subprocess.check_output(["pactl", "get-default-sink"], stderr=subprocess.DEVNULL,
                                           timeout=1).decode().strip()
         sink = next((item for item in sinks if item.get("name") == default), None)
@@ -120,14 +130,19 @@ def capture_commands(mode, target_pid, exclude_screen_reader):
         raise RuntimeError("Select an application with an active playback stream.")
     if not application_available():
         raise RuntimeError("This audio service has not been verified for isolated application monitoring.")
-    commands = []
-    for stream in _list("sink-inputs"):
-        if str(stream.get("properties", {}).get("application.process.id")) != str(target_pid):
-            continue
-        commands.append(_stream_command(stream, sinks, sources))
-    if not commands or len(commands) > 16:
-        raise RuntimeError("No supported playback streams remain for the selected application.")
-    return commands
+    deadline = time.monotonic() + 2
+    while True:
+        selected = [stream for stream in _list("sink-inputs")
+                    if str(stream.get("properties", {}).get("application.process.id")) == str(target_pid)]
+        if not selected or len(selected) > 16:
+            raise RuntimeError("No supported playback streams remain for the selected application.")
+        sinks, sources = _list("sinks"), _list("sources")
+        try:
+            return [_stream_command(stream, sinks, sources) for stream in selected]
+        except PlaybackStreamPending:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(.1)
 
 
 class LinuxAudioCapture(ProcessAudioCapture):

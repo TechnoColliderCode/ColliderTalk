@@ -51,6 +51,18 @@ class LinuxAudioTests(unittest.TestCase):
         self.assertIn("--monitor-stream=5", next(iter(plan.values())))
         self.assertNotIn("--monitor-stream=6", next(iter(plan.values())))
 
+    def test_pipewire_stream_may_be_advertised_before_linked(self):
+        stream = self.inventory["sink-inputs"][0]
+        stream["sink"] = 4294967295
+        with patch.object(linux_audio, "exclusion_available", return_value=True), \
+                patch.object(linux_audio, "playback_identity", side_effect=lambda item: (90001, 1) if item is stream else None):
+            self.assertEqual(linux_audio.protected_commands(), {})
+        with patch.object(linux_audio.time, "sleep", side_effect=lambda _: stream.update(sink=2)) as wait:
+            commands = linux_audio.capture_commands("application", 90001, False)
+            wait.assert_called_once()
+            self.assertIn("--monitor-stream=5", commands[0])
+            self.assertIn("--device=fixture.monitor", commands[0])
+
     def test_reader_process_names(self):
         for name in ("/usr/bin/orca", "Speech Dispatcher", "/usr/lib/speech-dispatcher-modules/sd_espeak-ng", "espeakup", "spd-say"):
             self.assertTrue(linux_reader_audio.is_reader_name(name), name)
