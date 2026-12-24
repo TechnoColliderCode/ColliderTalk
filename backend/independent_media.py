@@ -121,6 +121,8 @@ class Media:
             self.client.window.server_page.voice_grid.refresh()
 
     def forget(self, uid):
+        # An open permission picker may now contain a stale or reused user ID.
+        self.desktop.permission_generation += 1
         if self.desktop.controller == uid:
             self.desktop.revoke()
         if self.desktop.awaiting and self.desktop.awaiting[0] == uid:

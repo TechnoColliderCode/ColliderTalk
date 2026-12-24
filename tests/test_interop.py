@@ -908,17 +908,40 @@ class Interop(unittest.TestCase):
             desktop.pointer_input(uid, 19, input_record(40))
             self.assertIsNone(desktop.marker)
             controls = window.server_page.desktop_viewer
-            with patch("ui.desktop_viewer.QInputDialog.getItem",
-                       side_effect=lambda parent, title, text, choices, *args: (choices[0], True)):
+            from PySide6.QtCore import QTimer
+            from ui.desktop_viewer import PointerPermission
+            def choose():
+                dialog = self.app.activeModalWidget()
+                if isinstance(dialog, PointerPermission):
+                    QTest.keyClick(dialog.people, Qt.Key.Key_Down)
+                    dialog.allow.setFocus()
+                    QTest.keyClick(dialog.allow, Qt.Key.Key_Space)
+            timeout = QTimer()
+            timeout.timeout.connect(lambda: self.app.activeModalWidget().reject()
+                                    if isinstance(self.app.activeModalWidget(), PointerPermission) else None)
+            timeout.start(1500)
+            def stale(dialog):
+                dialog.people.setCurrentIndex(1)
+                client.media.forget(uid + 1)
+                return True
+            with patch.object(PointerPermission, "exec", stale):
                 controls.grant.click()
+                self.assertIsNone(desktop.controller)
+            QTimer.singleShot(20, choose)
+            controls.grant.click()
+            timeout.stop()
             self.assertEqual(desktop.controller, uid)
             controls.sync_controls(client, -1)
             self.assertEqual(controls.grant.text(), "Revoke pointing")
+            self.assertIn(str(uid), controls.grant.accessibleName())
             desktop.pointer_input(uid, 19, input_record(40, key=65))
             desktop.pointer_input(uid, 19, input_record(40, x=999))
             desktop.pointer_input(uid+1, 19, input_record(40))
             self.assertIsNone(desktop.marker)
-            QTest.qWait(150)
+            # Wait for the server to process the preceding subscription on
+            # this same control connection before sending a UDP pointer.
+            client.send_user_message("Pointer ready", uid)
+            self.assertEqual(self.wait(peer, "text_message")["message"], "Pointer ready")
             peer.desktop_input_packet(client.my_user_id, desktop.session, 42, [(10, 5, 0xffffffff, 0)])
             def acknowledged():
                 packet = peer.receive_packet()
@@ -934,6 +957,15 @@ class Interop(unittest.TestCase):
             self.assertTrue(desktop.grant(uid))
             controls.grant.click()
             self.assertIsNone(desktop.controller)
+            self.assertTrue(desktop.grant(uid))
+            chat = window.server_page.chat_panel.chat_input
+            window.activateWindow()
+            chat.setFocus()
+            until(chat.hasFocus)
+            QTest.keyClick(chat, Qt.Key.Key_F12, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+            self.assertIsNone(desktop.controller)
+            self.assertTrue(chat.hasFocus())
+            grid._tiles[1].setFocus()
             peer.command("subscribe", userid=client.my_user_id, sublocal=128)
             self.wait(peer, "end")
             self.assertTrue(desktop.point(uid, desktop.views[uid], 2, 3))

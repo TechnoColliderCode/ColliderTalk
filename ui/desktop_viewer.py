@@ -3,11 +3,11 @@
 import time
 
 from PySide6.QtWidgets import (
-    QPushButton, QInputDialog, QDialog, QDialogButtonBox, QSpinBox, QFormLayout,
+    QPushButton, QDialog, QDialogButtonBox, QSpinBox, QFormLayout,
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QComboBox
 )
 from PySide6.QtCore import Qt, QRectF
-from PySide6.QtGui import QImage, QPainter, QColor
+from PySide6.QtGui import QImage, QPainter, QColor, QKeySequence, QShortcut
 
 from .style import BG_SECONDARY, BG_TERTIARY, ACCENT, TEXT, TEXT_DIM, BORDER
 from .i18n import tr
@@ -65,6 +65,35 @@ class _DesktopCanvas(QWidget):
         painter.end()
 
 
+class PointerPermission(QDialog):
+    def __init__(self, parent, users):
+        super().__init__(parent)
+        self.setWindowTitle("Allow pointing for 60 seconds")
+        form = QFormLayout(self)
+        details = ("One participant can mark your preview. No clicks or typing. "
+                   "Press Ctrl+Shift+F12 in ColliderTalk to revoke pointing.")
+        label = QLabel(details)
+        label.setWordWrap(True)
+        form.addRow(label)
+        self.people = QComboBox()
+        self.people.setAccessibleName("Participant to allow for 60 seconds")
+        self.people.setAccessibleDescription(details)
+        self.people.addItem("Choose a participant", None)
+        for user in users:
+            self.people.addItem(f"{user.get('nickname') or 'User'} (ID {user['user_id']})", user["user_id"])
+        form.addRow("&Participant", self.people)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.allow = buttons.addButton("Allow &pointing", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.allow.setAutoDefault(False)
+        self.allow.setEnabled(False)
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
+        self.people.currentIndexChanged.connect(lambda index: self.allow.setEnabled(index > 0))
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+        self.people.setFocus()
+
+
 class DesktopViewer(QWidget):
     """Top pane of the middle column while a desktop session is active."""
 
@@ -91,6 +120,7 @@ class DesktopViewer(QWidget):
         header_layout.addWidget(title)
 
         self.sharer_combo = QComboBox()
+        self.sharer_combo.setAccessibleName("Screen to view")
         self.sharer_combo.setStyleSheet(f"""
             QComboBox {{
                 background: {BG_SECONDARY}; color: {TEXT};
@@ -104,6 +134,10 @@ class DesktopViewer(QWidget):
         if getattr(server_page.main_window, "independent", False):
             self.grant = QPushButton("Allow pointing")
             self.grant.clicked.connect(self._grant)
+            self.revoke_key = QShortcut(QKeySequence("Ctrl+Shift+F12"), server_page.main_window)
+            self.revoke_key.setContext(Qt.ShortcutContext.ApplicationShortcut)
+            self.revoke_key.setAutoRepeat(False)
+            self.revoke_key.activated.connect(self._revoke)
             self.point = QPushButton("Send pointer")
             self.point.clicked.connect(self._point)
             self.stop_sound = QPushButton("Stop shared audio")
@@ -120,6 +154,14 @@ class DesktopViewer(QWidget):
         desktop = client.media.desktop
         self.grant.setVisible(bool(desktop.session))
         self.grant.setText("Revoke pointing" if desktop.controller else "Allow pointing")
+        if desktop.controller:
+            person = client.get_user(desktop.controller) or {}
+            name = person.get("nickname") or "User"
+            self.grant.setAccessibleName(f"Revoke pointing for {name}, ID {desktop.controller}")
+            self.grant.setAccessibleDescription("Press Ctrl+Shift+F12 in ColliderTalk to revoke immediately.")
+        else:
+            self.grant.setAccessibleName("Allow pointing")
+            self.grant.setAccessibleDescription("Choose one participant to mark your preview for 60 seconds.")
         self.stop_sound.setVisible(client.is_desktop_audio_sharing())
         self.point.setVisible(uid in desktop.views)
         marker = desktop.marker
@@ -136,25 +178,34 @@ class DesktopViewer(QWidget):
             client.stop_desktop_audio_share()
             client.notice("Desktop audio stopped. Screen sharing continues.")
 
+    def _revoke(self):
+        client = self.server_page.main_window.client
+        if client and client.media.desktop.controller:
+            client.media.desktop.revoke()
+            self.sync_controls(client, self.server_page.selected_desktop_sharer())
+
     def _grant(self):
         window = self.server_page.main_window
         client = window.client
         desktop = client.media.desktop
         if desktop.controller:
-            desktop.revoke()
+            self._revoke()
             return
-        sid = desktop.session
-        choices = {f"{u.get('nickname') or 'User'} (ID {u['user_id']})": u['user_id']
-                   for u in client.channel_users(client.my_channel_id) if u['user_id'] != client.my_user_id}
+        generation = desktop.permission_generation
+        choices = [u for u in client.channel_users(client.my_channel_id) if u['user_id'] != client.my_user_id]
         if not choices:
             client.notice("No other participant in this channel.")
             return
-        label, ok = QInputDialog.getItem(self, "Allow pointing for 60 seconds",
-            "Allow one participant to mark your preview only. No mouse clicks or typing.",
-            list(choices), 0, False)
-        if ok and client is window.client and sid == desktop.session:
-            if desktop.grant(choices[label]):
-                client.notice(f"Pointing allowed for {label} for 60 seconds.")
+        dialog = PointerPermission(self, choices)
+        ok = dialog.exec()
+        uid, label = dialog.people.currentData(), dialog.people.currentText()
+        dialog.deleteLater()
+        if ok and client is window.client:
+            if generation != desktop.permission_generation:
+                client.notice("Participants or screen share changed. Pointing was not granted.")
+            elif uid and desktop.grant(uid):
+                self.sync_controls(client, self.server_page.selected_desktop_sharer())
+                client.notice(f"Pointing allowed for {label} for 60 seconds. Ctrl+Shift+F12 revokes pointing.")
             else:
                 client.notice("Cannot allow pointing. Check the participant and desktop input subscription.")
 
@@ -173,6 +224,7 @@ class DesktopViewer(QWidget):
         coords = []
         for label in ("Percent &across", "Percent &down"):
             spin = QSpinBox()
+            spin.setAccessibleName(label.replace("&", ""))
             spin.setRange(0, 100)
             spin.setValue(50)
             form.addRow(label, spin)

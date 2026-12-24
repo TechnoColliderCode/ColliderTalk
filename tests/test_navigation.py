@@ -38,6 +38,24 @@ class ServerNavigation(unittest.TestCase):
         self.page.voice_grid.refresh()
         self.app.processEvents()
 
+    def test_pointer_permission_cancel_and_accessible_names(self):
+        from ui.desktop_viewer import PointerPermission
+        dialog = PointerPermission(self.page, self.users)
+        self.addCleanup(dialog.close)
+        dialog.show()
+        self.app.processEvents()
+        self.assertFalse(dialog.allow.isEnabled())
+        combo = QAccessible.queryAccessibleInterface(dialog.people)
+        self.assertEqual(combo.role(), QAccessible.Role.ComboBox)
+        self.assertIn("60 seconds", combo.text(QAccessible.Text.Name))
+        self.assertIn("Ctrl+Shift+F12", combo.text(QAccessible.Text.Description))
+        QTest.keyClick(dialog.people, Qt.Key.Key_Down)
+        self.assertEqual(dialog.people.currentData(), 1)
+        self.assertTrue(dialog.allow.isEnabled())
+        QTest.keyClick(dialog.people, Qt.Key.Key_Escape)
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.result(), 0)
+
     def test_voice_grid_reference_colors(self):
         from ui.style import MAIN_STYLESHEET
 

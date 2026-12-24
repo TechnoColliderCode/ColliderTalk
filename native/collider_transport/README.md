@@ -10,7 +10,7 @@ This experimental Windows DLL implements a subset of TeamTalk 5 using its own AP
 4. Press **Ctrl+H**, read older lines with Up and Down and move by character with Left and Right. Select text with Shift while someone sends another message. Verify the selection and reading position stay put. Check a private reply opens without taking focus.
 5. If available, repeat the two-way test in multi-frame Opus, Speex and Speex VBR rooms. Note the server and peer client versions, codec, frame interval, direction of any missing audio and exact error text. Leave out credentials, chat contents and server addresses.
 6. On a private test desktop with a consenting peer, share **Screen only**. Confirm no sound is sent. Repeat with **Single Application** and a test tone. Verify **Stop shared audio** ends the tone while the screen stays visible. Keep the microphone muted throughout.
-7. On two previews, allow pointing for the other participant. Send a point at 50 percent across and down. Check the preview and announcement, revoke access and confirm a second point is ignored.
+7. With NVDA, open **Allow pointing**. Listen for the participant combo box and 60-second limit. Press Escape and verify no permission was granted. Reopen, choose a participant by name and ID, and activate **Allow pointing** with Space. Check the revoke button names the participant. Have the viewer send a point at 50 percent across and down. Check the marker and announcement. While typing in chat, press **Ctrl+Shift+F12**. Confirm focus and the draft are preserved, NVDA announces that pointing ended and another point is ignored.
 
 ## What remains unavailable or unverified
 

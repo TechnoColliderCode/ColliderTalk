@@ -136,6 +136,7 @@ class Desktop:
         self.next_send = 0
         self.preview = None
         self.controller = self.marker = self.last_sequence = self.awaiting = None
+        self.permission_generation = 0
         self.sequence = secrets.randbelow(256)
 
     def grant(self, uid):
@@ -147,11 +148,13 @@ class Desktop:
                 or not client.subscribe_user(uid, 128)):
             return False
         self.controller = uid
+        self.permission_generation += 1
         self.expires = time.monotonic() + 60
         self.next_point = 0
         return True
 
     def revoke(self):
+        self.permission_generation += 1
         uid, self.controller = self.controller, None
         self.marker = self.last_sequence = None
         if uid:
@@ -199,6 +202,7 @@ class Desktop:
     def start(self):
         if self.session or not self.media.allowed(16384, 16):
             return False
+        self.permission_generation += 1
         self.session = secrets.randbelow(255) + 1
         self.previous = None
         self.next_send = 0
