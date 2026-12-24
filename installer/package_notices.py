@@ -130,7 +130,13 @@ def multimedia(lines):
                     fn = getattr(dll, lib + "_" + suffix)
                     fn.restype = ctypes.c_char_p
                     if suffix == "license" or lib == "avcodec":
-                        lines.append(file.name + " " + fn().decode())
+                        value = fn().decode()
+                        if suffix == "license" and "LGPL" not in value:
+                            raise ValueError("Review linked FFmpeg license for " + file.name)
+                        if suffix == "configuration" and any(flag in value.split() for flag in
+                                ("--enable-gpl", "--enable-nonfree", "--enable-libx264", "--enable-libx265")):
+                            raise ValueError("Review linked FFmpeg options for " + file.name)
+                        lines.append(file.name + " " + value)
                 if lib == "avutil":
                     dll.av_version_info.restype = ctypes.c_char_p
                     lines.append("FFmpeg " + dll.av_version_info().decode())
@@ -141,7 +147,9 @@ def inventory(lines):
     names = {p.name.lower() for p in paths}
     if any("virtualkeyboard" in n or n.startswith("teamtalk5") for n in names):
         raise ValueError("Unexpected Qt Virtual Keyboard or vendor binary")
-    lines.extend(["", "NVDA Controller Client " + ("included, see backend license" if "nvdacontrollerclient.dll" in names else "absent"),
+    if "nvdacontrollerclient.dll" in names or not {"prism.dll", "_prism_cffi.pyd"} <= names:
+        raise ValueError("Unexpected screen reader dependencies")
+    lines.extend(["", "NVDA speech and braille via Prism. See prismatoid/NOTICE.",
                   "", "Native files including Qt plugins and bindings, SHA-256"])
     for file in paths:
         with pefile.PE(str(file), fast_load=True) as pe:

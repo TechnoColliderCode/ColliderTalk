@@ -1,90 +1,40 @@
-"""Speak text through the user's screen reader.
+"""Send notifications through Prism's NVDA backend or Qt accessibility."""
 
-Order of preference:
-
-1. NVDA, through NV Access's Controller Client (backend/nvdaControllerClient.dll,
-   LGPL 2.1). This works even while ColliderTalk is in the background, which
-   is what TeamTalk's text-to-speech events do. Text is also flashed on a
-   braille display.
-2. A UI Automation notification (Qt's QAccessibleAnnouncementEvent, Qt 6.8+).
-   Narrator, JAWS and NVDA read these while ColliderTalk is the active window.
-
-Qt has no "live region" support on Windows, so updating a hidden label (what
-ColliderTalk did before) is never passed to a screen reader.
-"""
-
-import ctypes
 import os
-import sys
+from threading import local
 
-_DLL_NAME = "nvdaControllerClient.dll"
-_nvda = None
-_nvda_loaded = False
+_state = local()
 
 
-def _candidate_dirs():
-    here = os.path.dirname(os.path.abspath(__file__))
-    dirs = [os.path.join(here, "..", "backend")]
-    if getattr(sys, "frozen", False):
-        base = getattr(sys, "_MEIPASS", "")
-        if base:
-            dirs += [os.path.join(base, "backend"), base]
-        dirs.append(os.path.dirname(sys.executable))
-    return dirs
-
-
-def _load_nvda():
-    global _nvda, _nvda_loaded
-    if _nvda_loaded:
-        return _nvda
-    _nvda_loaded = True
-    if os.name != "nt":
-        return None
-    for d in _candidate_dirs():
-        path = os.path.normpath(os.path.join(d, _DLL_NAME))
-        if not os.path.exists(path):
-            continue
-        try:
-            lib = ctypes.WinDLL(path)
-            lib.nvdaController_testIfRunning.restype = ctypes.c_ulong
-            lib.nvdaController_speakText.argtypes = [ctypes.c_wchar_p]
-            lib.nvdaController_speakText.restype = ctypes.c_ulong
-            lib.nvdaController_cancelSpeech.restype = ctypes.c_ulong
-            lib.nvdaController_brailleMessage.argtypes = [ctypes.c_wchar_p]
-            lib.nvdaController_brailleMessage.restype = ctypes.c_ulong
-            _nvda = lib
-            break
-        except Exception:
-            continue
-    return _nvda
+def _reader():
+    # Each thread needs its own backend. Never select a generic TTS engine
+    # automatically, since notifications can contain private messages.
+    try:
+        if getattr(_state, "reader", None) is None:
+            import prism
+            _state.reader = prism.Context().create(prism.BackendId.NVDA)
+        if _state.reader.features.is_supported_at_runtime:
+            return _state.reader
+    except Exception:
+        pass
+    # NVDA may have exited. Retry on the next announcement.
+    _state.reader = None
+    return None
 
 
 def nvda_running():
-    lib = _load_nvda()
-    if lib is None:
-        return False
-    try:
-        return lib.nvdaController_testIfRunning() == 0
-    except Exception:
-        return False
+    return os.environ.get("QT_QPA_PLATFORM") != "offscreen" and _reader() is not None
 
 
 def _speak_nvda(text, interrupt):
-    lib = _load_nvda()
-    if lib is None:
+    reader = _reader()
+    if reader is None:
         return False
     try:
-        if lib.nvdaController_testIfRunning() != 0:
-            return False
-        if interrupt:
-            lib.nvdaController_cancelSpeech()
-        ok = lib.nvdaController_speakText(text) == 0
-        try:
-            lib.nvdaController_brailleMessage(text)
-        except Exception:
-            pass
-        return ok
+        reader.output(text, interrupt=interrupt)
+        return True
     except Exception:
+        _state.reader = None
         return False
 
 
@@ -115,8 +65,8 @@ def _speak_uia(text, interrupt):
 
 
 def speak(text, interrupt=False):
-    """Speak `text` now. Returns True if a screen reader was reached."""
+    """Speak `text` now. Returns True if the notification was submitted."""
     text = str(text or "").strip()
-    if not text:
+    if not text or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
         return False
     return _speak_nvda(text, interrupt) or _speak_uia(text, interrupt)

@@ -10,11 +10,9 @@ data = [(str(backend / folder), "backend/" + folder) for folder in ("sounds", "s
 data += [(str(native / "licenses"), "licenses")] + collect_data_files("imageio_ffmpeg")
 binaries = [(str(native / "target/release/collider_transport.dll"), "."),
             (str(root / "build/dsp/Release/collider_dsp.dll"), ".")]
-if (backend / "nvdaControllerClient.dll").exists():
-    binaries.append((str(backend / "nvdaControllerClient.dll"), "backend"))
-    data.append((str(backend / "nvdaControllerClient_LICENSE.txt"), "backend"))
 
 a = Analysis([str(root / "independent.py")], pathex=[str(backend)], binaries=binaries, datas=data,
+             hookspath=[str(root / "installer/hooks")],
              excludes=["TeamTalk5", "backend.TeamTalk5", "teamtalk_client", "backend.teamtalk_client",
                        "media_bot.runtime", "media_bot.client"])
 # This Widgets application uses native Windows input and raster profile pictures.

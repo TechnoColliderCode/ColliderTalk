@@ -4,10 +4,12 @@ param(
 )
 $ErrorActionPreference = "Stop"
 if ($Release) {
-    throw 'Release blocked. Resolve PyAV codec terms, corresponding source and asset rights in installer/THIRD_PARTY.md before enabling distribution.'
+    throw 'Release blocked. Resolve corresponding source, dependency notices and asset rights in installer/THIRD_PARTY.md before enabling distribution.'
 }
 Push-Location $PSScriptRoot
 try {
+    python -c "from installer.verify_media import preflight; import sysconfig, pathlib; preflight(pathlib.Path(sysconfig.get_path('platlib')))"
+    if ($LASTEXITCODE -ne 0) { throw 'Independent PyAV preflight failed.' }
     if (-not (Get-Command $Iscc -ErrorAction SilentlyContinue)) {
         foreach ($base in @("${env:ProgramFiles(x86)}", "$env:LOCALAPPDATA\Programs", "$env:ProgramFiles")) {
             $candidate = Join-Path $base 'Inno Setup 6\ISCC.exe'

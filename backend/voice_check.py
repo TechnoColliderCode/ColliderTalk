@@ -22,6 +22,9 @@ def run(app, window_type):
     if username != "tester" and not peer_id:
         return 6
     sounds.play_event = ui.speech.speak = lambda *args, **kwargs: None
+    import prism
+    if not prism.Context().exists(prism.BackendId.NVDA):
+        return 24
     monitor.MonitorService.start_service = lambda *args: None
     independent_client.sound_devices = lambda: ([], 0, 0)
     independent_audio.Audio.play = lambda self: None

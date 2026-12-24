@@ -32,10 +32,7 @@ try {
         '--add-data', "$PSScriptRoot\backend\sound_schemes;backend/sound_schemes",
         '--collect-data', 'imageio_ffmpeg'
     )
-    if (Test-Path backend\nvdaControllerClient.dll) {
-        $options += @('--add-binary', "$PSScriptRoot\backend\nvdaControllerClient.dll;backend",
-                      '--add-data', "$PSScriptRoot\backend\nvdaControllerClient_LICENSE.txt;backend")
-    }
+    $options += @('--additional-hooks-dir', "$PSScriptRoot/installer/hooks")
     python -m PyInstaller @options main.py
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
 

@@ -19,7 +19,7 @@ import sys, pathlib, pefile
 from PyInstaller.archive.readers import CArchiveReader
 exe = pathlib.Path(sys.argv[1])
 modules = CArchiveReader(str(exe)).open_embedded_archive('PYZ.pyz').toc
-if not {'independent_client', 'bearware_store', 'ui.bearware_dialog'}.issubset(modules) or any(
+if not {'prism', 'prism.core', 'independent_client', 'bearware_store', 'ui.bearware_dialog'}.issubset(modules) or any(
     name.lower().split('.')[-1] in ('teamtalk5', 'teamtalk_client') for name in modules
 ):
     sys.exit('Unexpected backend modules. Refusing to start.')
@@ -27,11 +27,12 @@ licenses = exe.parent / '_internal/licenses'
 notice = (licenses / 'NOTICES.txt').read_text(encoding='utf-8')
 for required in ['PySide6_Essentials ', 'PySide6_Addons ', 'shiboken6 ', 'av ', 'numpy ',
                  'Qt6Core.dll', 'qwindows.dll', 'ffmpegmediaplugin.dll', 'FFmpeg runtime reports',
-                 'NVDA Controller Client ', 'opusic-sys ', 'speex-sys ', 'speexdsp-resampler ']:
+                 'prismatoid 0.18.4 ', 'prism/_native/prism.dll', 'prism/_native/_prism_cffi.pyd', 'opusic-sys ', 'speex-sys ', 'speexdsp-resampler ']:
     if required not in notice:
         sys.exit('Missing inventory entry: ' + required)
 for name in ['LGPL-3.0.txt', 'GPL-3.0.txt', 'LGPL-2.1.txt', 'MPL-2.0.txt', 'cargo/Opus.txt',
-             'cargo/Speex.txt', 'SpeexDSP-upstream.txt', 'KissFFT.txt', 'python/CPython.txt']:
+             'prismatoid/NOTICE', 'prismatoid/LICENSE', 'prismatoid/LICENSES/nvdaController/lgpl-2.1.txt',
+             'prismatoid/LICENSES/simdutf/apache-2.0.txt', 'cargo/Speex.txt', 'SpeexDSP-upstream.txt', 'KissFFT.txt', 'python/CPython.txt']:
     if not (licenses / name).stat().st_size:
         sys.exit('Missing license: ' + name)
 count = 0

@@ -39,7 +39,9 @@ Change the shortcuts in **Settings > Shortcuts**. If an existing shortcut alread
 
 Use Windows and a Python installation matching the architecture of your TeamTalk SDK. Place the compatible, licensed `TeamTalk5.dll` in `backend` beside `TeamTalk5.py`. The SDK library and license key are not in Git. Use a registration issued to you for this project. Set both `TT_REG_NAME` and `TT_REG_KEY` before launching, or store the registration name and key on separate lines in `%APPDATA%\ColliderTalk\bearware.key` (UTF-8 plain text). Keep that file private. A complete environment pair takes precedence. Restart after changes and check **Settings > About** for the SDK version and registration result. The app does not display the credentials. Without a valid registration, the SDK can display trial warnings. See [BearWare licensing page](https://bearware.dk/?page_id=316).
 
-For optional NVDA speech and braille notifications, place the matching NV Access Controller Client at `backend\nvdaControllerClient.dll`. Without it the app uses Qt accessibility announcements where available. Keyboard navigation works independently of this DLL.
+[Prismatoid](https://pypi.org/project/prismatoid/0.18.4/) provides NVDA speech and braille notifications. No manual DLL copy is needed. With NVDA unavailable the app uses Qt accessibility announcements where supported. The app never selects a general speech synthesizer for notifications. Keyboard navigation and chat history remain native Qt controls.
+
+To check accessibility, turn on text-to-speech events, verify one announcement per test message in speech and braille, and restart NVDA while ColliderTalk stays open. Tab through participants inside the voice channel before the chat panel. In chat history, use Up and Down to read earlier lines and Left and Right to review individual characters. Check that arriving messages leave the reading position alone.
 
 Run these commands in PowerShell from the repository root.
 
@@ -119,16 +121,18 @@ Room members can send `help`, `status` or `t` for playback position. For remote 
 
 ### Build the preview
 
-To build the preview, install the Python requirements, PyInstaller, the Python package `libclang`, 64-bit Rust MSVC, Visual Studio 2022 C++ build tools, CMake 3.24 or later and Inno Setup 6. The build verifies a pinned SpeexDSP 1.2.1 source archive from Xiph. For an offline build with dependencies cached, place the archive at `build/speexdsp-1.2.1.tar.gz`. From an activated project environment run the following commands.
+To build the preview, install 64-bit CPython 3.14, uv, 64-bit Rust MSVC, Visual Studio 2022 C++ build tools, CMake 3.24 or later and Inno Setup 6. The build verifies a pinned SpeexDSP 1.2.1 source archive from Xiph. For an offline build with dependencies cached, place the archive at `build/speexdsp-1.2.1.tar.gz`. Run the following commands from the project root. Preparation builds PyAV from source against pinned shared FFmpeg libraries in a dedicated environment. Repeat preparation when the dependency pins change.
 
 ```powershell
+.\prepare_independent.ps1
+.\build\independent-env\Scripts\Activate.ps1
 .\build_independent.ps1
 .\tests\smoke_independent.ps1
 ```
 
 The build writes `dist_installer\ColliderTalk-Independent-Setup.exe` and an adjacent SHA-256 checksum. To run from source after building the native transport, use `python independent.py`.
 
-For the independent preview, see [dependency notices and unresolved distribution requirements](installer/THIRD_PARTY.md). The build downloads hash-checked license texts from SPDX and three pinned Windows media wheels from PyPI on first use. Keep the verified copies in `build\media-wheels` for offline builds. Run `python installer/verify_media.py` to repeat the media comparison. Open **Settings > About > Open third-party notices** to read `_internal\licenses\NOTICES.txt`. The installer is for local evaluation. The build rejects `-Release` while codec rights and corresponding source packages remain unresolved.
+For the independent preview, see [dependency notices and unresolved distribution requirements](installer/THIRD_PARTY.md). The build downloads hash-checked license texts from SPDX and pinned Qt Addons, imageio-ffmpeg and Prismatoid wheels from PyPI on first use. Cache `build\media-wheels`, `build\av.tar.gz`, `build\av-pinned.zip` and the uv dependencies for offline builds. Run `python installer/verify_media.py` to repeat the media comparison. Open **Settings > About > Open third-party notices** to read `_internal\licenses\NOTICES.txt`. The installer is for local evaluation. The build rejects `-Release` while codec rights and corresponding source packages remain unresolved.
 
 The inventory names distributions that own files used by PyInstaller. Multiple PySide6 wheels can own the same package initializer. Check the native file list for actual Qt modules and plugins. The tested preview includes Qt Core, Gui, Multimedia, MultimediaWidgets, Network, OpenGL, Svg and Widgets. It contains neither the WebEngine nor the PDF library.
 
@@ -155,4 +159,4 @@ Use `-TeamTalkDll` to specify a different SDK DLL path or `-Iscc` for a custom I
 
 PySide6 is Qt for Python. Depending on the modules and license chosen, an application can use LGPLv3-covered libraries without adopting the GPL for its own code. Review the actual packaged modules and plugins for GPL-only components. For LGPL distribution, include the applicable notices and license texts, provide corresponding library source or a compliant offer, and allow users to replace and debug modified libraries. Separate DLLs help with replacement. The build script does not complete these obligations for you.
 
-See [Qt for Python licenses](https://doc.qt.io/qtforpython-6/licenses.html) and [Qt's LGPL obligations](https://www.qt.io/development/open-source-lgpl-obligations). Check the BearWare SDK agreement, FFmpeg build, NVDA Controller Client, sound assets and other dependencies separately. The project maintainers still need to specify a license for ColliderTalk itself.
+See [Qt for Python licenses](https://doc.qt.io/qtforpython-6/licenses.html) and [Qt's LGPL obligations](https://www.qt.io/development/open-source-lgpl-obligations). Check the BearWare SDK agreement, FFmpeg build, Prismatoid, sound assets and other dependencies separately. The project maintainers still need to specify a license for ColliderTalk itself.

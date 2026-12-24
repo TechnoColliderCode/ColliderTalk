@@ -1,0 +1,20 @@
+# Windows x64 CPython 3.14. Add the custom PyAV wheel via prepare_independent.ps1.
+altgraph==0.17.5
+cffi==2.1.1
+cryptography==51.0.1
+imageio-ffmpeg==0.8.2
+libclang==18.1.1
+numpy==2.5.5
+packaging==26.4
+pefile==2024.8.26
+pillow==13.0.0
+prismatoid==0.18.4
+pycparser==3.12
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pyside6-addons==6.12.1
+pyside6-essentials==6.12.1
+pywin32-ctypes==0.2.3
+setuptools==84.2.1
+shiboken6==6.12.1
+yt-dlp==2026.12.12

@@ -1,4 +1,4 @@
-"""Compare frozen FFmpeg binaries to pinned upstream wheels without executing them."""
+"""Compare packaged native files against verified wheels without executing them."""
 import argparse
 import hashlib
 import json
@@ -7,11 +7,21 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+AV_WHEEL = "av-19.1.0-cp314-cp314-win_amd64.whl"
 WHEELS = {
-    "av-19.1.0-cp312-abi3-win_amd64.whl": "08f65c244f6101d295d0562d7fccec842322c6835559054408d5a07a47b85bd7",
+    AV_WHEEL: None,
+    "prismatoid-0.18.4-cp310-abi3-win_amd64.whl": "a143b223f9fc39c0401a03819b7d829544a90232c103cb85683985f881741540",
     "pyside6_addons-6.12.1-cp310-abi3-win_amd64.whl": "14c5264550e47d0a0647cee989bb1568021c37c8cec976c39a492a14e9ca2bb7",
     "imageio_ffmpeg-0.8.2-py3-none-win_amd64.whl": "c5d528e1daa9c17c71d7a600c31e1a0983ca739a20dd014159b2b7431b0b1ea7",
 }
+
+
+def verify_av_libraries(archive):
+    expected = json.loads(Path(__file__).with_name("av-libraries.json").read_text())
+    actual = {Path(n).name: hashlib.sha256(archive.read(n)).hexdigest()
+              for n in archive.namelist() if n.lower().endswith(".dll")}
+    if actual != expected:
+        raise ValueError("Unexpected PyAV shared libraries. Run prepare_independent.ps1.")
 
 
 def wheel(filename, digest, fetch):
@@ -34,7 +44,26 @@ def wheel(filename, digest, fetch):
     return path
 
 
+def local_av():
+    receipt = ROOT / "build/media-wheels" / (AV_WHEEL + ".sha256")
+    if not receipt.is_file():
+        raise ValueError("Missing local PyAV build. Run prepare_independent.ps1.")
+    return wheel(AV_WHEEL, receipt.read_text().strip(), False)
+
+
+def preflight(base):
+    with zipfile.ZipFile(local_av()) as archive:
+        verify_av_libraries(archive)
+        expected = {n for n in archive.namelist() if n.startswith(("av/", "av.libs/")) and media(n)}
+        actual = {p.relative_to(base).as_posix() for folder in ("av", "av.libs")
+                  for p in (base / folder).rglob("*") if media(p.relative_to(base).as_posix())}
+        if actual != expected or any((base / n).read_bytes() != archive.read(n) for n in expected):
+            raise ValueError("Activate build/independent-env after running prepare_independent.ps1.")
+
+
 def media(name):
+    if name.startswith(("av/", "prism/_native/")):
+        return name.endswith((".pyd", ".dll"))
     if name.startswith("av.libs/"):
         return name.endswith(".dll")
     if name.startswith("imageio_ffmpeg/"):
@@ -48,7 +77,11 @@ def verify(base, fetch=False):
     actual = {p.relative_to(base).as_posix() for p in base.rglob("*") if media(p.relative_to(base).as_posix())}
     report = []
     for filename, digest in WHEELS.items():
-        with zipfile.ZipFile(wheel(filename, digest, fetch)) as z:
+        path = local_av() if filename == AV_WHEEL else wheel(filename, digest, fetch)
+        with zipfile.ZipFile(path) as z:
+            if filename == AV_WHEEL:
+                verify_av_libraries(z)
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
             names = sorted(n for n in z.namelist() if media(n))
             if not names:
                 raise ValueError("Empty media wheel " + filename)
@@ -56,7 +89,7 @@ def verify(base, fetch=False):
                 if name not in actual or (base / name).read_bytes() != z.read(name):
                     raise ValueError("Missing or different packaged binary " + name)
                 actual.remove(name)
-            report.append(f"{filename} | SHA-256 {digest} | {len(names)} matching media files")
+            report.append(f"{filename} | SHA-256 {digest} | {len(names)} matching native files")
     if actual:
         raise ValueError("Unreviewed media files " + str(sorted(actual)))
     return report
