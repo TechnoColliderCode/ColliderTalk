@@ -6,7 +6,7 @@ Use Tab and Shift+Tab to move between controls, Space to change a checkbox, and 
 
 Third-party software
 
-Qt and PySide6 use the GNU Lesser General Public License version 3. The shared FFmpeg libraries use the LGPL. The separate FFmpeg recorder with x264 uses the GNU GPL. Prism uses the Mozilla Public License 2.0. Each component retains its own license. You may replace and debug compatible modified libraries under the applicable terms.
+Qt and PySide6 use the GNU Lesser General Public License version 3. The shared FFmpeg libraries use the LGPL. The separate FFmpeg recorder uses the LGPL and Windows Media Foundation encoders. Prism uses the Mozilla Public License 2.0. Each component retains its own license. You may replace and debug compatible modified libraries under the applicable terms.
 
 After installation, open Third-party notices in the Start menu or Settings > About. The notices include license texts and source information. This page does not set a license for ColliderTalk.
 

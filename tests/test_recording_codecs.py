@@ -7,16 +7,19 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import wave
+import threading
 
 import av
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 import screen_recorder
+import windows_media
 
 
 class RecordingCodecs(unittest.TestCase):
     def test_synthetic_h264_aac_recording(self):
+        self.enterContext(patch.dict(os.environ, COLLIDERTALK_INDEPENDENT="1"))
         if os.environ.get("COLLIDER_CHECK_EXE") == "packaged":
             root = Path(__file__).resolve().parents[1] / "dist/ColliderTalk-Independent/_internal"
             ffmpeg = root / "backend/ffmpeg.exe"
@@ -34,7 +37,7 @@ class RecordingCodecs(unittest.TestCase):
         frames[:, :, :, 0] = np.arange(10, dtype=np.uint8)[:, None, None] * 24
         subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "rawvideo",
                         "-pix_fmt", "rgb24", "-s", "96x64", "-framerate", "10", "-i", "pipe:0",
-                        *screen_recorder.VIDEO_OPTIONS, "-an", video], input=frames.tobytes(),
+                        *screen_recorder.recording_video_options(), "-an", video], input=frames.tobytes(),
                        check=True, timeout=15, creationflags=screen_recorder._CREATE_NO_WINDOW)
         with wave.open(str(sound), "wb") as wav:
             wav.setparams((1, 2, 48000, 0, "NONE", ""))
@@ -55,3 +58,17 @@ class RecordingCodecs(unittest.TestCase):
             samples = np.concatenate(audio)[:48000]
             self.assertGreater(len(samples), 47000)
             self.assertAlmostEqual(np.argmax(abs(np.fft.rfft(samples))) * 48000 / len(samples), 440, delta=2)
+        if os.environ.get("COLLIDER_CHECK_EXE") == "packaged":
+            reader = root / "backend/collider_windows_media.exe"
+        else:
+            reader = windows_media.executable()
+        if os.name == "nt":
+            self.assertTrue(reader and reader.is_file())
+            with patch.object(windows_media, "executable", return_value=reader):
+                decoded = list(windows_media.frames(output, True, True, threading.Event()))
+            pictures = [data for kind, _, _, _, data in decoded if kind == 2]
+            self.assertEqual(len(pictures), 10)
+            self.assertGreater(pictures[-1][2] - pictures[0][2], 190)
+            pcm = np.frombuffer(b"".join(data for kind, _, _, _, data in decoded if kind == 1), dtype="<i2")
+            self.assertGreater(len(pcm), 47000)
+            self.assertAlmostEqual(np.argmax(abs(np.fft.rfft(pcm))) * 48000 / len(pcm), 440, delta=2)

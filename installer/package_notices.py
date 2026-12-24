@@ -123,7 +123,7 @@ def multimedia(lines):
         "-muxers": {"s16le", "mp4", "rawvideo"},
         "-demuxers": {"wav", "flac", "mp3", "aac", "ogg", "mov", "ivf", "gdigrab"},
         "-filters": {"atempo", "aresample", "scale"},
-        "-encoders": {"libx264", "aac", "pcm_s16le", "rawvideo"},
+        "-encoders": {"h264_mf", "aac_mf", "pcm_s16le", "rawvideo"},
         "-decoders": {"pcm_s16le", "mp3float", "vorbis", "opus", "flac", "aac", "vp8", "bmp"},
     }.items():
         table = subprocess.check_output([exe, "-hide_banner", flag], stderr=subprocess.STDOUT).decode()

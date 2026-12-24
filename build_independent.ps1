@@ -40,6 +40,10 @@ try {
     $version = python -c "import sys; sys.path.insert(0, 'backend'); from config import APP_VERSION; print(APP_VERSION)"
     if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid app version.' }
 
+    cmake -S native/windows_media -B build/windows_media -G 'Visual Studio 17 2022' -A x64
+    if ($LASTEXITCODE) { throw 'Windows Media Foundation configuration failed.' }
+    cmake --build build/windows_media --config Release
+    if ($LASTEXITCODE) { throw 'Windows Media Foundation build failed.' }
     python -m PyInstaller --noconfirm installer/ColliderTalk-Independent.spec
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
 

@@ -74,7 +74,7 @@ def media(name):
         return name.endswith(".exe")
     return (name.startswith("PySide6/") and name.endswith(".dll") and
             Path(name).name.startswith(("avcodec-", "avformat-", "avutil-", "swscale-",
-                                        "swresample-", "avdevice-", "avfilter-", "ffmpegmedia")))
+                                        "swresample-", "avdevice-", "avfilter-", "ffmpegmedia", "windowsmedia")))
 
 
 def verify(base, fetch=False):
@@ -87,6 +87,8 @@ def verify(base, fetch=False):
                 verify_av_libraries(z)
                 digest = hashlib.sha256(path.read_bytes()).hexdigest()
             names = sorted(n for n in z.namelist() if media(n))
+            if filename.startswith("pyside6_addons-"):
+                names = [n for n in names if Path(n).name.lower() == "windowsmediaplugin.dll"]
             if not names:
                 raise ValueError("Empty media wheel " + filename)
             for name in names:
@@ -99,6 +101,10 @@ def verify(base, fetch=False):
         if (base / "backend/ffmpeg.exe").read_bytes() != recorder.read_bytes():
             raise ValueError("Wrong standalone FFmpeg recorder")
         report.append("Local FFmpeg recorder SHA-256 " + hashlib.sha256(recorder.read_bytes()).hexdigest())
+        reader = ROOT / "build/windows_media/Release/collider_windows_media.exe"
+        if (base / "backend/collider_windows_media.exe").read_bytes() != reader.read_bytes():
+            raise ValueError("Wrong Windows Media Foundation reader")
+        report.append("Local Windows Media Foundation reader SHA-256 " + hashlib.sha256(reader.read_bytes()).hexdigest())
     if actual:
         raise ValueError("Unreviewed media files " + str(sorted(actual)))
     return report

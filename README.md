@@ -9,6 +9,8 @@ For each approved independent installer version, download the matching source ZI
 
 The [upstream source download index](installer/SOURCE_DOWNLOADS.md) provides direct links to all pinned source archives. See the [source build instructions](installer/SOURCES.md) for verification and rebuilding.
 
+The independent Windows build uses Windows Media Foundation for recording, the Qt camera backend, local media decoding and bot playback. Windows N editions require the Media Feature Pack. Compatibility decoders remain for files that the installed Windows codecs cannot handle, including some HEVC and high-bit-depth H.264 material. See the [distribution review](installer/DISTRIBUTION.md) for the remaining codec licensing questions.
+
 ## Install or upgrade on Windows
 
 Run `ColliderTalk-Setup.exe` from a trusted build. Close ColliderTalk before upgrading. Setup installs for the current user under `%LOCALAPPDATA%\Programs\ColliderTalk` by default. Keep the launcher and its `_internal` folder together.
@@ -127,7 +129,7 @@ Room members can send `help`, `status` or `t` for playback position. For remote 
 
 ### Build the preview
 
-To build the preview, install 64-bit CPython 3.14, uv, Git for Windows, WinLibs MinGW-w64 UCRT POSIX GCC 15.1.0 r2 in `C:\mingw64`, 64-bit Rust MSVC, Visual Studio 2022 C++ build tools, CMake 3.24 or later and Inno Setup 6. The build verifies a pinned SpeexDSP 1.2.1 source archive from Xiph. For an offline build with dependencies cached, place the archive at `build/speexdsp-1.2.1.tar.gz`. Run the following commands from the project root. Use a short build path without spaces. Preparation downloads the verified source set and builds the standalone FFmpeg recorder, shared FFmpeg, x264, dav1d, libvpx, zlib and PyAV in a dedicated environment. Use a clean build directory for changed codec pins.
+To build the preview, install 64-bit CPython 3.14, uv, Git for Windows, WinLibs MinGW-w64 UCRT POSIX GCC 15.1.0 r2 in `C:\mingw64`, 64-bit Rust MSVC, Visual Studio 2022 C++ build tools, CMake 3.24 or later and Inno Setup 6. The build verifies a pinned SpeexDSP 1.2.1 source archive from Xiph. For an offline build with dependencies cached, place the archive at `build/speexdsp-1.2.1.tar.gz`. Run the following commands from the project root. Use a short build path without spaces. Preparation downloads the verified source set and builds the standalone FFmpeg recorder, shared FFmpeg, dav1d, libvpx, zlib and PyAV in a dedicated environment. Use a clean build directory for changed codec pins.
 
 ```powershell
 .\prepare_independent.ps1

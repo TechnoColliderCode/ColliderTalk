@@ -14,6 +14,8 @@ if VOICE_CHECK:
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 os.environ["COLLIDERTALK_INDEPENDENT"] = "1"
+if os.name == "nt":
+    os.environ["QT_MEDIA_BACKEND"] = "windows"
 sys.path.insert(0, str(ROOT / "backend"))
 # Fail before loading native code if an optional feature imports the legacy backend.
 for module in ("TeamTalk5", "backend.TeamTalk5", "teamtalk_client", "backend.teamtalk_client"):

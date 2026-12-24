@@ -17,6 +17,7 @@ import numpy as np
 
 import config
 from screen_recorder import find_ffmpeg
+import windows_media
 
 SAMPLE_RATE = 48000
 CHANNELS = 2
@@ -431,12 +432,14 @@ class AudioPlayer:
         self._thread = thread
         thread.start()
 
-    def _ffmpeg_cmd(self, track, start_sec, speed):
+    def _ffmpeg_cmd(self, track, start_sec, speed, windows_pcm=False):
         ffmpeg = find_ffmpeg()
         if not ffmpeg:
             raise RuntimeError("ffmpeg was not found.")
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
-        if self._pcm_sink is not None:
+        if windows_pcm:
+            cmd += ["-protocol_whitelist", "pipe", "-format_whitelist", "wav", "-f", "wav"]
+        elif self._pcm_sink is not None:
             # Independent bot playback accepts only locally selected audio.
             cmd += ["-protocol_whitelist", "file,pipe", "-format_whitelist",
                     "wav,mp3,flac,mov,mp4,m4a,3gp,3g2,mj2,ogg,aac"]
@@ -453,9 +456,10 @@ class AudioPlayer:
         if url.lower().startswith(("http://", "https://")):
             # Keep network streams alive through short server hiccups.
             cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
-        if start_sec and start_sec > 0.05:
+        if start_sec and start_sec > 0.05 and not windows_pcm:
             cmd += ["-ss", f"{start_sec:.3f}"]
-        cmd += ["-i", url, "-vn", "-f", "s16le", "-ac", str(CHANNELS), "-ar", str(SAMPLE_RATE)]
+        cmd += ["-i", "pipe:0" if windows_pcm else url, "-vn", "-f", "s16le",
+                "-ac", str(CHANNELS), "-ar", str(SAMPLE_RATE)]
         filters = []
         rate = speed
         # atempo accepts 0.5..2.0 per instance on most builds; chain when needed.
@@ -494,14 +498,23 @@ class AudioPlayer:
 
     def _run(self, gen, track, start_sec, speed):
         proc = None
+        decoder = None
         err_file = None
         finished_normally = False
         try:
-            cmd = self._ffmpeg_cmd(track, start_sec, speed)
+            native = None
+            if self._pcm_sink is not None:
+                native = windows_media.audio_command(track.get("url") or "", start_sec)
+            cmd = self._ffmpeg_cmd(track, start_sec, speed, windows_pcm=bool(native))
             err_file = tempfile.TemporaryFile()
+            if native:
+                decoder = subprocess.Popen(native, stdout=subprocess.PIPE, stderr=err_file,
+                                           stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
             proc = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=err_file,
-                stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
+                stdin=decoder.stdout if decoder else subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
+            if decoder:
+                decoder.stdout.close()
             with self._proc_lock:
                 if gen != self._gen:
                     try:
@@ -537,6 +550,8 @@ class AudioPlayer:
                     if rc is not None and rc != 0:
                         detail = self._ffmpeg_error_line(err_file) or f"FFmpeg stopped with code {rc}."
                         raise RuntimeError(detail)
+                    if decoder and decoder.wait(timeout=3):
+                        raise RuntimeError("Windows Media Foundation could not finish decoding the file.")
                     finished_normally = True
                     break
                 if len(frame) < FRAME_BYTES:
@@ -623,6 +638,11 @@ class AudioPlayer:
                     proc.stdout.close()
                 except Exception:
                     pass
+            if decoder is not None:
+                if decoder.poll() is None:
+                    decoder.kill()
+                decoder.wait()
+                decoder.stdout.close()
             with self._proc_lock:
                 if self._proc is proc:
                     self._proc = None

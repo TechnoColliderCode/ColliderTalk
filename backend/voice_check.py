@@ -25,6 +25,20 @@ def run(app, window_type):
     import prism
     if not prism.Context().exists(prism.BackendId.NVDA):
         return 24
+    if os.name == "nt":
+        from PySide6.QtMultimedia import QMediaCaptureSession, QVideoSink
+        import ctypes
+        session = QMediaCaptureSession()
+        sink = QVideoSink()
+        session.setVideoSink(sink)
+        module = ctypes.windll.kernel32.GetModuleHandleW
+        module.argtypes = [ctypes.c_wchar_p]
+        module.restype = ctypes.c_void_p
+        if session.videoSink() is not sink or not module("windowsmediaplugin.dll"):
+            return 25
+        if module("ffmpegmediaplugin.dll"):
+            return 26
+        session.setVideoSink(None)
     monitor.MonitorService.start_service = lambda *args: None
     independent_client.sound_devices = lambda: ([], 0, 0)
     independent_audio.Audio.play = lambda self: None

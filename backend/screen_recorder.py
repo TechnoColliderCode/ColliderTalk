@@ -16,6 +16,19 @@ _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # Shared with the synthetic recording check. Keep the production encoder and
 # pixel format identical when evaluating a different FFmpeg distribution.
 VIDEO_OPTIONS = ("-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p")
+MF_VIDEO_OPTIONS = ("-c:v", "h264_mf", "-b:v", "4M", "-pix_fmt", "nv12")
+
+
+def recording_video_options():
+    if os.name == "nt" and os.environ.get("COLLIDERTALK_INDEPENDENT") == "1":
+        return MF_VIDEO_OPTIONS
+    return VIDEO_OPTIONS
+
+
+def recording_audio_encoder():
+    if os.name == "nt" and os.environ.get("COLLIDERTALK_INDEPENDENT") == "1":
+        return "aac_mf"
+    return "aac"
 
 
 def find_ffmpeg():
@@ -26,6 +39,8 @@ def find_ffmpeg():
         candidates.append(os.path.join(meipass, "backend", "ffmpeg.exe"))
         candidates.extend(glob.glob(os.path.join(meipass, "backend", "ffmpeg*.exe")))
     here = os.path.dirname(os.path.abspath(__file__))
+    if os.environ.get("COLLIDERTALK_INDEPENDENT") == "1" and not meipass:
+        candidates.append(os.path.join(here, "..", "build", "recorder", "FFmpeg-n9.0.2", "ffmpeg.exe"))
     candidates.append(os.path.join(here, "ffmpeg.exe"))
     candidates.extend(glob.glob(os.path.join(here, "ffmpeg*.exe")))
     try:
@@ -116,7 +131,7 @@ class ScreenRecorder:
             "-f", "gdigrab", "-framerate", str(self.fps),
         ] + capture_args + [
             "-i", "desktop",
-            *VIDEO_OPTIONS,
+            *recording_video_options(),
             "-an", self.out_path,
         ]
         self._proc = subprocess.Popen(
@@ -165,7 +180,7 @@ def mux_video_audio(video_path, audio_path, out_path):
     args = [
         ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
         "-i", video_path, "-i", audio_path,
-        "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+        "-c:v", "copy", "-c:a", recording_audio_encoder(), "-b:a", "128k",
         "-shortest", "-movflags", "+faststart", out_path,
     ]
     try:

@@ -12,6 +12,44 @@ from PySide6.QtGui import QImage
 
 from independent_desktop import Desktop
 from independent_video import Decoder, Encoder
+import windows_media
+
+
+def decoded_frames(path, audio, video, token):
+    """Prefer the Windows decoders. Retain compatibility for other media formats."""
+    delivered = False
+    if windows_media.executable():
+        try:
+            for kind, width, height, stamp, data in windows_media.frames(path, audio, video, token):
+                delivered = True
+                if kind == 1:
+                    yield True, stamp, data
+                else:
+                    pixels = np.frombuffer(data, dtype=np.uint8).reshape(height, width, 4)
+                    yield False, stamp, av.VideoFrame.from_ndarray(pixels, format="bgra")
+            if delivered or token.is_set():
+                return
+        except (OSError, ValueError):
+            if delivered or token.is_set():
+                raise
+    with open(path, "rb") as source, av.open(source, options={
+            "protocol_whitelist": "pipe", "format_whitelist": "wav,mp3,ogg,flac,asf,mov,matroska,avi"}) as container:
+        tracks = []
+        if audio and container.streams.audio:
+            tracks.append(container.streams.audio[0])
+        if video and container.streams.video:
+            tracks.append(container.streams.video[0])
+        if not tracks:
+            raise ValueError("No permitted streams")
+        resample = av.AudioResampler(format="s16", layout="mono", rate=48000)
+        for frame in container.decode(*tracks):
+            if token.is_set():
+                return
+            if isinstance(frame, av.AudioFrame):
+                for block in resample.resample(frame):
+                    yield True, block.time, block.to_ndarray().tobytes()
+            else:
+                yield False, frame.time, frame
 
 
 class Media:
@@ -284,26 +322,17 @@ class Media:
     def _play(self, token, path, cid, samples, audio, video):
         failed = False
         try:
-            with open(path, "rb") as source, av.open(source, options={
-                    "protocol_whitelist": "pipe", "format_whitelist": "wav,mp3,ogg,flac,asf,mov,matroska,avi"}) as container:
-                tracks = []
-                if audio and container.streams.audio:
-                    tracks.append(container.streams.audio[0])
-                if video and container.streams.video:
-                    tracks.append(container.streams.video[0])
-                if not tracks:
-                    raise ValueError("No permitted streams")
-                resample = av.AudioResampler(format="s16", layout="mono", rate=48000)
-                encoder = Encoder(secrets.randbelow(255)+1)
-                pending = bytearray()
-                start = time.monotonic()
-                audio_time = next_video = 0
-                for frame in container.decode(*tracks):
+            encoder = Encoder(secrets.randbelow(255)+1)
+            pending = bytearray()
+            start = time.monotonic()
+            audio_time = next_video = 0
+            iterator = decoded_frames(path, audio, video, token)
+            try:
+                for is_audio, stamp, frame in iterator:
                     if token.is_set():
                         return
-                    if isinstance(frame, av.AudioFrame):
-                        for block in resample.resample(frame):
-                            pending.extend(block.to_ndarray().tobytes())
+                    if is_audio:
+                        pending.extend(frame)
                         while len(pending) >= samples * 2:
                             if token.wait(max(0, start + audio_time - time.monotonic())):
                                 return
@@ -312,7 +341,7 @@ class Media:
                             self.send.append((cid, token, 7, 0, pcm))
                             audio_time += samples / 48000
                     else:
-                        stamp = frame.time if frame.time is not None else next_video
+                        stamp = stamp if stamp is not None else next_video
                         if stamp < next_video or stamp > time.monotonic() - start + 10:
                             continue
                         if token.wait(max(0, start + stamp - time.monotonic())):
@@ -320,6 +349,8 @@ class Media:
                         self.video(frame.reformat(320, 240, "bgra").to_ndarray(), encoder, 9, token, cid)
                         next_video = stamp + .095
                 token.wait(.15)
+            finally:
+                iterator.close()
         except (OSError, ValueError, av.error.FFmpegError):
             failed = True
         finally:

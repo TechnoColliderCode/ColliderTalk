@@ -13,7 +13,7 @@ Microsoft permits redistribution by eligible Visual Studio licensees under the a
 
 ## Codec patents
 
-The installer includes H.264 encoding through x264 and AAC encoding through FFmpeg for screen recording. Its media player and bot decode AAC and H.264, and the general-purpose linked FFmpeg libraries also decode HEVC, VP9, AV1 and other codecs. VP8 through libvpx, Opus and Speex support the TeamTalk media transport. Their upstream notices and any express patent grants accompany the corresponding source download.
+The installer includes H.264 and AAC encoding through the Windows Media Foundation wrappers for screen recording. Its media streaming and bot prefer the Windows Media Foundation Source Reader. The independent linked FFmpeg libraries retain fallback decoders for HEVC, VP9, AV1 and other codecs. VP8 through libvpx, Opus and Speex support the TeamTalk media transport. Their upstream notices and any express patent grants accompany the corresponding source download.
 
 ### TeamTalk comparison
 
@@ -31,7 +31,7 @@ Opus includes royalty-free patent grants and VP8 includes Google's patent grant.
 
 Via LA's published AVC schedule lists a zero per-unit royalty for the first 100,000 eligible units annually. Its [AAC standard schedule](https://www.via-la.com/aac-license-fees-structures/) lists $0.98 per unit for the first 500,000 units. The AAC FAQ describes fees on sales of encoders or decoders. Applicability to a free installer and any initial or minimum fees require confirmation under the actual terms. HEVC, AV1 and VP9 have additional licensing programs or asserted patent portfolios.
 
-The project has no budget for patent-license payments. If the existing distribution cannot obtain coverage without fees, investigate system media facilities or separately supplied media components while retaining Opus, Speex and VP8 transport. Validate recording, media playback and bot behavior before changing the shipped codecs. Operating-system media availability alone does not establish downstream patent coverage.
+The project has no budget for patent-license payments. Windows Media Foundation now handles the primary recording and decoding paths, and the package excludes x264 and Qt's duplicate FFmpeg backend. Operating-system media availability alone does not establish downstream patent coverage. Qt explicitly identifies patent obligations as potentially applicable to operating-system codecs in its [multimedia licensing information](https://doc.qt.io/qt-6.12/qtmultimedia-index.html). The Windows reader could not decode synthetic HEVC, 10-bit H.264 or 4:4:4 H.264 files on this test PC. The independent compatibility decoder retains these formats. Removing it would reduce media compatibility. The distribution review remains open.
 
 Patent permissions depend on the actual codec implementation, territory, use and distribution. FFmpeg's software licenses and source availability do not establish rights to third-party patents.
 

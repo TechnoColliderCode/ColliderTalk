@@ -283,10 +283,6 @@
     "sha256": "0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300",
     "url": "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz"
   },
-  "qt-ffmpeg-9.0.2.tar.gz": {
-    "sha256": "84960df915059e8754fef2cd7c9afeb614062b1b5458ec471eecee619ee04e98",
-    "url": "https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.gz"
-  },
   "qt5-6.12.1-ci.tar.gz": {
     "sha256": "76095bb2b2ad589cbef21519ffc7e9adf927948141d3cfe1e839bd7c4eb60c2c",
     "url": "https://codeload.github.com/qt/qt5/tar.gz/88bc9efbe213208113439d7cb3e119469784f363"
@@ -474,10 +470,6 @@
   "winpthreads-COPYING.txt": {
     "sha256": "63263614cdd29f2f93cba85e992f041b31f9fc7b4033692f31269489a8a1b177",
     "url": "https://raw.githubusercontent.com/mingw-w64/mingw-w64/v13.0.0/mingw-w64-libraries/winpthreads/COPYING"
-  },
-  "x264-c24e06c2e184345ceb33eb20a15d1024d9fd3497.tar.gz": {
-    "sha256": "090d730e867fc63631782a1287974635d1237d0fa7c6fd1d09fd543620a56689",
-    "url": "https://codeload.github.com/mirror/x264/tar.gz/c24e06c2e184345ceb33eb20a15d1024d9fd3497"
   },
   "zeroize-1.9.2.crate": {
     "sha256": "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa",

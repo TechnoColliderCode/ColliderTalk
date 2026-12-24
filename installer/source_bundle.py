@@ -61,7 +61,8 @@ def bundle():
                          "DISTRIBUTION.md", "SOURCE_DOWNLOADS.md"):
                 z.write(HERE / name, "installer/" + name)
             for name in ("prepare_independent.ps1", "native/audio_processing/CMakeLists.txt",
-                         "native/audio_processing/exports.def", "native/collider_transport/Cargo.lock"):
+                         "native/audio_processing/exports.def", "native/collider_transport/Cargo.lock",
+                         "native/windows_media/CMakeLists.txt", "native/windows_media/reader.cpp"):
                 z.write(ROOT / name, name)
             z.write(HERE / "SOURCES.md", "README.txt")
             z.write(HERE / "SOURCES.md", "installer/SOURCES.md")
