@@ -1,5 +1,5 @@
 # ColliderTalk
-A TeamTalk5 client inspired by Discord's interface, while keeping things easy to use.
+A TeamTalk5 client inspired by Discord and Google Meet's interface, while keeping things easy to use.
 
 For the separate SDK-free test build, see [Windows preview](#windows-preview-without-the-bearware-client-sdk).
 
