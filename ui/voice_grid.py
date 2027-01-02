@@ -1,7 +1,6 @@
 """Voice grid — Google Meet-style user tiles."""
 
 import os
-import time
 
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QGroupBox, QLabel, QScrollArea,
@@ -404,8 +403,6 @@ class VoiceGrid(QWidget):
         outer.addWidget(self.scroll_area)
 
         self._tiles = []
-        self._video_seen = {}
-        self._video_stale = set()
         self._video_timer = QTimer(self)
         self._video_timer.setInterval(60)
         self._video_timer.timeout.connect(self._poll_video_frames)
@@ -419,34 +416,16 @@ class VoiceGrid(QWidget):
         acquire = getattr(client, "acquire_user_video_frame", None)
         if acquire is None:
             return
-        now = time.monotonic()
         for tile in list(getattr(self, "_tiles", [])):
-            uid = 0 if tile.is_me else int(tile.user.get("user_id", 0) or 0)
-            if not getattr(tile, "_camera_on", False) and uid not in self._video_stale:
+            if not getattr(tile, "_camera_on", False):
                 continue
             try:
+                uid = 0 if tile.is_me else int(tile.user.get("user_id", 0) or 0)
                 frame = acquire(uid)
             except Exception:
                 frame = None
             if frame:
-                if uid and uid in self._video_stale:
-                    self._video_stale.discard(uid)
-                    self._video_seen[uid] = now
-                    self.refresh()
-                    break
-                if getattr(tile, "_camera_on", False):
-                    tile.set_video_frame(frame)
-                if uid:
-                    self._video_seen[uid] = now
-            elif uid and getattr(tile, "_camera_on", False):
-                seen = self._video_seen.get(uid, now)
-                if now - seen > 2.0:
-                    # TeamTalk does not tell clients when a camera stops. Hide
-                    # the frozen picture until new frames arrive.
-                    self._video_seen.pop(uid, None)
-                    self._video_stale.add(uid)
-                    self.refresh()
-                    break
+                tile.set_video_frame(frame)
 
     def clear(self):
         self._video_timer.stop()
@@ -464,14 +443,9 @@ class VoiceGrid(QWidget):
         except Exception:
             return
         users.sort(key=lambda u: (u["user_id"] != page.my_user_id, u.get("nickname") or u.get("username") or ""))
-        present = {int(u.get("user_id", 0) or 0) for u in users}
-        self._video_stale.intersection_update(present)
         for user in users:
-            uid = int(user.get("user_id", 0) or 0)
-            if uid == page.my_user_id:
+            if user["user_id"] == page.my_user_id:
                 user["is_camera_on"] = page.control_bar.camera_btn.isChecked()
-            elif uid in self._video_stale:
-                user["is_camera_on"] = False
 
         # Never tear down the focused widget for speaking/mute changes.
         fields = ("user_id", "connection_id", "nickname", "username", "is_camera_on", "status_message", "status_mode")
@@ -489,7 +463,6 @@ class VoiceGrid(QWidget):
         focused_uid = focus.user["user_id"] if focused_index is not None else None
         focused_connection = focus.user.get("connection_id") if focused_index is not None else None
         self.clear()
-        self._video_seen = {uid: seen for uid, seen in self._video_seen.items() if uid in present}
         store = page.main_window.settings_store
         previous = page.leave_btn
         if not users:
@@ -506,12 +479,10 @@ class VoiceGrid(QWidget):
             self.grid_layout.addWidget(tile, *divmod(index, 4))
             self._tiles.append(tile)
             tile.show()
-            if tile._camera_on:
-                self._video_seen[int(user.get("user_id", 0) or 0)] = time.monotonic()
             self.setTabOrder(previous, tile)
             previous = tile
         self.setTabOrder(previous, page.control_bar.mic_btn)
-        if any(tile._camera_on for tile in self._tiles) or self._video_stale:
+        if any(tile._camera_on for tile in self._tiles):
             self._video_timer.start()
         if focused_index is not None:
             if self._tiles:
