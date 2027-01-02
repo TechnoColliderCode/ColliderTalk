@@ -82,6 +82,7 @@ WEBM_VPX_DL_REALTIME = 1
 
 USERSTATE_VIDEOCAPTURE = 0x00000010
 USERSTATE_DESKTOP = 0x00000008
+STATUSMODE_VIDEOTX = 0x00000200
 
 STREAMTYPE_VOICE = 0x00000001
 STREAMTYPE_MEDIAFILE_AUDIO = 0x00000004
@@ -200,6 +201,12 @@ class Client(TeamTalk):
         self._pfp_last_sent = 0.0
         self._pfp_from_uid = 0
         self._known_peers = set()  # other ColliderTalk clients seen this session
+        # Clients that announce camera state with STATUSMODE_VIDEOTX (for
+        # example ColliderTalk on Android). TeamTalk leaves the old video
+        # player open after a sender stops, so remember a cleared flag until
+        # the camera starts again.
+        self._video_status_flagged = set()
+        self._video_status_off = set()
         self._voice_changer = VoiceChanger()
         self._voice_lock = threading.RLock()
         self._voice_block_active = False
@@ -256,6 +263,8 @@ class Client(TeamTalk):
         except Exception:
             pass
         self._desktop_sessions = {}
+        self._video_status_flagged.clear()
+        self._video_status_off.clear()
         try:
             self.stop_desktop_audio_share()
         except Exception:
@@ -1598,6 +1607,27 @@ class Client(TeamTalk):
                 ch.setdefault("user_count", 0)
         return result
 
+    def _user_dict(self, u):
+        if u is None:
+            return None
+        d = user_to_dict(u)
+        try:
+            uid = int(d.get("user_id", 0) or 0)
+            mode = int(d.get("status_mode", 0) or 0)
+            if uid:
+                if mode & STATUSMODE_VIDEOTX:
+                    self._video_status_flagged.add(uid)
+                    self._video_status_off.discard(uid)
+                elif uid in self._video_status_flagged:
+                    self._video_status_flagged.discard(uid)
+                    self._video_status_off.add(uid)
+                if uid in self._video_status_off:
+                    d["is_camera_on"] = False
+                    d["user_state"] = int(d.get("user_state", 0) or 0) & ~USERSTATE_VIDEOCAPTURE
+        except Exception:
+            pass
+        return d
+
     def get_user(self, user_id):
         """Fresh snapshot of one user straight from the SDK (live volumes)."""
         try:
@@ -1606,7 +1636,7 @@ class Client(TeamTalk):
             volume_debug_log(f"get_user uid={user_id} EXC {exc!r}")
             return None
         try:
-            d = user_to_dict(u)
+            d = self._user_dict(u)
         except Exception:
             volume_debug_log(f"get_user uid={user_id} dict failed")
             return None
@@ -1620,21 +1650,21 @@ class Client(TeamTalk):
             users = self.getChannelUsers(int(channel_id)) or []
         except Exception:
             return []
-        return [user_to_dict(u) for u in users]
+        return [self._user_dict(u) for u in users]
 
     def server_users(self):
         try:
             users = self.getServerUsers() or []
         except Exception:
             return []
-        return [user_to_dict(u) for u in users]
+        return [self._user_dict(u) for u in users]
 
     def user(self, user_id):
         try:
             u = self.getUser(int(user_id))
         except Exception:
             return None
-        return user_to_dict(u) if u else None
+        return self._user_dict(u) if u else None
 
     def channels_need_refresh(self):
         # Overridden by UI flow after login; channel list is fetched live.
@@ -2015,6 +2045,8 @@ class Client(TeamTalk):
     def onConnectionLost(self):
         self.connected = False
         self.logged_in = False
+        self._video_status_flagged.clear()
+        self._video_status_off.clear()
         self._emit("connection_lost")
 
     def onCmdError(self, cmdId, errmsg):
@@ -2032,30 +2064,38 @@ class Client(TeamTalk):
 
     def onCmdMyselfLoggedOut(self):
         self.logged_in = False
+        self._video_status_flagged.clear()
+        self._video_status_off.clear()
         self._emit("logged_out")
 
     def onCmdMyselfKickedFromChannel(self, channelid, user):
         self.my_channel_id = 0
         self._emit("kicked_from_channel", channel_id=int(channelid),
-                   user=user_to_dict(user))
+                   user=self._user_dict(user))
 
     def onCmdUserLoggedIn(self, user):
+        uid = int(getattr(user, "nUserID", 0) or 0)
+        self._video_status_flagged.discard(uid)
+        self._video_status_off.discard(uid)
         self._remember_peer(user)
-        self._emit("user_logged_in", user=user_to_dict(user))
+        self._emit("user_logged_in", user=self._user_dict(user))
 
     def onCmdUserLoggedOut(self, user):
-        u = user_to_dict(user)
-        self._known_peers.discard(int(u.get("user_id", 0) or 0))
-        self._pending_media_volume.pop(int(u.get("user_id", 0) or 0), None)
+        u = self._user_dict(user)
+        uid = int(u.get("user_id", 0) or 0)
+        self._video_status_flagged.discard(uid)
+        self._video_status_off.discard(uid)
+        self._known_peers.discard(uid)
+        self._pending_media_volume.pop(uid, None)
         self._emit("user_logged_out", user=u)
 
     def onCmdUserUpdate(self, user):
         self._remember_peer(user)
-        self._emit("user_update", user=user_to_dict(user))
+        self._emit("user_update", user=self._user_dict(user))
 
     def onCmdUserJoinedChannel(self, user):
         self._remember_peer(user)
-        self._emit("user_joined", user=user_to_dict(user))
+        self._emit("user_joined", user=self._user_dict(user))
 
     def _remember_peer(self, user):
         try:
@@ -2073,8 +2113,11 @@ class Client(TeamTalk):
             pass
 
     def onCmdUserLeftChannel(self, channelid, user):
-        self._emit("user_left", channel_id=int(channelid),
-                   user=user_to_dict(user))
+        u = self._user_dict(user)
+        uid = int(u.get("user_id", 0) or 0)
+        self._video_status_flagged.discard(uid)
+        self._video_status_off.discard(uid)
+        self._emit("user_left", channel_id=int(channelid), user=u)
 
     def onCmdUserTextMessage(self, textmessage):
         message = textmessage_to_dict(textmessage)
@@ -2148,7 +2191,7 @@ class Client(TeamTalk):
                         f"flushed deferred media volume uid={uid} factor={vol} tt_ok={ok}")
         except Exception as exc:
             volume_debug_log(f"pending media flush error: {exc!r}")
-        self._emit("user_state_change", user=user_to_dict(user))
+        self._emit("user_state_change", user=self._user_dict(user))
 
     def onUserAccount(self, useraccount):
         # Dispatched by the SDK for each entry while listing accounts
